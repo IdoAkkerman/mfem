@@ -1,89 +1,47 @@
+#include "adaptive_orchestration.hpp"
 
-#include "mfem.hpp"
+#include <exception>
 #include <iostream>
-#include "mesh_utils.hpp"
+#include <string>
 
-int main()
+int main(int argc, char *argv[])
 {
-    const int nx = 10;
-    const int ny = 10;
-    const int dim = 2;
-    const int order = 1;
 
-    // 1. Create the initial physical mesh.
-    mfem::Mesh mesh(
-        nx, ny,
-        mfem::Element::TRIANGLE,
-        true, 1.0, 1.0);
+   orch::Config cfg; // Initialized with default settings in adaptive_orchestration
+   std::string logs = "all";
+   mfem::OptionsParser args(argc, argv);
+   args.AddOption(&cfg.n,           "-n",  "--elements",   "Elements per side.");
+   args.AddOption(&cfg.alpha,       "-a",  "--alpha",      "Feature steepness.");
+   args.AddOption(&cfg.cx,          "-cx", "--cx",         "Feature centre x.");
+   args.AddOption(&cfg.cy,          "-cy", "--cy",         "Feature centre y.");
+   args.AddOption(&cfg.max_cycles,  "-c",  "--cycles",     "Max cycles.");
+   args.AddOption(&cfg.move_tol,    "-tol","--move-tol",   "Stop tolerance on relative displacement.");
+   args.AddOption(&cfg.export_visit,"-e",  "--export",     "-ne", "--no-export", "Write VisIt output.");
+   args.AddOption(&logs,            "-log","--log",        "Loggers: all | none | loop,solve,monitor,mesh,checks");
+   args.AddOption(&cfg.csv_path,    "-csv","--csv",        "History CSV ('' = none).");
+   args.Parse();
+   if (!args.Good()) { args.PrintUsage(std::cout); return 1; }
 
-    // 2. Define P1 nodal geometry.
-    mesh.SetCurvature(
-        order, false, dim, mfem::Ordering::byVDIM);
+   orch::SetLogs(cfg, logs);
+   std::string reason;
+   if (!orch::IsValid(cfg, reason))
+   {
+      std::cerr << "invalid configuration: " << reason << "\n";
+      return 2;
+   }
 
-    // 3. Create the fixed reference mesh.
-    mfem::Mesh reference_mesh(mesh);
-
-    // 4. Create the finite element collection.
-    mfem::H1_FECollection fec(order, dim);
-
-    // 5. Create the finite element space.
-    mfem::FiniteElementSpace fes(&mesh, &fec);
-
-    // 6. Create the solution and monitor fields.
-    mfem::GridFunction u(&fes);
-    mfem::GridFunction monitor(&fes);
-
-    u = 0.0;
-    monitor = 1.0;
-
-    // 7. Verify the physical mesh.
-    std::cout << "Physical mesh:\n";
-    std::cout << "Number of vertices: "
-              << mesh.GetNV() << "\n";
-    std::cout << "Number of elements: "
-              << mesh.GetNE() << "\n";
-    std::cout << "Mesh dimension: "
-              << mesh.Dimension() << "\n";
-    std::cout << "Boundary elements: "
-              << mesh.GetNBE() << "\n";
-
-    // 8. Verify the reference mesh.
-    std::cout << "\nReference mesh:\n";
-    std::cout << "Number of vertices: "
-              << reference_mesh.GetNV() << "\n";
-    std::cout << "Number of elements: "
-              << reference_mesh.GetNE() << "\n";
-
-    // 9. Verify the finite element objects.
-    std::cout << "\nFinite element information:\n";
-    std::cout << "Polynomial order: "
-              << order << "\n";
-    std::cout << "Degrees of freedom: "
-              << fes.GetNDofs() << "\n";
-    std::cout << "Solution vector size: "
-              << u.Size() << "\n";
-    std::cout << "Monitor vector size: "
-              << monitor.Size() << "\n";
-    std::cout << "Mesh coordinate vector size: "
-              << mesh.GetNodes()->Size() << "\n";
-
-// Test the mesh validation function.
-mfem::Vector new_nodes;
-
-mesh.GetNodes(new_nodes);
-
-bool valid = adaptivity::ValidateMesh(
-    mesh, new_nodes);
-
-if (valid)
-{
-    std::cout << "Mesh is valid!\n";
+   try
+   {
+      orch::Simulation simulation(cfg);
+      const orch::Result res = simulation.Run();
+      orch::PrintHistory(res);
+      orch::PrintSummary(res);
+      if (!cfg.csv_path.empty()) { orch::WriteCsv(cfg.csv_path, res); }
+      return res.Ok() ? 0 : 3;
+   }
+   catch (const std::exception &e)
+   {
+      std::cerr << "fatal: " << e.what() << "\n";
+      return 4;
+   }
 }
-else
-{
-    std::cout << "Mesh is invalid!\n";
-}
-
-    return 0;
-}
-
