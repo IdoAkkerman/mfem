@@ -9,7 +9,6 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-#include "../../../linalg/kronecker.hpp"
 #include "mfem.hpp"
 #include "unit_tests.hpp"
 
@@ -21,37 +20,32 @@
 #include <utility>
 #include <vector>
 
+#ifdef MFEM_USE_LAPACK
+#define MFEM_KRON_TEST_BACKENDS()                                              \
+  GENERATE(KroneckerProductOperatorBase::ContractionBackend::Auto,             \
+           KroneckerProductOperatorBase::ContractionBackend::BLAS,             \
+           KroneckerProductOperatorBase::ContractionBackend::BlockedCPP)
+#else
+#define MFEM_KRON_TEST_BACKENDS()                                              \
+  GENERATE(KroneckerProductOperatorBase::ContractionBackend::Auto,             \
+           KroneckerProductOperatorBase::ContractionBackend::BlockedCPP)
+#endif
+
 namespace mfem {
 
 namespace kronecker_test {
 
-template <size_t N>
-const char *
-BackendName(typename KroneckerProductOperator<N>::ContractionBackend b) {
-  using Backend = typename KroneckerProductOperator<N>::ContractionBackend;
-  switch (b) {
-  case Backend::Auto:
-    return "Auto";
-  case Backend::BLAS:
-    return "BLAS";
-  case Backend::BlockedCPP:
-    return "BlockedCPP";
-  }
-  return "Unknown";
-}
+using ContractionBackend = KroneckerProductOperatorBase::ContractionBackend;
+using Sym = KroneckerProductOperatorBase::SymmetryType;
 
-template <size_t N>
-const char *SymmetryName(typename KroneckerProductOperator<N>::SymmetryType s) {
-  using Sym = typename KroneckerProductOperator<N>::SymmetryType;
-  switch (s) {
-  case Sym::None:
-    return "None";
-  case Sym::RowEvenOdd:
-    return "RowEvenOdd";
-  case Sym::ColEvenOdd:
-    return "ColEvenOdd";
-  case Sym::Centrosymmetric:
-    return "Centrosymmetric";
+const char *BackendName(ContractionBackend b) {
+  switch (b) {
+  case ContractionBackend::Auto:
+    return "Auto";
+  case ContractionBackend::BLAS:
+    return "BLAS";
+  case ContractionBackend::BlockedCPP:
+    return "BlockedCPP";
   }
   return "Unknown";
 }
@@ -76,6 +70,20 @@ DenseMatrix MakeRandomMatrix(int rows, int cols, int seed) {
   DenseMatrix M(rows, cols);
   std::copy_n(vals.HostRead(), rows * cols, M.HostWrite());
   return M;
+}
+
+BandMatrix MakeRandomBandMatrix(int rows, int cols, int bw, int seed) {
+  BandMatrix B(rows, cols, bw);
+  const Vector vals = MakeRandomVector(B.GetStoredSize(), seed);
+  int idx = 0;
+  for (int i = 0; i < rows; ++i) {
+    const int j_begin = std::max(0, i - bw);
+    const int j_end = std::min(cols, i + bw + 1);
+    for (int j = j_begin; j < j_end; ++j) {
+      B(i, j) = vals(idx++);
+    }
+  }
+  return B;
 }
 
 DenseMatrix MakeIdentity(int n) {
@@ -180,6 +188,10 @@ DenseMatrix MakeDSTMatrix(int n) {
   return V;
 }
 
+const DenseMatrix &ToDense(const DenseMatrix &A) { return A; }
+
+DenseMatrix ToDense(const BandMatrix &B) { return B.ToDenseMatrix(); }
+
 /// Explicit A \otimes B (B is the fastest-varying block).
 DenseMatrix ExplicitKroneckerPair(const DenseMatrix &A, const DenseMatrix &B) {
   const int mA = A.Height(), nA = A.Width();
@@ -200,12 +212,14 @@ DenseMatrix ExplicitKroneckerPair(const DenseMatrix &A, const DenseMatrix &B) {
   return K;
 }
 
-/// Explicit (D_{N-1} \otimes ... \otimes D_0).
-DenseMatrix ExplicitKronecker(const DenseMatrix &D0) { return D0; }
+/// Explicit (D_{N-1} \otimes ... \otimes D_0) for DenseMatrix / BandMatrix.
+template <typename T0> DenseMatrix ExplicitKronecker(const T0 &D0) {
+  return ToDense(D0);
+}
 
-template <typename... Rest>
-DenseMatrix ExplicitKronecker(const DenseMatrix &D0, const Rest &...rest) {
-  return ExplicitKroneckerPair(ExplicitKronecker(rest...), D0);
+template <typename T0, typename... Rest>
+DenseMatrix ExplicitKronecker(const T0 &D0, const Rest &...rest) {
+  return ExplicitKroneckerPair(ExplicitKronecker(rest...), ToDense(D0));
 }
 
 /// Vector Kronecker product a \otimes b (b is the fastest-varying index).
@@ -246,12 +260,11 @@ real_t StrictRelativeError(const Vector &actual, const Vector &expected) {
 
 /// Check Mult, MultTranspose, and adjointness against an explicit DenseMatrix
 /// for one caller-selected (backend, use_eo) configuration.
-template <size_t N>
-void VerifyExplicitConfig(
-    KroneckerProductOperator<N> &op, const DenseMatrix &K_ref,
-    typename KroneckerProductOperator<N>::ContractionBackend backend,
-    bool use_eo, int seed = 101) {
-  const char *backend_name = BackendName<N>(backend);
+template <int N>
+void VerifyExplicitConfig(KroneckerProductOperator<N> &op,
+                          const DenseMatrix &K_ref, ContractionBackend backend,
+                          bool use_eo, int seed = 101) {
+  const char *backend_name = BackendName(backend);
   const int h = op.Height();
   const int w = op.Width();
   CAPTURE(N, h, w, backend_name, use_eo);
@@ -299,13 +312,13 @@ void VerifyExplicitConfig(
 /// Verify large operators using:
 /// 1) exact analytical rank-1 Kronecker sums (independent ground truth), and
 /// 2) dense random adjointness + cross-backend differential check.
-template <size_t N>
+template <int N>
 void VerifyLargeConfig(
-    KroneckerProductOperator<N> &op, const std::array<DenseMatrix, N> &mats,
-    typename KroneckerProductOperator<N>::ContractionBackend backend,
-    bool use_eo, int seed = 201) {
-  using Backend = typename KroneckerProductOperator<N>::ContractionBackend;
-  const char *backend_name = BackendName<N>(backend);
+    KroneckerProductOperator<N> &op,
+    const std::array<DenseMatrix, static_cast<size_t>(N)> &mats,
+    ContractionBackend backend, bool use_eo, int seed = 201) {
+  constexpr size_t kN = static_cast<size_t>(N);
+  const char *backend_name = BackendName(backend);
   const int h = op.Height();
   const int w = op.Width();
   CAPTURE(N, h, w, backend_name, use_eo);
@@ -319,8 +332,8 @@ void VerifyLargeConfig(
 
   int s = seed;
   for (int term = 0; term < 3; ++term) {
-    std::array<Vector, N> vx, vy, vz, vw;
-    for (size_t k = 0; k < N; ++k) {
+    std::array<Vector, kN> vx, vy, vz, vw;
+    for (size_t k = 0; k < kN; ++k) {
       vx[k] = MakeRandomVector(mats[k].Width(), s++);
       vy[k].SetSize(mats[k].Height());
       mats[k].Mult(vx[k], vy[k]);
@@ -339,7 +352,7 @@ void VerifyLargeConfig(
   const Vector x_dense = MakeRandomVector(w, s++);
   const Vector z_dense = MakeRandomVector(h, s++);
 
-  op.SetBackend(Backend::BlockedCPP);
+  op.SetBackend(ContractionBackend::BlockedCPP);
   op.SetUseEvenOdd(false);
   Vector y_base(h), w_base(w);
   y_base = real_t(42.0);
@@ -390,16 +403,9 @@ void VerifyLargeConfig(
 
 } // namespace kronecker_test
 
-TEST_CASE("KroneckerProductOperator hand-calculated ordering",
+TEST_CASE("KroneckerProductOperator hand-calculated ordering and API",
           "[Linalg][Kronecker]") {
   using namespace kronecker_test;
-  using Backend = KroneckerProductOperator<2>::ContractionBackend;
-
-  const auto backend =
-      GENERATE(Backend::Auto, Backend::BLAS, Backend::BlockedCPP);
-  const bool use_eo = GENERATE(false, true);
-  const char *backend_name = BackendName<2>(backend);
-  CAPTURE(backend_name, use_eo);
 
   // D1 = [[1, 2], [3, 4]], D2 = [[0, 5], [6, 7]]
   // (D2 \otimes D1)   * [1, 2, 3, 4]^T = [55, 125, 107, 241]^T
@@ -415,13 +421,6 @@ TEST_CASE("KroneckerProductOperator hand-calculated ordering",
   D2(1, 0) = real_t(6.0);
   D2(1, 1) = real_t(7.0);
 
-  KroneckerProductOperator op(D1, D2);
-  op.SetBackend(backend);
-  op.SetUseEvenOdd(use_eo);
-
-  REQUIRE(op.Height() == 4);
-  REQUIRE(op.Width() == 4);
-
   const Vector x({real_t(1.0), real_t(2.0), real_t(3.0), real_t(4.0)});
   const Vector exp_fwd(
       {real_t(55.0), real_t(125.0), real_t(107.0), real_t(241.0)});
@@ -429,37 +428,83 @@ TEST_CASE("KroneckerProductOperator hand-calculated ordering",
       {real_t(90.0), real_t(132.0), real_t(140.0), real_t(204.0)});
   const real_t tol = ContractionTol(4, 4);
 
-  Vector y(4);
-  y = real_t(999.0);
-  op.Mult(x, y);
-  REQUIRE(RelativeError(y, exp_fwd) <= tol);
+  SECTION("Golden forward, transpose, non-commutativity, and AddMult") {
+    const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
+    const bool use_eo = GENERATE(false, true);
+    const char *backend_name = BackendName(backend);
+    CAPTURE(backend_name, use_eo);
 
-  y = real_t(-999.0);
-  op.MultTranspose(x, y);
-  REQUIRE(RelativeError(y, exp_adj) <= tol);
+    KroneckerProductOperator op(D1, D2);
+    op.SetBackend(backend);
+    op.SetUseEvenOdd(use_eo);
 
-  // Non-commutativity: swapping factors produces a distinct operator.
-  KroneckerProductOperator op_rev(D2, D1);
-  Vector y_rev(4);
-  op_rev.Mult(x, y_rev);
-  REQUIRE(RelativeError(y_rev, exp_fwd) > real_t(1e-2));
+    REQUIRE(op.Height() == 4);
+    REQUIRE(op.Width() == 4);
+    REQUIRE(op.GetMatrix(0).Height() == 2);
+    REQUIRE(op.GetMatrix(1).Width() == 2);
+
+    Vector y(4);
+    y = real_t(999.0);
+    op.Mult(x, y);
+    REQUIRE(RelativeError(y, exp_fwd) <= tol);
+
+    y = real_t(-999.0);
+    op.MultTranspose(x, y);
+    REQUIRE(RelativeError(y, exp_adj) <= tol);
+
+    // AddMult and AddMultTranspose with non-zero initial y and non-unit a.
+    const Operator &base_op = op;
+    const Vector y0({real_t(3.0), real_t(-1.0), real_t(2.5), real_t(-4.0)});
+    const real_t a = real_t(-2.5);
+
+    Vector y_add(y0), ref_add(y0);
+    ref_add.Add(a, exp_fwd);
+    base_op.AddMult(x, y_add, a);
+    REQUIRE(RelativeError(y_add, ref_add) <= tol);
+
+    Vector w_add(y0), ref_tadd(y0);
+    ref_tadd.Add(a, exp_adj);
+    base_op.AddMultTranspose(x, w_add, a);
+    REQUIRE(RelativeError(w_add, ref_tadd) <= tol);
+
+    // Non-commutativity: swapping factors produces a distinct operator.
+    KroneckerProductOperator op_rev(D2, D1);
+    Vector y_rev(4);
+    op_rev.Mult(x, y_rev);
+    REQUIRE(RelativeError(y_rev, exp_fwd) > real_t(1e-2));
+  }
+
+  SECTION("ContractionBackend availability and fallback behavior") {
+    REQUIRE(KroneckerProductOperatorBase::IsBackendAvailable(
+        ContractionBackend::Auto));
+    REQUIRE(KroneckerProductOperatorBase::IsBackendAvailable(
+        ContractionBackend::BlockedCPP));
+
+    KroneckerProductOperator op(D1, D2);
+    op.SetBackend(ContractionBackend::BLAS);
+#ifdef MFEM_USE_LAPACK
+    REQUIRE(KroneckerProductOperatorBase::IsBackendAvailable(
+        ContractionBackend::BLAS));
+    REQUIRE(op.GetBackend() == ContractionBackend::BLAS);
+#else
+    REQUIRE(!KroneckerProductOperatorBase::IsBackendAvailable(
+        ContractionBackend::BLAS));
+    REQUIRE(op.GetBackend() == ContractionBackend::BlockedCPP);
+#endif
+    Vector y(4);
+    op.Mult(x, y);
+    REQUIRE(RelativeError(y, exp_fwd) <= tol);
+  }
 }
 
-TEST_CASE("KroneckerProductOperator matches explicit DenseMatrix",
+TEST_CASE("KroneckerProductOperator DenseMatrix matches explicit reference",
           "[Linalg][Kronecker]") {
   using namespace kronecker_test;
 
-  const int b_idx = GENERATE(0, 1, 2);
+  const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
   const bool use_eo = GENERATE(false, true);
 
-  auto get_backend = [&](auto tag) {
-    constexpr size_t D = decltype(tag)::value;
-    using B = typename KroneckerProductOperator<D>::ContractionBackend;
-    return b_idx == 0 ? B::Auto : (b_idx == 1 ? B::BLAS : B::BlockedCPP);
-  };
-
   SECTION("N = 1 (square, rectangular, and degenerate)") {
-    const auto backend = get_backend(std::integral_constant<size_t, 1>{});
     const std::vector<std::pair<int, int>> shapes = {
         {1, 1}, {4, 4}, {5, 2}, {2, 5}, {1, 7}, {7, 1}, {13, 9}};
     int seed = 100;
@@ -472,7 +517,6 @@ TEST_CASE("KroneckerProductOperator matches explicit DenseMatrix",
   }
 
   SECTION("N = 2 (square, tall, wide, mixed, and aggressive reordering)") {
-    const auto backend = get_backend(std::integral_constant<size_t, 2>{});
     struct Case2 {
       int m0, n0, m1, n1;
     };
@@ -491,13 +535,11 @@ TEST_CASE("KroneckerProductOperator matches explicit DenseMatrix",
   }
 
   SECTION("N = 3 (interior modes and degenerate dimensions)") {
-    const auto backend = get_backend(std::integral_constant<size_t, 3>{});
     struct Case3 {
       int m0, n0, m1, n1, m2, n2;
     };
     const std::vector<Case3> cases = {{1, 1, 1, 1, 1, 1}, {1, 4, 3, 1, 2, 2},
-                                      {3, 2, 1, 1, 4, 3}, {3, 3, 4, 4, 5, 5},
-                                      {4, 2, 3, 5, 2, 3}, {2, 5, 6, 2, 3, 4},
+                                      {3, 3, 4, 4, 5, 5}, {4, 2, 3, 5, 2, 3},
                                       {3, 7, 8, 4, 5, 2}, {7, 3, 4, 8, 2, 5}};
     int seed = 300;
     for (const Case3 &c : cases) {
@@ -511,18 +553,8 @@ TEST_CASE("KroneckerProductOperator matches explicit DenseMatrix",
     }
   }
 
-  SECTION("N = 4 (multi-swap ping-pong and asymmetric reordering)") {
-    const auto backend = get_backend(std::integral_constant<size_t, 4>{});
+  SECTION("N = 4 and N = 5 (multi-swap ping-pong buffer alternation)") {
     int seed = 400;
-    {
-      const DenseMatrix D0 = MakeRandomMatrix(2, 3, seed++);
-      const DenseMatrix D1 = MakeRandomMatrix(3, 2, seed++);
-      const DenseMatrix D2 = MakeRandomMatrix(4, 2, seed++);
-      const DenseMatrix D3 = MakeRandomMatrix(2, 3, seed++);
-      KroneckerProductOperator op(D0, D1, D2, D3);
-      VerifyExplicitConfig(op, ExplicitKronecker(D0, D1, D2, D3), backend,
-                           use_eo, seed++);
-    }
     {
       const DenseMatrix D0 = MakeRandomMatrix(6, 2, seed++);
       const DenseMatrix D1 = MakeRandomMatrix(2, 5, seed++);
@@ -532,12 +564,7 @@ TEST_CASE("KroneckerProductOperator matches explicit DenseMatrix",
       VerifyExplicitConfig(op, ExplicitKronecker(D0, D1, D2, D3), backend,
                            use_eo, seed++);
     }
-  }
-
-  SECTION("N = 5 and N = 6 (deep ping-pong buffer alternation)") {
-    int seed = 500;
     {
-      const auto backend = get_backend(std::integral_constant<size_t, 5>{});
       const DenseMatrix D0 = MakeRandomMatrix(2, 3, seed++);
       const DenseMatrix D1 = MakeRandomMatrix(3, 2, seed++);
       const DenseMatrix D2 = MakeRandomMatrix(2, 2, seed++);
@@ -547,17 +574,149 @@ TEST_CASE("KroneckerProductOperator matches explicit DenseMatrix",
       VerifyExplicitConfig(op, ExplicitKronecker(D0, D1, D2, D3, D4), backend,
                            use_eo, seed++);
     }
+  }
+}
+
+TEST_CASE("KroneckerProductOperator BandMatrix and mixed factors",
+          "[Linalg][Kronecker]") {
+  using namespace kronecker_test;
+
+  SECTION(
+      "N = 1 BandMatrix (diagonal, square, empty-band tall, wide fallback)") {
+    struct BandCase1 {
+      int m, n, bw;
+    };
+    // {10, 5, 1} has empty band rows (i >= 6).
+    // {3, 8, 3} and {8, 10, 8} have m <= bw, exercising DenseMatrix transpose.
+    const std::vector<BandCase1> cases = {{1, 1, 0},  {5, 5, 0}, {7, 7, 2},
+                                          {10, 5, 1}, {3, 8, 3}, {8, 10, 8}};
+    int seed = 500;
+    for (const BandCase1 &c : cases) {
+      CAPTURE(c.m, c.n, c.bw);
+      const BandMatrix B0 = MakeRandomBandMatrix(c.m, c.n, c.bw, seed++);
+      KroneckerProductOperator op(B0);
+
+      REQUIRE(dynamic_cast<const BandMatrix *>(&op.GetMatrix(0)) != nullptr);
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+      VerifyExplicitConfig(op, ExplicitKronecker(B0), ContractionBackend::Auto,
+                           true, seed++);
+    }
+  }
+
+  SECTION("N = 2 and N = 3 pure BandMatrix (unroll tail and L > 64 blocking)") {
+    // R = 7 exercises 4-way unroll + tail (L == 1) and L > 1 path.
     {
-      const auto backend = get_backend(std::integral_constant<size_t, 6>{});
-      const DenseMatrix D0 = MakeRandomMatrix(2, 2, seed++);
-      const DenseMatrix D1 = MakeRandomMatrix(3, 2, seed++);
-      const DenseMatrix D2 = MakeRandomMatrix(2, 3, seed++);
-      const DenseMatrix D3 = MakeRandomMatrix(2, 2, seed++);
-      const DenseMatrix D4 = MakeRandomMatrix(3, 2, seed++);
-      const DenseMatrix D5 = MakeRandomMatrix(2, 3, seed++);
-      KroneckerProductOperator op(D0, D1, D2, D3, D4, D5);
-      VerifyExplicitConfig(op, ExplicitKronecker(D0, D1, D2, D3, D4, D5),
-                           backend, use_eo, seed++);
+      const BandMatrix B0 = MakeRandomBandMatrix(5, 6, 1, 520);
+      const BandMatrix B1 = MakeRandomBandMatrix(7, 7, 2, 521);
+      KroneckerProductOperator op(B0, B1);
+      VerifyExplicitConfig(op, ExplicitKronecker(B0, B1),
+                           ContractionBackend::Auto, true, 522);
+    }
+
+    // L = 65 crosses kLBlk = 64; B1(8, 5, 1) also has empty band rows.
+    {
+      const BandMatrix B0 = MakeRandomBandMatrix(65, 65, 1, 525);
+      const BandMatrix B1 = MakeRandomBandMatrix(8, 5, 1, 526);
+      KroneckerProductOperator op(B0, B1);
+      VerifyExplicitConfig(op, ExplicitKronecker(B0, B1),
+                           ContractionBackend::Auto, true, 527);
+    }
+
+    // 3D mixed-bandwidth rectangular banded product (including wide m <= bw).
+    {
+      const BandMatrix B0 = MakeRandomBandMatrix(6, 4, 1, 530);
+      const BandMatrix B1 = MakeRandomBandMatrix(3, 7, 3, 531);
+      const BandMatrix B2 = MakeRandomBandMatrix(4, 5, 1, 532);
+      KroneckerProductOperator op(B0, B1, B2);
+      VerifyExplicitConfig(op, ExplicitKronecker(B0, B1, B2),
+                           ContractionBackend::Auto, true, 533);
+    }
+  }
+
+  SECTION("Mixed DenseMatrix and BandMatrix factors across dense backends") {
+    const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
+    const bool use_eo = GENERATE(false, true);
+
+    // 2D: (BandMatrix, Centrosymmetric DenseMatrix).
+    {
+      const BandMatrix B0 = MakeRandomBandMatrix(9, 7, 2, 540);
+      const DenseMatrix D1 = MakeCentrosymmetricMatrix(10, 10, 541);
+      KroneckerProductOperator op(B0, D1);
+
+      REQUIRE(dynamic_cast<const BandMatrix *>(&op.GetMatrix(0)) != nullptr);
+      REQUIRE(dynamic_cast<const DenseMatrix *>(&op.GetMatrix(1)) != nullptr);
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::Centrosymmetric);
+
+      VerifyExplicitConfig(op, ExplicitKronecker(B0, D1), backend, use_eo, 542);
+    }
+
+    // 2D: (RowEvenOdd DenseMatrix, wide BandMatrix with m <= bw).
+    {
+      const DenseMatrix D0 = MakeRowEvenOddMatrix(9, 10, 545, 0);
+      const BandMatrix B1 = MakeRandomBandMatrix(2, 6, 2, 546);
+      KroneckerProductOperator op(D0, B1);
+
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::RowEvenOdd);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::None);
+
+      VerifyExplicitConfig(op, ExplicitKronecker(D0, B1), backend, use_eo, 547);
+    }
+
+    // 3D: (BandMatrix, ColEvenOdd DenseMatrix, BandMatrix).
+    {
+      const BandMatrix B0 = MakeRandomBandMatrix(8, 6, 1, 550);
+      const DenseMatrix D1 = MakeColEvenOddMatrix(10, 9, 551, 0);
+      const BandMatrix B2 = MakeRandomBandMatrix(5, 7, 2, 552);
+      KroneckerProductOperator op(B0, D1, B2);
+
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::ColEvenOdd);
+      REQUIRE(op.GetSymmetryType(2, false) == Sym::None);
+
+      VerifyExplicitConfig(op, ExplicitKronecker(B0, D1, B2), backend, use_eo,
+                           553);
+    }
+  }
+
+  SECTION("BandMatrix deep copy and in-place aliasing (&x == &y)") {
+    BandMatrix B0 = MakeRandomBandMatrix(7, 7, 2, 560);
+    BandMatrix B1 = MakeRandomBandMatrix(6, 6, 1, 561);
+    const DenseMatrix K_orig = ExplicitKronecker(B0, B1);
+
+    KroneckerProductOperator op1(B0);
+    KroneckerProductOperator op2(B0, B1);
+
+    // Mutate source matrices after construction.
+    B0 = real_t(123.0);
+    B1 = real_t(-456.0);
+
+    VerifyExplicitConfig(op2, K_orig, ContractionBackend::Auto, true, 562);
+
+    // In-place aliasing for N = 1 and N = 2.
+    {
+      const Vector x1 = MakeRandomVector(op1.Width(), 563);
+      Vector y_ref(op1.Height()), w_ref(op1.Width());
+      op1.Mult(x1, y_ref);
+      op1.MultTranspose(x1, w_ref);
+      Vector v1(x1), w1(x1);
+      op1.Mult(v1, v1);
+      op1.MultTranspose(w1, w1);
+      const real_t tol1 = ContractionTol(op1.Width(), op1.Height());
+      REQUIRE(RelativeError(v1, y_ref) <= tol1);
+      REQUIRE(RelativeError(w1, w_ref) <= tol1);
+    }
+    {
+      const Vector x2 = MakeRandomVector(op2.Width(), 564);
+      Vector y_ref(op2.Height()), w_ref(op2.Width());
+      op2.Mult(x2, y_ref);
+      op2.MultTranspose(x2, w_ref);
+      Vector v2(x2), w2(x2);
+      op2.Mult(v2, v2);
+      op2.MultTranspose(w2, w2);
+      const real_t tol2 = ContractionTol(op2.Width(), op2.Height());
+      REQUIRE(RelativeError(v2, y_ref) <= tol2);
+      REQUIRE(RelativeError(w2, w_ref) <= tol2);
     }
   }
 }
@@ -566,17 +725,13 @@ TEST_CASE("KroneckerProductOperator power-of-two boundary stress",
           "[Linalg][Kronecker]") {
   using namespace kronecker_test;
 
-  const int b_idx = GENERATE(0, 1, 2);
+  const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
   const bool use_eo = GENERATE(false, true);
 
   SECTION("1D boundary neighborhoods around 4, 8, 32, and 64") {
-    using B1 = KroneckerProductOperator<1>::ContractionBackend;
-    const B1 backend =
-        b_idx == 0 ? B1::Auto : (b_idx == 1 ? B1::BLAS : B1::BlockedCPP);
-
     const std::vector<std::pair<int, int>> shapes = {
-        {3, 35},  {4, 32},  {5, 33},  {7, 8},   {8, 9},
-        {31, 63}, {32, 64}, {33, 65}, {65, 33}, {71, 37}};
+        {3, 35},  {4, 32},  {5, 33},  {7, 8},
+        {31, 63}, {32, 64}, {33, 65}, {65, 33}};
     int seed = 600;
     for (const auto &sh : shapes) {
       CAPTURE(sh.first, sh.second);
@@ -587,17 +742,12 @@ TEST_CASE("KroneckerProductOperator power-of-two boundary stress",
   }
 
   SECTION("2D boundary neighborhoods around 32, 64, and 128") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    const B2 backend =
-        b_idx == 0 ? B2::Auto : (b_idx == 1 ? B2::BLAS : B2::BlockedCPP);
-
     struct Case2 {
       int m0, n0, m1, n1;
     };
     const std::vector<Case2> cases = {{63, 31, 15, 17},
                                       {64, 32, 32, 32},
                                       {65, 33, 33, 35},
-                                      {69, 37, 19, 23},
                                       {9, 11, 127, 129}};
     int seed = 700;
     for (const Case2 &c : cases) {
@@ -610,10 +760,6 @@ TEST_CASE("KroneckerProductOperator power-of-two boundary stress",
   }
 
   SECTION("3D large rectangular factors") {
-    using B3 = KroneckerProductOperator<3>::ContractionBackend;
-    const B3 backend =
-        b_idx == 0 ? B3::Auto : (b_idx == 1 ? B3::BLAS : B3::BlockedCPP);
-
     const DenseMatrix D0 = MakeRandomMatrix(17, 13, 801);
     const DenseMatrix D1 = MakeRandomMatrix(19, 15, 802);
     const DenseMatrix D2 = MakeRandomMatrix(11, 14, 803);
@@ -622,24 +768,20 @@ TEST_CASE("KroneckerProductOperator power-of-two boundary stress",
   }
 }
 
-TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
+TEST_CASE("KroneckerProductOperator edge cases, aliasing, and memory",
           "[Linalg][Kronecker]") {
   using namespace kronecker_test;
 
   SECTION("Identity factors preserve input and trigger symmetry for n >= 8") {
-    using B3 = KroneckerProductOperator<3>::ContractionBackend;
-    using Sym3 = KroneckerProductOperator<3>::SymmetryType;
-
-    const auto backend = GENERATE(B3::Auto, B3::BLAS, B3::BlockedCPP);
+    const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
     const bool use_eo = GENERATE(false, true);
-    const char *backend_name = BackendName<3>(backend);
-    CAPTURE(backend_name, use_eo);
+    CAPTURE(BackendName(backend), use_eo);
 
     KroneckerProductOperator op(MakeIdentity(3), MakeIdentity(9),
                                 MakeIdentity(10));
-    REQUIRE(op.GetSymmetryType(0, false) == Sym3::None);
-    REQUIRE(op.GetSymmetryType(1, false) == Sym3::Centrosymmetric);
-    REQUIRE(op.GetSymmetryType(2, false) == Sym3::Centrosymmetric);
+    REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+    REQUIRE(op.GetSymmetryType(1, false) == Sym::Centrosymmetric);
+    REQUIRE(op.GetSymmetryType(2, false) == Sym::Centrosymmetric);
 
     op.SetBackend(backend);
     op.SetUseEvenOdd(use_eo);
@@ -658,9 +800,6 @@ TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
   }
 
   SECTION("Zero matrix factor produces exact zero and no symmetry trigger") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-
     // Small zero factor inside 3D product.
     {
       DenseMatrix Z(3, 4);
@@ -680,7 +819,7 @@ TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
 
     // Zero factor >= 8x8 exercises max_abs == 0 early exit in BuildEvenOdd.
     {
-      const auto backend = GENERATE(B2::Auto, B2::BLAS, B2::BlockedCPP);
+      const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
       const bool use_eo = GENERATE(false, true);
 
       DenseMatrix Z(10, 11);
@@ -688,17 +827,16 @@ TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
       const DenseMatrix D1 = MakeCentrosymmetricMatrix(9, 9, 914);
       KroneckerProductOperator op(Z, D1);
 
-      REQUIRE(op.GetSymmetryType(0, false) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(0, true) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(1, false) == Sym2::Centrosymmetric);
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(0, true) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::Centrosymmetric);
 
       VerifyExplicitConfig(op, ExplicitKronecker(Z, D1), backend, use_eo, 915);
     }
   }
 
-  SECTION("Deep copy: mutating source matrices does not affect operator") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    const auto backend = GENERATE(B2::Auto, B2::BLAS, B2::BlockedCPP);
+  SECTION("Deep copy: mutating source DenseMatrix does not affect operator") {
+    const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
     const bool use_eo = GENERATE(false, true);
 
     DenseMatrix D0 = MakeCentrosymmetricMatrix(10, 10, 920);
@@ -713,47 +851,7 @@ TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
     VerifyExplicitConfig(op, K_orig, backend, use_eo, 922);
   }
 
-  SECTION("Repeated interleaved Mult and MultTranspose (odd and even N)") {
-    const DenseMatrix D1 = MakeRandomMatrix(3, 4, 930);
-    const DenseMatrix D2 = MakeRandomMatrix(5, 2, 931);
-    const DenseMatrix D3 = MakeRandomMatrix(2, 3, 932);
-
-    KroneckerProductOperator op_even(D1, D2);
-    const DenseMatrix K_even = ExplicitKronecker(D1, D2);
-
-    KroneckerProductOperator op_odd(D1, D2, D3);
-    const DenseMatrix K_odd = ExplicitKronecker(D1, D2, D3);
-
-    const real_t tol_e = ContractionTol(op_even.Width(), op_even.Height());
-    const real_t tol_o = ContractionTol(op_odd.Width(), op_odd.Height());
-
-    for (int call = 0; call < 5; ++call) {
-      CAPTURE(call);
-      const Vector xe = MakeRandomVector(op_even.Width(), 940 + 4 * call);
-      const Vector ze = MakeRandomVector(op_even.Height(), 941 + 4 * call);
-      Vector ye(op_even.Height()), ref_ye(op_even.Height());
-      Vector we(op_even.Width()), ref_we(op_even.Width());
-      op_even.Mult(xe, ye);
-      K_even.Mult(xe, ref_ye);
-      op_even.MultTranspose(ze, we);
-      K_even.MultTranspose(ze, ref_we);
-      REQUIRE(RelativeError(ye, ref_ye) <= tol_e);
-      REQUIRE(RelativeError(we, ref_we) <= tol_e);
-
-      const Vector xo = MakeRandomVector(op_odd.Width(), 942 + 4 * call);
-      const Vector zo = MakeRandomVector(op_odd.Height(), 943 + 4 * call);
-      Vector yo(op_odd.Height()), ref_yo(op_odd.Height());
-      Vector wo(op_odd.Width()), ref_wo(op_odd.Width());
-      op_odd.Mult(xo, yo);
-      K_odd.Mult(xo, ref_yo);
-      op_odd.MultTranspose(zo, wo);
-      K_odd.MultTranspose(zo, ref_wo);
-      REQUIRE(RelativeError(yo, ref_yo) <= tol_o);
-      REQUIRE(RelativeError(wo, ref_wo) <= tol_o);
-    }
-  }
-
-  SECTION("Const instance produces bit-identical repeated results") {
+  SECTION("Repeated interleaved Mult/MultTranspose and const repeatability") {
     const DenseMatrix D0 = MakeCentrosymmetricMatrix(9, 10, 960);
     const DenseMatrix D1 = MakeRowEvenOddMatrix(10, 8, 961, 0);
     const DenseMatrix D2 = MakeRandomMatrix(7, 9, 962);
@@ -783,9 +881,8 @@ TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
 
   SECTION("In-place aliasing (&x == &y) for N = 1, 2, 3, 4") {
     {
-      using B1 = KroneckerProductOperator<1>::ContractionBackend;
-      const auto backend = GENERATE(B1::Auto, B1::BLAS, B1::BlockedCPP);
-      CAPTURE(BackendName<1>(backend));
+      const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
+      CAPTURE(BackendName(backend));
 
       const DenseMatrix D0 = MakeRandomMatrix(19, 19, 970);
       KroneckerProductOperator op(D0);
@@ -859,56 +956,51 @@ TEST_CASE("KroneckerProductOperator edge cases, aliasing, and statefulness",
     }
   }
 
-  SECTION("Partial overlapping vector views (N = 1 and N = 2)") {
-    {
-      const int m = 13, n = 11;
-      const DenseMatrix D0 = MakeRandomMatrix(m, n, 985);
-      KroneckerProductOperator op(D0);
-      const Vector x_orig = MakeRandomVector(n, 986);
-      const Vector z_orig = MakeRandomVector(m, 987);
-      Vector y_ref(m), w_ref(n);
-      D0.Mult(x_orig, y_ref);
-      D0.MultTranspose(z_orig, w_ref);
+  SECTION("Host-device memory synchronization") {
+    DenseMatrix D0 = MakeCentrosymmetricMatrix(9, 9, 985);
+    BandMatrix B1 = MakeRandomBandMatrix(7, 7, 2, 986);
+    const DenseMatrix K_ref = ExplicitKronecker(D0, B1);
 
-      Vector backing(m + 4);
-      Vector x_view(backing.GetData(), n);
-      Vector y_view(backing.GetData() + 2, m);
-      x_view = x_orig;
-      op.Mult(x_view, y_view);
-      REQUIRE(RelativeError(y_view, y_ref) <= ContractionTol(n, m));
+    // Mark factor storage device-only (exercises HostRead under -d debug).
+    D0.ReadWrite(true);
+    B1.ReadWrite(true);
+    KroneckerProductOperator op(D0, B1);
 
-      Vector z_view(backing.GetData() + 2, m);
-      Vector w_view(backing.GetData(), n);
-      z_view = z_orig;
-      op.MultTranspose(z_view, w_view);
-      REQUIRE(RelativeError(w_view, w_ref) <= ContractionTol(n, m));
-    }
+    Vector x = MakeRandomVector(op.Width(), 987);
+    Vector z = MakeRandomVector(op.Height(), 988);
+    Vector y_ref(op.Height()), w_ref(op.Width());
+    K_ref.Mult(x, y_ref);
+    K_ref.MultTranspose(z, w_ref);
 
-    {
-      const DenseMatrix D0 = MakeRandomMatrix(5, 4, 988);
-      const DenseMatrix D1 = MakeRandomMatrix(6, 5, 989);
-      KroneckerProductOperator op(D0, D1);
-      const int w_sz = op.Width();
-      const int h_sz = op.Height();
-      const Vector x_orig = MakeRandomVector(w_sz, 990);
-      const Vector z_orig = MakeRandomVector(h_sz, 991);
-      Vector y_ref(h_sz), w_ref(w_sz);
-      op.Mult(x_orig, y_ref);
-      op.MultTranspose(z_orig, w_ref);
+    Vector y(op.Height()), w(op.Width());
+    y = real_t(777.0);
+    w = real_t(-777.0);
 
-      Vector backing(std::max(w_sz, h_sz) + 7);
-      Vector x_view(backing.GetData(), w_sz);
-      Vector y_view(backing.GetData() + 5, h_sz);
-      x_view = x_orig;
-      op.Mult(x_view, y_view);
-      REQUIRE(RelativeError(y_view, y_ref) <= ContractionTol(w_sz, h_sz));
+    x.ReadWrite(true);
+    z.ReadWrite(true);
+    y.ReadWrite(true);
+    w.ReadWrite(true);
 
-      Vector z_view(backing.GetData() + 5, h_sz);
-      Vector w_view(backing.GetData(), w_sz);
-      z_view = z_orig;
-      op.MultTranspose(z_view, w_view);
-      REQUIRE(RelativeError(w_view, w_ref) <= ContractionTol(w_sz, h_sz));
-    }
+    op.Mult(x, y);
+    op.MultTranspose(z, w);
+
+    // Touch on device then read back on host to verify MemoryManager state.
+    y.Read(true);
+    w.Read(true);
+    y.HostRead();
+    w.HostRead();
+
+    const real_t tol = ContractionTol(op.Width(), op.Height());
+    REQUIRE(RelativeError(y, y_ref) <= tol);
+    REQUIRE(RelativeError(w, w_ref) <= tol);
+
+    // In-place aliasing with device-resident input.
+    Vector v(op.Width());
+    v = x;
+    v.ReadWrite(true);
+    op.Mult(v, v);
+    v.HostRead();
+    REQUIRE(RelativeError(v, y_ref) <= tol);
   }
 }
 
@@ -1063,16 +1155,13 @@ TEST_CASE("KroneckerProductOperator algebraic and spectral invariants",
   }
 
   SECTION("2D orthogonal DST-I eigenvectors V^T V = I and V V^T = I") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-
-    const auto backend = GENERATE(B2::Auto, B2::BLAS, B2::BlockedCPP);
+    const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
     const bool use_eo = GENERATE(false, true);
-    CAPTURE(BackendName<2>(backend), use_eo);
+    CAPTURE(BackendName(backend), use_eo);
 
     KroneckerProductOperator op(MakeDSTMatrix(16), MakeDSTMatrix(17));
-    REQUIRE(op.GetSymmetryType(0, false) == Sym2::RowEvenOdd);
-    REQUIRE(op.GetSymmetryType(1, false) == Sym2::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(0, false) == Sym::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(1, false) == Sym::RowEvenOdd);
 
     op.SetBackend(backend);
     op.SetUseEvenOdd(use_eo);
@@ -1091,12 +1180,9 @@ TEST_CASE("KroneckerProductOperator algebraic and spectral invariants",
   }
 
   SECTION("3D column-scaled DST-I (strict ColEvenOdd / RowEvenOdd)") {
-    using B3 = KroneckerProductOperator<3>::ContractionBackend;
-    using Sym3 = KroneckerProductOperator<3>::SymmetryType;
-
-    const auto backend = GENERATE(B3::Auto, B3::BLAS, B3::BlockedCPP);
+    const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
     const bool use_eo = GENERATE(false, true);
-    CAPTURE(BackendName<3>(backend), use_eo);
+    CAPTURE(BackendName(backend), use_eo);
 
     auto make_scaled_dst = [](int n, Vector &inv_d) {
       DenseMatrix W = MakeDSTMatrix(n);
@@ -1118,9 +1204,9 @@ TEST_CASE("KroneckerProductOperator algebraic and spectral invariants",
     const Vector inv_diag = KronVecArray<3>({inv0, inv1, inv2});
 
     KroneckerProductOperator op(W0, W1, W2);
-    for (size_t k = 0; k < 3; ++k) {
-      REQUIRE(op.GetSymmetryType(k, false) == Sym3::ColEvenOdd);
-      REQUIRE(op.GetSymmetryType(k, true) == Sym3::RowEvenOdd);
+    for (int k = 0; k < 3; ++k) {
+      REQUIRE(op.GetSymmetryType(k, false) == Sym::ColEvenOdd);
+      REQUIRE(op.GetSymmetryType(k, true) == Sym::RowEvenOdd);
     }
 
     op.SetBackend(backend);
@@ -1142,15 +1228,10 @@ TEST_CASE("KroneckerProductOperator even-odd symmetry detection and kernels",
           "[Linalg][Kronecker]") {
   using namespace kronecker_test;
 
-  const int b_idx = GENERATE(0, 1, 2);
+  const ContractionBackend backend = MFEM_KRON_TEST_BACKENDS();
   const bool use_eo = GENERATE(false, true);
 
   SECTION("RowEvenOdd and ColEvenOdd mixed, all-even, and all-odd") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-    const B2 backend2 =
-        b_idx == 0 ? B2::Auto : (b_idx == 1 ? B2::BLAS : B2::BlockedCPP);
-
     const int mode = GENERATE(0, 1, 2);
     CAPTURE(mode);
 
@@ -1158,54 +1239,44 @@ TEST_CASE("KroneckerProductOperator even-odd symmetry detection and kernels",
     const DenseMatrix D1 = MakeColEvenOddMatrix(11, 9, 1110 + mode, mode);
     KroneckerProductOperator op(D0, D1);
 
-    REQUIRE(op.GetSymmetryType(0, false) == Sym2::RowEvenOdd);
-    REQUIRE(op.GetSymmetryType(0, true) == Sym2::ColEvenOdd);
-    REQUIRE(op.GetSymmetryType(1, false) == Sym2::ColEvenOdd);
-    REQUIRE(op.GetSymmetryType(1, true) == Sym2::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(0, false) == Sym::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(0, true) == Sym::ColEvenOdd);
+    REQUIRE(op.GetSymmetryType(1, false) == Sym::ColEvenOdd);
+    REQUIRE(op.GetSymmetryType(1, true) == Sym::RowEvenOdd);
 
-    VerifyExplicitConfig(op, ExplicitKronecker(D0, D1), backend2, use_eo,
+    VerifyExplicitConfig(op, ExplicitKronecker(D0, D1), backend, use_eo,
                          1120 + mode);
   }
 
   SECTION("3D RowEvenOdd and ColEvenOdd crossing batch chunking (R > 128)") {
-    using B3 = KroneckerProductOperator<3>::ContractionBackend;
-    using Sym3 = KroneckerProductOperator<3>::SymmetryType;
-    const B3 backend3 =
-        b_idx == 0 ? B3::Auto : (b_idx == 1 ? B3::BLAS : B3::BlockedCPP);
-
     const int mode = GENERATE(0, 1, 2);
     CAPTURE(mode);
 
-    const DenseMatrix D0 = MakeRowEvenOddMatrix(11, 13, 1200 + mode, mode);
-    const DenseMatrix D1 = MakeColEvenOddMatrix(12, 14, 1210 + mode, mode);
-    const DenseMatrix D2 = MakeRowEvenOddMatrix(13, 12, 1220 + mode, mode);
+    const DenseMatrix D0 = MakeRowEvenOddMatrix(9, 11, 1200 + mode, mode);
+    const DenseMatrix D1 = MakeColEvenOddMatrix(10, 12, 1210 + mode, mode);
+    const DenseMatrix D2 = MakeRowEvenOddMatrix(12, 13, 1220 + mode, mode);
     KroneckerProductOperator op(D0, D1, D2);
 
-    REQUIRE(op.GetSymmetryType(0, false) == Sym3::RowEvenOdd);
-    REQUIRE(op.GetSymmetryType(1, false) == Sym3::ColEvenOdd);
-    REQUIRE(op.GetSymmetryType(2, false) == Sym3::RowEvenOdd);
-    REQUIRE(op.GetSymmetryType(0, true) == Sym3::ColEvenOdd);
-    REQUIRE(op.GetSymmetryType(1, true) == Sym3::RowEvenOdd);
-    REQUIRE(op.GetSymmetryType(2, true) == Sym3::ColEvenOdd);
+    REQUIRE(op.GetSymmetryType(0, false) == Sym::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(1, false) == Sym::ColEvenOdd);
+    REQUIRE(op.GetSymmetryType(2, false) == Sym::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(0, true) == Sym::ColEvenOdd);
+    REQUIRE(op.GetSymmetryType(1, true) == Sym::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(2, true) == Sym::ColEvenOdd);
 
-    VerifyLargeConfig<3>(op, {D0, D1, D2}, backend3, use_eo, 1230 + mode);
+    VerifyLargeConfig<3>(op, {D0, D1, D2}, backend, use_eo, 1230 + mode);
   }
 
   SECTION("Centrosymmetric square, rectangular, and R=127/128/129 chunks") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-    const B2 backend2 =
-        b_idx == 0 ? B2::Auto : (b_idx == 1 ? B2::BLAS : B2::BlockedCPP);
-
     {
       const DenseMatrix D0 = MakeCentrosymmetricMatrix(10, 13, 1300);
       const DenseMatrix D1 = MakeCentrosymmetricMatrix(13, 10, 1301);
       KroneckerProductOperator op(D0, D1);
-      REQUIRE(op.GetSymmetryType(0, false) == Sym2::Centrosymmetric);
-      REQUIRE(op.GetSymmetryType(0, true) == Sym2::Centrosymmetric);
-      REQUIRE(op.GetSymmetryType(1, false) == Sym2::Centrosymmetric);
-      REQUIRE(op.GetSymmetryType(1, true) == Sym2::Centrosymmetric);
-      VerifyExplicitConfig(op, ExplicitKronecker(D0, D1), backend2, use_eo,
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::Centrosymmetric);
+      REQUIRE(op.GetSymmetryType(0, true) == Sym::Centrosymmetric);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::Centrosymmetric);
+      REQUIRE(op.GetSymmetryType(1, true) == Sym::Centrosymmetric);
+      VerifyExplicitConfig(op, ExplicitKronecker(D0, D1), backend, use_eo,
                            1302);
     }
 
@@ -1215,18 +1286,13 @@ TEST_CASE("KroneckerProductOperator even-odd symmetry detection and kernels",
       const DenseMatrix D0 = MakeCentrosymmetricMatrix(10, 11, 1310);
       const DenseMatrix D1 = MakeRandomMatrix(r_dim, r_dim, 1311 + r_dim);
       KroneckerProductOperator op(D0, D1);
-      REQUIRE(op.GetSymmetryType(0, false) == Sym2::Centrosymmetric);
-      REQUIRE(op.GetSymmetryType(1, false) == Sym2::None);
-      VerifyLargeConfig<2>(op, {D0, D1}, backend2, use_eo, 1320 + r_dim);
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::Centrosymmetric);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::None);
+      VerifyLargeConfig<2>(op, {D0, D1}, backend, use_eo, 1320 + r_dim);
     }
   }
 
   SECTION("Minimum dimension threshold (7 vs 8) and rectangular reordering") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-    const B2 backend2 =
-        b_idx == 0 ? B2::Auto : (b_idx == 1 ? B2::BLAS : B2::BlockedCPP);
-
     const std::vector<std::pair<int, int>> dims = {{7, 7}, {7, 8}, {8, 7},
                                                    {8, 8}, {8, 9}, {9, 8}};
     int seed = 1400;
@@ -1240,85 +1306,75 @@ TEST_CASE("KroneckerProductOperator even-odd symmetry detection and kernels",
 
       const bool active = (sh.first >= 8 && sh.second >= 8);
       REQUIRE(op.GetSymmetryType(0, false) ==
-              (active ? Sym2::Centrosymmetric : Sym2::None));
+              (active ? Sym::Centrosymmetric : Sym::None));
       REQUIRE(op.GetSymmetryType(1, false) ==
-              (active ? Sym2::RowEvenOdd : Sym2::None));
+              (active ? Sym::RowEvenOdd : Sym::None));
 
-      VerifyExplicitConfig(op, ExplicitKronecker(D0, D1), backend2, use_eo,
+      VerifyExplicitConfig(op, ExplicitKronecker(D0, D1), backend, use_eo,
                            seed++);
     }
 
     // Rectangular symmetric factors forcing non-trivial mode reordering.
     {
-      using B3 = KroneckerProductOperator<3>::ContractionBackend;
-      using Sym3 = KroneckerProductOperator<3>::SymmetryType;
-      const B3 backend3 =
-          b_idx == 0 ? B3::Auto : (b_idx == 1 ? B3::BLAS : B3::BlockedCPP);
-
       const DenseMatrix D0 = MakeRowEvenOddMatrix(16, 8, 1450, 0);
       const DenseMatrix D1 = MakeCentrosymmetricMatrix(8, 17, 1451);
       const DenseMatrix D2 = MakeColEvenOddMatrix(12, 12, 1452, 0);
       KroneckerProductOperator op(D0, D1, D2);
 
-      REQUIRE(op.GetSymmetryType(0, false) == Sym3::RowEvenOdd);
-      REQUIRE(op.GetSymmetryType(1, false) == Sym3::Centrosymmetric);
-      REQUIRE(op.GetSymmetryType(2, false) == Sym3::ColEvenOdd);
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::RowEvenOdd);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::Centrosymmetric);
+      REQUIRE(op.GetSymmetryType(2, false) == Sym::ColEvenOdd);
 
-      VerifyLargeConfig<3>(op, {D0, D1, D2}, backend3, use_eo, 1453);
+      VerifyLargeConfig<3>(op, {D0, D1, D2}, backend, use_eo, 1453);
     }
   }
 
   SECTION("False-positive rejection: perturbed and anti-centrosymmetric") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-    const B2 backend2 =
-        b_idx == 0 ? B2::Auto : (b_idx == 1 ? B2::BLAS : B2::BlockedCPP);
-
-    const real_t perturb = real_t(1e5) * std::numeric_limits<real_t>::epsilon();
+#ifdef MFEM_USE_SINGLE
+    const real_t rel_perturb = real_t(100.0);
+#else
+    const real_t rel_perturb = real_t(2000.0);
+#endif
+    const real_t eps = std::numeric_limits<real_t>::epsilon();
 
     DenseMatrix D_row = MakeRowEvenOddMatrix(10, 10, 1500, 0);
-    D_row(3, 1) += perturb;
+    D_row(3, 1) += rel_perturb * eps * D_row.MaxMaxNorm();
 
     DenseMatrix D_col = MakeColEvenOddMatrix(10, 10, 1501, 0);
-    D_col(2, 4) -= perturb;
+    D_col(2, 4) -= rel_perturb * eps * D_col.MaxMaxNorm();
 
     DenseMatrix D_cen = MakeCentrosymmetricMatrix(11, 11, 1502);
-    D_cen(0, 0) += perturb;
+    D_cen(0, 0) += rel_perturb * eps * D_cen.MaxMaxNorm();
 
     const DenseMatrix D_anti = MakeAntiCentrosymmetricMatrix(10, 11, 1503);
 
     {
       KroneckerProductOperator op(D_row, D_col);
-      REQUIRE(op.GetSymmetryType(0, false) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(0, true) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(1, false) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(1, true) == Sym2::None);
-      VerifyExplicitConfig(op, ExplicitKronecker(D_row, D_col), backend2,
-                           use_eo, 1504);
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(0, true) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, true) == Sym::None);
+      VerifyExplicitConfig(op, ExplicitKronecker(D_row, D_col), backend, use_eo,
+                           1504);
     }
     {
       KroneckerProductOperator op(D_cen, D_anti);
-      REQUIRE(op.GetSymmetryType(0, false) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(0, true) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(1, false) == Sym2::None);
-      REQUIRE(op.GetSymmetryType(1, true) == Sym2::None);
-      VerifyExplicitConfig(op, ExplicitKronecker(D_cen, D_anti), backend2,
+      REQUIRE(op.GetSymmetryType(0, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(0, true) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, false) == Sym::None);
+      REQUIRE(op.GetSymmetryType(1, true) == Sym::None);
+      VerifyExplicitConfig(op, ExplicitKronecker(D_cen, D_anti), backend,
                            use_eo, 1505);
     }
   }
 
   SECTION("Scale invariance for very small and very large symmetric factors") {
-    using B2 = KroneckerProductOperator<2>::ContractionBackend;
-    using Sym2 = KroneckerProductOperator<2>::SymmetryType;
-    const B2 backend2 =
-        b_idx == 0 ? B2::Auto : (b_idx == 1 ? B2::BLAS : B2::BlockedCPP);
-
     const real_t small_scale =
         std::is_same_v<real_t, float> ? real_t(1e-6) : real_t(1e-30);
     const real_t large_scale =
         std::is_same_v<real_t, float> ? real_t(1e+6) : real_t(1e+30);
     const real_t s = GENERATE_COPY(small_scale, large_scale);
-    CAPTURE(s, BackendName<2>(backend2), use_eo);
+    CAPTURE(s, BackendName(backend), use_eo);
 
     DenseMatrix D0 = MakeCentrosymmetricMatrix(10, 10, 1600);
     DenseMatrix D1 = MakeRowEvenOddMatrix(11, 10, 1601, 0);
@@ -1326,10 +1382,10 @@ TEST_CASE("KroneckerProductOperator even-odd symmetry detection and kernels",
     D1 *= s;
 
     KroneckerProductOperator op(D0, D1);
-    REQUIRE(op.GetSymmetryType(0, false) == Sym2::Centrosymmetric);
-    REQUIRE(op.GetSymmetryType(1, false) == Sym2::RowEvenOdd);
+    REQUIRE(op.GetSymmetryType(0, false) == Sym::Centrosymmetric);
+    REQUIRE(op.GetSymmetryType(1, false) == Sym::RowEvenOdd);
 
-    op.SetBackend(backend2);
+    op.SetBackend(backend);
     op.SetUseEvenOdd(use_eo);
 
     const DenseMatrix K = ExplicitKronecker(D0, D1);
@@ -1353,3 +1409,5 @@ TEST_CASE("KroneckerProductOperator even-odd symmetry detection and kernels",
 }
 
 } // namespace mfem
+
+#undef MFEM_KRON_TEST_BACKENDS

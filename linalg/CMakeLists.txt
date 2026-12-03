@@ -29,6 +29,7 @@ list(APPEND SRCS
   filteredsolver.cpp
   handle.cpp
   kronecker_preconditioner.cpp
+  kronecker.cpp
   matrix.cpp
   mma.cpp
   multivector.cpp
