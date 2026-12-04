@@ -26,6 +26,7 @@ list(APPEND SRCS
   bandmatrix.cpp
   filteredsolver.cpp
   handle.cpp
+  kronecker.cpp
   matrix.cpp
   mma.cpp
   multivector.cpp
@@ -62,6 +63,7 @@ list(APPEND HDRS
   handle.hpp
   invariants.hpp
   kernels.hpp
+  kronecker.hpp
   lapack.hpp
   linalg.hpp
   matrix.hpp
