@@ -2353,7 +2353,6 @@ void LibCoefficient::GetLibFunction(std::string libName,
                                     std::vector<std::string> funNames,
                                     bool required)
 {
-   bool print = ( Mpi::WorldRank() == 0);
    // Release previously loaded library
    if (libHandle)
    {
@@ -2375,20 +2374,17 @@ void LibCoefficient::GetLibFunction(std::string libName,
 #endif
    if (!libHandle)
    {
-      if (print) { mfem::out<<"Library "<<libName<<" not found."<<std::endl; }
+      mfem::out<<"Library "<<libName<<" not found."<<std::endl;
       if (required)
       {
          mfem_error("Can not obtain required function.\n");
       }
-      if (print)
+      mfem::out <<"Functions:";
+      for (std::size_t i = 0; i < funNames.size(); i++)
       {
-         mfem::out <<"Functions:";
-         for (std::size_t i = 0; i < funNames.size(); i++)
-         {
-            mfem::out<<" "<<funNames[i];
-         }
-         mfem::out<<" will be set to val = "<<val<<std::endl;
+         mfem::out<<" "<<funNames[i];
       }
+      mfem::out<<" will be set to val = "<<val<<std::endl;
       return;
    }
 
@@ -2407,20 +2403,18 @@ void LibCoefficient::GetLibFunction(std::string libName,
    // Check if function is found
    if (!TDFunction)
    {
-      if (print)
+      mfem::out <<"Functions:";
+      for (std::size_t i = 0; i < funNames.size(); i++)
       {
-         mfem::out <<"Functions:";
-         for (std::size_t i = 0; i < funNames.size(); i++)
-         {
-            mfem::out<<" "<<funNames[i];
-         }
-         mfem::out<<" can not be found in "<<libName<<std::endl;
+         mfem::out<<" "<<funNames[i];
       }
+      mfem::out<<" can not be found in "<<libName<<std::endl;
+
       if (required)
       {
          mfem_error("Can not obtain required function.\n");
       }
-      if (print) { mfem::out<<"Function will be set to val = "<<val<<std::endl; }
+      mfem::out<<"Function will be set to val = "<<val<<std::endl;
    }
 }
 
@@ -2457,7 +2451,6 @@ void LibVectorCoefficient::GetLibFunction(std::string libName,
                                           std::vector<std::string> funNames,
                                           bool required)
 {
-   bool print = ( Mpi::WorldRank() == 0);
    // Release previously loaded library
    if (libHandle)
    {
@@ -2479,20 +2472,17 @@ void LibVectorCoefficient::GetLibFunction(std::string libName,
 #endif
    if (!libHandle)
    {
-      if (print) { mfem::out<<"Library "<<libName<<" not found."<<std::endl; }
+      mfem::out<<"Library "<<libName<<" not found."<<std::endl;
       if (required)
       {
          mfem_error("Can not obtain required function.\n");
       }
-      if (print)
+      mfem::out <<"Functions:";
+      for (std::size_t i = 0; i < funNames.size(); i++)
       {
-         mfem::out <<"Functions:";
-         for (std::size_t i = 0; i < funNames.size(); i++)
-         {
-            mfem::out<<" "<<funNames[i];
-         }
-         mfem::out<<" will be set to homogenous."<<std::endl;
+         mfem::out<<" "<<funNames[i];
       }
+      mfem::out<<" will be set to homogenous."<<std::endl;
       return;
    }
 
@@ -2511,20 +2501,18 @@ void LibVectorCoefficient::GetLibFunction(std::string libName,
    // Check if function is found
    if (!TDFunction)
    {
-      if (print)
+      mfem::out <<"Functions:";
+      for (std::size_t i = 0; i < funNames.size(); i++)
       {
-         mfem::out <<"Functions:";
-         for (std::size_t i = 0; i < funNames.size(); i++)
-         {
-            mfem::out<<" "<<funNames[i];
-         }
-         mfem::out<<" can not be found in "<<libName<<std::endl;
+         mfem::out<<" "<<funNames[i];
       }
+      mfem::out<<" can not be found in "<<libName<<std::endl;
+
       if (required)
       {
          mfem_error("Can not obtain required function.\n");
       }
-      if (print) { mfem::out<<"Function will be set to homogenous."<<std::endl; }
+      mfem::out<<"Function will be set to homogenous."<<std::endl;
    }
 }
 
