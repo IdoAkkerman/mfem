@@ -121,7 +121,6 @@ KroneckerDiffusionOperator::KroneckerDiffusionOperator(int nx, int ny,
                                                        real_t ly,
                                                        bool remove_boundary)
 {
-   DenseMatrix mx, kx, my, ky;
    AssembleKronecker1DFactors(nx, order, lx, remove_boundary, mx, kx);
    AssembleKronecker1DFactors(ny, order, ly, remove_boundary, my, ky);
 

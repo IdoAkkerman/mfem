@@ -74,6 +74,7 @@ public:
    { Mult(x, y); }
 
 private:
+   DenseMatrix mx, kx, my, ky;
    std::unique_ptr<KroneckerProductOperator> term_x; ///< M_y (x) K_x
    std::unique_ptr<KroneckerProductOperator> term_y; ///< K_y (x) M_x
    mutable Vector tmp; ///< Scratch vector for the second term.

@@ -187,6 +187,7 @@ set(SRCS
   integrator.cpp
   bounds.cpp
   particleset.cpp
+  kronecker_bilinearform.cpp
   )
 
 set(HDRS
@@ -326,6 +327,7 @@ set(HDRS
   integrator.hpp
   bounds.hpp
   particleset.hpp
+  kronecker_bilinearform.hpp
   )
 
 if (MFEM_USE_CONDUIT)
