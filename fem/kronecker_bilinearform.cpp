@@ -127,8 +127,8 @@ KroneckerDiffusionOperator::KroneckerDiffusionOperator(int nx, int ny,
 
    // KroneckerProductOperator(D_0, D_1) represents D_1 (x) D_0, with D_0
    // acting on the fastest (x) index of the lexicographic ordering.
-   term_x.reset(new KroneckerProductOperator<2>(kx, my));
-   term_y.reset(new KroneckerProductOperator<2>(mx, ky));
+   term_x.reset(new KroneckerProductOperator(kx, my));
+   term_y.reset(new KroneckerProductOperator(mx, ky));
 
    height = width = term_x->Height();
    tmp.SetSize(height);
