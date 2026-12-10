@@ -1,4 +1,4 @@
-// Copyright (c) 2010-2025, Lawrence Livermore National Security, LLC. Produced
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
 // at the Lawrence Livermore National Laboratory. All Rights reserved. See files
 // LICENSE and NOTICE for details. LLNL-CODE-806117.
 //
@@ -11,101 +11,90 @@
 
 #include "densemat_gen_eigensystem.hpp"
 #include "../general/error.hpp"
+#include "../general/globals.hpp"
+#include "lapack.hpp"
 
+using namespace std;
+
+namespace mfem
+{
+
+DenseMatrixGenEigensystem::DenseMatrixGenEigensystem(
+   const DenseMatrix &K, const DenseMatrix &M)
+   : evaluated(false)
+{
+   MFEM_VERIFY(K.Height() == K.Width(),
+               "DenseMatrixGenEigensystem requires a square matrix K.");
+   MFEM_VERIFY(M.Height() == M.Width(),
+               "DenseMatrixGenEigensystem requires a square matrix M.");
+   MFEM_VERIFY(K.Height() > 0,
+               "DenseMatrixGenEigensystem requires non-empty matrices.");
+   MFEM_VERIFY(K.Height() == M.Height(),
+               "DenseMatrixGenEigensystem requires K and M to have "
+               "identical dimensions.");
+   K_copy = K;
+   M_copy = M;
+}
+
+void DenseMatrixGenEigensystem::Eval()
+{
 #ifdef MFEM_USE_LAPACK
-extern "C" void dsygv_(int *itype, char *jobz, char *uplo, int *n, double *a,
-                       int *lda, double *b, int *ldb, double *w, double *work,
-                       int *lwork, int *info);
-extern "C" void ssygv_(int *itype, char *jobz, char *uplo, int *n, float *a,
-                       int *lda, float *b, int *ldb, float *w, float *work,
-                       int *lwork, int *info);
-#endif
+   int    N      = K_copy.Width();
+   int    ITYPE  = 1;
+   char   JOBZ   = 'V';
+   char   UPLO   = 'U';
+   int    LDA    = N;
+   int    LDB    = N;
+   int    LWORK  = -1;
+   int    INFO;
+   real_t QWORK;
 
-namespace mfem {
+   eigenvectors = K_copy;
+   DenseMatrix M_work(M_copy);
+   eigenvalues.SetSize(N);
 
-DenseMatrixGenEigensystem::DenseMatrixGenEigensystem(const DenseMatrix &K,
-                                                     const DenseMatrix &M)
-    : evaluated(false) {
-  MFEM_VERIFY(K.Height() == K.Width(),
-              "DenseMatrixGenEigensystem requires a square matrix K.");
-  MFEM_VERIFY(M.Height() == M.Width(),
-              "DenseMatrixGenEigensystem requires a square matrix M.");
-  MFEM_VERIFY(K.Height() > 0,
-              "DenseMatrixGenEigensystem requires non-empty matrices.");
-  MFEM_VERIFY(K.Height() == M.Height(),
-              "DenseMatrixGenEigensystem requires K and M to have "
-              "identical dimensions.");
+   real_t *A = eigenvectors.Data();
+   real_t *B = M_work.Data();
+   real_t *W = eigenvalues.GetData();
 
-  K_copy = K;
-  M_copy = M;
-}
+   MFEM_LAPACK_PREFIX(sygv_)(&ITYPE, &JOBZ, &UPLO, &N, A, &LDA, B, &LDB,
+                             W, &QWORK, &LWORK, &INFO);
 
-void DenseMatrixGenEigensystem::Eval() {
-#ifdef MFEM_USE_LAPACK
-  evaluated = false;
+   LWORK = (int) QWORK;
+   real_t *WORK = new real_t[LWORK];
 
-  int itype = 1;
-  char jobz = 'V';
-  char uplo = 'U';
-  int n = K_copy.Height();
-  int lda = n;
-  int ldb = n;
-  int info = 0;
+   MFEM_LAPACK_PREFIX(sygv_)(&ITYPE, &JOBZ, &UPLO, &N, A, &LDA, B, &LDB,
+                             W, WORK, &LWORK, &INFO);
 
-  eigenvectors = K_copy;
-  DenseMatrix m_work(M_copy);
-  eigenvalues.SetSize(n);
-  real_t *w_data = eigenvalues.HostWrite();
+   delete [] WORK;
 
-  int lwork = -1;
-  real_t work_query = 0.0;
+   if (INFO != 0)
+   {
+      mfem::err << "DenseMatrixGenEigensystem::Eval: SYGV error code: "
+                << INFO << endl;
+      mfem_error();
+   }
 
-  auto call_sygv = [&](real_t *work_ptr) {
-#ifdef MFEM_USE_SINGLE
-    ssygv_(&itype, &jobz, &uplo, &n, eigenvectors.Data(), &lda, m_work.Data(),
-           &ldb, w_data, work_ptr, &lwork, &info);
+   evaluated = true;
 #else
-    dsygv_(&itype, &jobz, &uplo, &n, eigenvectors.Data(), &lda, m_work.Data(),
-           &ldb, w_data, work_ptr, &lwork, &info);
-#endif
-  };
-
-  call_sygv(&work_query);
-  MFEM_VERIFY(info == 0,
-              "DenseMatrixGenEigensystem::Eval(): LAPACK sygv workspace "
-              "query failed with info = "
-                  << info << ".");
-
-  lwork = static_cast<int>(work_query);
-  if (lwork < 1) {
-    lwork = 1;
-  }
-
-  Vector work(lwork);
-  call_sygv(work.HostWrite());
-  MFEM_VERIFY(info == 0,
-              "DenseMatrixGenEigensystem::Eval(): LAPACK sygv failed with "
-              "info = "
-                  << info << ".");
-
-  evaluated = true;
-#else
-  MFEM_ABORT("DenseMatrixGenEigensystem requires MFEM_USE_LAPACK.");
+   mfem_error("DenseMatrixGenEigensystem::Eval: Compiled without LAPACK.");
 #endif
 }
 
-const Vector &DenseMatrixGenEigensystem::Eigenvalues() const {
-  MFEM_VERIFY(evaluated,
-              "DenseMatrixGenEigensystem::Eval() must be called before "
-              "Eigenvalues().");
-  return eigenvalues;
+const Vector &DenseMatrixGenEigensystem::Eigenvalues() const
+{
+   MFEM_VERIFY(evaluated,
+               "DenseMatrixGenEigensystem::Eval() must be called before "
+               "Eigenvalues().");
+   return eigenvalues;
 }
 
-const DenseMatrix &DenseMatrixGenEigensystem::Eigenvectors() const {
-  MFEM_VERIFY(evaluated,
-              "DenseMatrixGenEigensystem::Eval() must be called before "
-              "Eigenvectors().");
-  return eigenvectors;
+const DenseMatrix &DenseMatrixGenEigensystem::Eigenvectors() const
+{
+   MFEM_VERIFY(evaluated,
+               "DenseMatrixGenEigensystem::Eval() must be called before "
+               "Eigenvectors().");
+   return eigenvectors;
 }
 
 } // namespace mfem
