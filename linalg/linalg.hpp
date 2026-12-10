@@ -27,6 +27,7 @@
 #include "blockoperator.hpp"
 #include "sparsesmoothers.hpp"
 #include "densemat.hpp"
+#include "densemat_gen_eigensystem.hpp"
 #include "symmat.hpp"
 #include "ode.hpp"
 #include "solvers.hpp"
