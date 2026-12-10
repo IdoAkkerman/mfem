@@ -1,9 +1,19 @@
-#include "config/config.hpp"
-#include "general/error.hpp"
-#include "linalg/densemat.hpp"
-#include "linalg/lapack.hpp"
-#include "linalg/operator.hpp"
-#include "linalg/kronecker.hpp"
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files
+// LICENSE and NOTICE for details. LLNL-CODE-806117.
+//
+// This file is part of the MFEM library. For more information and source code
+// availability visit https://mfem.org.
+//
+// MFEM is free software; you can redistribute it and/or modify it under the
+// terms of the BSD-3 license. We welcome feedback and contributions, see file
+// CONTRIBUTING.md for details.
+
+#include "../config/config.hpp"
+#include "../general/error.hpp"
+#include "densemat.hpp"
+#include "lapack.hpp"
+#include "kronecker.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -388,7 +398,7 @@ size_t KroneckerProductOperator::MaxIntermediateTensorSize() const
    {
       const size_t dim =
          static_cast<size_t>(std::max(m->Height(), m->Width()));
-      MFEM_ASSERT(
+      MFEM_VERIFY(
          dim == 0 ||
          acc <= static_cast<size_t>(std::numeric_limits<int>::max()) / dim,
          "Integer overflow when calculating max tensor size.");
