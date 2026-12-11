@@ -30,6 +30,8 @@ namespace orch
       double cy = 0.58;
       double kappa = 1.0;
 
+      adaptivity::MonitorOptions monitor_options;
+
       // Loop Configuration
       int max_cycles = 10;       // maximum for the solve cycles
       double move_tol = 1e-3;    // used in displacement < move_tol where it stops if met
@@ -71,6 +73,8 @@ namespace orch
       if (c.n < 1 || c.sx <= 0.0 || c.sy <= 0.0) { reason = "n, sx, sy must be positive"; return false; }
       if (c.order < 1) { reason = "order must be >= 1"; return false; }
       if (c.alpha <= 0.0 || c.kappa <= 0.0) { reason = "alpha, kappa must be > 0"; return false; }
+      if (!std::isfinite(c.monitor_options.alpha) || c.monitor_options.alpha < 0.0)
+      { reason = "monitor-alpha must be finite and nonnegative"; return false; }
       if (c.cx <= 0.0 || c.cx >= c.sx || c.cy <= 0.0 || c.cy >= c.sy) { reason = "feature centre must be inside the domain"; return false; }
       if (c.max_cycles < 0 || c.move_tol < 0.0) { reason = "max_cycles, move_tol must be >= 0"; return false; }
       if (c.omega0 <= 0.0 || c.omega0 > 1.0) { reason = "omega0 must be in (0,1]"; return false; }
@@ -368,7 +372,9 @@ namespace orch
       bool MonitorStage(Record &r, std::string &reason)
       {
          const mfem::Vector before = detail::Nodes(mesh);
-         adaptivity::ComputeMonitor(mesh, u, monitor);
+         mfem::Coefficient *exact = cfg.monitor_options.type == adaptivity::MonitorType::ExactError
+                                    ? &exact_c : nullptr;
+         adaptivity::ComputeMonitor(mesh, u, monitor, cfg.monitor_options, exact);
          Check(detail::MaxAbsDiff(detail::Nodes(mesh), before) == 0.0, "ComputeMonitor moved the mesh");
          if (!detail::Finite(monitor) || monitor.Min() <= 0.0)
          { reason = "monitor not finite or not positive"; return false; }
