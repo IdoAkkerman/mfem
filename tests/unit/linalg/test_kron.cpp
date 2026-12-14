@@ -242,54 +242,47 @@ void CheckAlias(const Operator &op, int seed, real_t tol)
    }
 }
 
-class TensorModeProductHarness : public KroneckerProductOperator
-{
-   static const DenseMatrix &Dummy()
-   {
-      static const DenseMatrix d(0);
-      return d;
-   }
-public:
-   TensorModeProductHarness() : KroneckerProductOperator(Dummy()) {}
-
-   void Call(const Vector &X, const Operator &op, Vector &Out,
-             size_t outer_size, size_t inner_size)
-   {
-      TensorModeProduct(X, op, Out, outer_size, inner_size);
-   }
-
-   void Mult(const Vector &x, Vector &y) const override {}
-};
-
-}
-
 TEST_CASE("TensorModeProduct", "[Linalg][KroneckerProductOperator]")
 {
-   TensorModeProductHarness harness;
-
    SECTION("DenseMatrix")
    {
       const int outer = GENERATE(1, 2, 7, 8, 9);
       const int inner = GENERATE(1, 2, 7, 8, 9);
       const int h = GENERATE(1, 3, 8);
       const int w = GENERATE(1, 4, 9);
-      CAPTURE(outer, inner, h, w);
+      const bool transpose = GENERATE(false, true);
+      CAPTURE(outer, inner, h, w, transpose);
+
+      const int in_dim = transpose ? h : w;
+      const int out_dim = transpose ? w : h;
 
       const DenseMatrix D = MakeRandomDense(h, w, 101 + outer * 13 + inner);
-      const Vector X = MakeRandomVector(outer * w * inner, 202 + h * 7 + w);
+      const Vector x = MakeRandomVector(outer * in_dim * inner,
+                                        202 + h * 7 + w);
+      const DenseMatrix x_mat(x.GetData(), in_dim * outer, inner);
 
-      Vector out(outer * h * inner);
+      Vector out(outer * out_dim * inner);
       out = kSentinel;
-      harness.Call(X, D, out,
-                   static_cast<size_t>(outer),
-                   static_cast<size_t>(inner));
+      DenseMatrix out_mat(out.GetData(), out_dim * outer, inner);
+
+      mfem::TensorModeProduct(x_mat, D, out_mat,
+                              static_cast<size_t>(outer),
+                              static_cast<size_t>(inner),
+                              transpose);
 
       const DenseMatrix ref_mat = DenseKronAll(
       {
          MakeIdentityDense(outer), D, MakeIdentityDense(inner)
       });
-      Vector ref(outer * h * inner);
-      ref_mat.Mult(X, ref);
+      Vector ref(outer * out_dim * inner);
+      if (transpose)
+      {
+         ref_mat.MultTranspose(x, ref);
+      }
+      else
+      {
+         ref_mat.Mult(x, ref);
+      }
 
       REQUIRE(RelativeDiffL2(out, ref) <= RelativeTol(200));
    }
@@ -300,23 +293,30 @@ TEST_CASE("TensorModeProduct", "[Linalg][KroneckerProductOperator]")
       const int bw = GENERATE(0, 1, 2, 3, 7, 12);
       const int outer = GENERATE(1, 2, 7, 8, 9);
       const int inner = GENERATE(1, 2, 5, 7, 8, 9);
-      CAPTURE(n, bw, outer, inner);
+      const bool transpose = GENERATE(false, true);
+      CAPTURE(n, bw, outer, inner, transpose);
 
       const DenseMatrix raw = MakeRandomDense(n, n, 303 + n * 17 + bw);
       const DenseMatrix masked = ZeroOutsideBand(raw, bw);
       const BandMatrix B = MakeBandMatrix(raw, bw);
-      const Vector X = MakeRandomVector(outer * n * inner, 404 + outer + inner);
+      const Vector x = MakeRandomVector(outer * n * inner,
+                                        404 + outer + inner);
+      const DenseMatrix x_mat(x.GetData(), n * outer, inner);
 
       Vector out_band(outer * n * inner), out_dense(outer * n * inner);
       out_band = kSentinel;
       out_dense = -kSentinel;
+      DenseMatrix out_band_mat(out_band.GetData(), n * outer, inner);
+      DenseMatrix out_dense_mat(out_dense.GetData(), n * outer, inner);
 
-      harness.Call(X, B, out_band,
-                   static_cast<size_t>(outer),
-                   static_cast<size_t>(inner));
-      harness.Call(X, masked, out_dense,
-                   static_cast<size_t>(outer),
-                   static_cast<size_t>(inner));
+      mfem::TensorModeProduct(x_mat, B, out_band_mat,
+                              static_cast<size_t>(outer),
+                              static_cast<size_t>(inner),
+                              transpose);
+      mfem::TensorModeProduct(x_mat, masked, out_dense_mat,
+                              static_cast<size_t>(outer),
+                              static_cast<size_t>(inner),
+                              transpose);
 
       REQUIRE(RelativeDiffL2(out_band, out_dense) <= RelativeTol(100));
    }
@@ -933,4 +933,5 @@ TEST_CASE("KroneckerProductOperator Invariants",
 
       REQUIRE((Kx * z) == MFEM_Approx(x * Ktz, RelativeTol(500)));
    }
+}
 }
