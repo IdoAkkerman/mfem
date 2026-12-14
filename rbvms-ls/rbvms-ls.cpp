@@ -109,43 +109,21 @@ public:
       os.open(filename.str().c_str());
 
       // Header
-      char dimName[] = "xyz";
-      int i = 9;
       os <<"# 1: step"<<"\t"<<"2: time"<<"\t"<<"3: dt"<<"\t"
-         <<"4: cfl"<<"\t"<<"5: outflow"<<"\t"
-         <<"6: Ekin"<<"\t"<<"7: Epot"<<"\t"<<"8: Visc disp"<<"\t";
-      for (int b=0; b<bdr_attr.Size(); ++b)
-      {
-         int bnd = bdr_attr[b];
-         for (int v=0; v<dim; ++v)
-         {
-            std::ostringstream forcename;
-            forcename <<i++<<": F"<<dimName[v]<<"_"<<bnd;
-            os<<forcename.str()<<"\t";
-         }
-      }
-      os<<endl;
+         <<"4: vol flow"<<"\t"<<"5: vol redist"<<"\t"<<"6: vol corr"<<"\t"
+         <<"7: vol correction"<<"\t"<<"8: |div u|"<<endl;
    };
 
    // Print to file
-   void Print(int si, real_t t, real_t dt, real_t cfl,
-              real_t outflow, Vector &energy, DenseMatrix& bdrForce)
+   void Print(int si, real_t t, real_t dt, real_t vol_flow,
+              real_t vol_redist, real_t vol_corr, real_t div_u)
    {
       if (!print) { return; }
 
-      int nbdr = bdr_attr.Size();
-      os<<std::setw(10);
-      os<<si<<"\t"<<t<<"\t"<<dt<<"\t"<<cfl<<"\t"<<outflow<<"\t";
-      os<<energy[0]<<"\t"<<energy[1]<<"\t"<<energy[2]<<"\t";
-      for (int b=0; b<nbdr; ++b)
-      {
-         int bnd = bdr_attr[b];
-         for (int v=0; v<bdrForce.Width(); ++v)
-         {
-            os<<bdrForce(bnd-1,v)<<"\t";
-         }
-      }
-      os<<"\n"<< std::flush;
+      os<<std::setprecision(12);
+      os<<si<<"\t"<<t<<"\t"<<dt<<"\t";
+      os<<vol_flow<<"\t"<<vol_redist<<"\t"<<vol_corr<<"\t"
+        <<vol_corr - vol_redist<<"\t"<<div_u<<"\n"<< std::flush;
    };
 
    // Destructor
@@ -305,10 +283,14 @@ int main(int argc, char *argv[])
                   "Maximum iteration count for the Redistancing Newton solver.");
 
    // Volume conservation solver parameters
+   bool VolCons = true;
    int VolCons_MaxIter = 10;
    real_t VolCons_RelTol = 1e-12;
    real_t VolCons_JacEps = 1e-6;
 
+   args.AddOption(&VolCons, "-vc", "--volume-correction",
+                  "-nvc", "--no-volume-correction",
+                  "Correct the level set volume after redistancing.");
    args.AddOption(&VolCons_MaxIter, "-vci", "--volcons-newton-itermax",
                   "Maximum iteration count for the volume conservation solver.");
    args.AddOption(&VolCons_RelTol, "-vct", "--volcons-newton-tolerance",
@@ -778,14 +760,34 @@ int main(int argc, char *argv[])
       //form2.maxGradCalls = 6;
 
       x_ref.Distribute(xp.GetBlock(2));
+      const real_t vol_flow = dist_solver.ComputeVolume(x_ref);
       x_phi = x_ref;
       dist_solver.ComputeScalarDistance(x_ref, x_phi);
+      const real_t vol_redist = dist_solver.ComputeVolume(x_phi);
 
-      x_ref.Distribute(xp0.GetBlock(2));
-      dist_solver.CorrectVolume(x_ref, x_phi);
+      if (VolCons)
+      {
+         x_ref.Distribute(xp0.GetBlock(2));
+         dist_solver.CorrectVolume(x_ref, x_phi);
+      }
+      const real_t vol_corr = dist_solver.ComputeVolume(x_phi);
       x_phi.GetTrueDofs(xp.GetBlock(2));
 
+      // Divergence of the velocity
+      x_u.Distribute(xp.GetBlock(0));
+      const real_t div_u = x_u.ComputeDivError(&zero);
+
       si++;
+      output.Print(si, t, dt, vol_flow, vol_redist, vol_corr, div_u);
+      if (Mpi::Root())
+      {
+         cout<<std::scientific<<std::setprecision(6);
+         cout<<" Volume after flow       = "<<vol_flow<<endl;
+         cout<<" Volume after redistance = "<<vol_redist<<endl;
+         cout<<" Volume after correction = "<<vol_corr<<endl;
+         cout<<" ||div u||               = "<<div_u<<endl;
+         cout<<std::defaultfloat;
+      }
 
       // Write visualization files
       while (t >= dt_vis*vi)

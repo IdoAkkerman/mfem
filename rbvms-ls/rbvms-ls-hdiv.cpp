@@ -188,8 +188,11 @@ int main(int argc, char *argv[])
                   "Time step.");
 
    // Navier-Stokes formulation parameters
+   // The consistent discontinuity capturing is off by default: its viscosity
+   // kdc1 h |res|/|grad u| is huge for a fluid at rest, and its derivative is
+   // not in the Jacobian, so Newton stalls in the first steps of a dambreak.
    real_t NavSto_kdc0 = 0.0;
-   real_t NavSto_kdc1 = 0.1;
+   real_t NavSto_kdc1 = 0.0;
 
    args.AddOption(&NavSto_kdc0, "-nsk0", "--navsto-kdc0",
                   "Inconsistent diffusion parameter of the NS formulation.");
@@ -197,8 +200,10 @@ int main(int argc, char *argv[])
    args.AddOption(&NavSto_kdc1, "-nsk1", "--navsto-kdc1",
                   "Consistent diffusion parameter of tha NS formulation.");
 
-   // RBVMS Solver parameters
-   real_t GMRES_RelTol = 1e-3;
+   // RBVMS Solver parameters. The continuity residual is small compared with
+   // the momentum residual, so the linear solves need a tight tolerance to
+   // reduce it.
+   real_t GMRES_RelTol = 1e-6;
    int    GMRES_MaxIter = 500;
    real_t Newton_RelTol = 1e-3;
    real_t Newton_AbsTol = 1e-8;
