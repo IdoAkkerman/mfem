@@ -745,17 +745,25 @@ public:
  polynomials (in reference coordinates) up to the given order, on each side of
  the cut and on the cut itself.
 
- A level set that is a linear (P1) GridFunction is linear in reference
- coordinates on any mesh, including curved high-order meshes. Other level sets
- are not supported: each call verifies that the level set at the edge
- midpoints equals the average of its values at the edge vertices.
+ The level set must be linear in reference coordinates, e.g. a linear (P1)
+ GridFunction on any mesh, including curved high-order meshes, or a linear
+ function of the physical coordinates on a mesh with affine elements. Each call
+ verifies this: the level set at the edge midpoints must equal the average of
+ its values at the edge vertices, up to a tolerance relative to the largest
+ vertex value. In single precision, a level set given as a function of the
+ physical coordinates may fail this check on elements that are very small
+ compared with their distance to the origin; a P1 GridFunction does not.
 
  A vertex where the level set is exactly zero counts as positive. Hence a cut
- through a vertex, edge or face of the element belongs to the element on the
- negative side.
+ along a face shared by two elements, with the level set positive on one side
+ and negative on the other, is returned only by the element on the negative
+ side. A level set that is zero on a face and negative on both sides gives that
+ face as a cut in both elements, and one that is zero on a face and positive on
+ both sides gives no cut.
 
  The volume IntegrationRule supports all values of Region. The level set
- projection order (see SetLevelSetProjectionOrder()) is not used.
+ projection order (see SetLevelSetProjectionOrder()) is not used. All methods
+ change the integration point of the given ElementTransformation.
 */
 class LinearCutIntRules : public CutIntegrationRules
 {
@@ -764,7 +772,9 @@ public:
 
        @param [in] order  Order of the constructed IntegrationRule.
        @param [in] lvlset Coefficient whose zero level set specifies the cut.
-                          It must be linear in reference coordinates.
+                          It must be linear in reference coordinates. It is not
+                          owned and must remain valid while this object is
+                          used.
        @param [in] reg    Part of the element covered by the volume
                           IntegrationRule. */
    LinearCutIntRules(int order, Coefficient &lvlset,
@@ -819,6 +829,14 @@ public:
                           Vector &weights) override;
 
 private:
+   /// @brief Tolerance of the linearity check of the level set, relative to
+   /// its largest vertex value.
+#ifdef MFEM_USE_SINGLE
+   static constexpr real_t planar_tol = 1e-4;
+#else
+   static constexpr real_t planar_tol = 1e-8;
+#endif
+
    /// Level set values at the vertices of the current element.
    Vector vert_ls;
    /// Points of the subdivision in reference coordinates: the element
@@ -831,10 +849,10 @@ private:
    /// Evaluate and check the level set at the vertices of the element @a Tr.
    void EvalLevelSet(ElementTransformation &Tr);
 
-   /// @brief Subdivide the element into simplices on each side of the cut,
-   /// based on the values in vert_ls. Fills sub_pts, pos_simplices,
-   /// neg_simplices and cut_faces.
-   void Subdivide(int dim);
+   /// @brief Subdivide the reference element of geometry @a geom into
+   /// simplices on each side of the cut, based on the values in vert_ls.
+   /// Fills sub_pts, pos_simplices, neg_simplices and cut_faces.
+   void Subdivide(Geometry::Type geom);
 
    /// @brief Append to @a result the rule of geometry @a geom mapped to each
    /// of the simplices in @a simplices, given by their @a nv vertices.

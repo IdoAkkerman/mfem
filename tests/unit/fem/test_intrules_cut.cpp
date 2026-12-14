@@ -552,10 +552,22 @@ void CutSums(Mesh &mesh, Coefficient &ls, int order, real_t sums[4])
 }
 
 /// Unit segment, square or cube meshed with simplices, a plane level set, and
-/// the exact positive volume and cut measure.
-Mesh PlaneCutMesh(int dim, std::function<real_t(const Vector &)> &ls_func,
+/// the exact positive volume and cut measure. With @a along_faces, the plane
+/// x = 0.4 contains mesh vertices, edges and faces, and each part of the cut
+/// must be counted once.
+Mesh PlaneCutMesh(int dim, bool along_faces,
+                  std::function<real_t(const Vector &)> &ls_func,
                   real_t &pos_ex, real_t &cut_ex)
 {
+   if (along_faces)
+   {
+      ls_func = [](const Vector &x) { return x(0) - 0.4; };
+      pos_ex = 0.6;
+      cut_ex = 1.0;
+      return (dim == 1) ? Mesh::MakeCartesian1D(5) :
+             (dim == 2) ? Mesh::MakeCartesian2D(5, 5, Element::TRIANGLE) :
+             Mesh::MakeCartesian3D(5, 5, 5, Element::TETRAHEDRON);
+   }
    if (dim == 1)
    {
       ls_func = [](const Vector &x) { return x(0) - 0.37; };
@@ -589,9 +601,11 @@ TEST_CASE("LinearCutIntRules mesh conservation",
 
    SECTION("Affine mesh, plane level set")
    {
+      const bool along_faces = GENERATE(false, true);
+      CAPTURE(along_faces);
       std::function<real_t(const Vector &)> ls_func;
       real_t pos_ex, cut_ex;
-      Mesh mesh = PlaneCutMesh(dim, ls_func, pos_ex, cut_ex);
+      Mesh mesh = PlaneCutMesh(dim, along_faces, ls_func, pos_ex, cut_ex);
       FunctionCoefficient ls(ls_func);
       real_t sums[4];
       CutSums(mesh, ls, order, sums);
@@ -641,10 +655,11 @@ TEST_CASE("LinearCutIntRules parallel mesh conservation",
           "[Parallel]")
 {
    const int dim = GENERATE(2, 3);
-   CAPTURE(dim);
+   const bool along_faces = GENERATE(false, true);
+   CAPTURE(dim, along_faces);
    std::function<real_t(const Vector &)> ls_func;
    real_t pos_ex, cut_ex;
-   Mesh mesh = PlaneCutMesh(dim, ls_func, pos_ex, cut_ex);
+   Mesh mesh = PlaneCutMesh(dim, along_faces, ls_func, pos_ex, cut_ex);
    ParMesh pmesh(MPI_COMM_WORLD, mesh);
    mesh.Clear();
    FunctionCoefficient ls(ls_func);

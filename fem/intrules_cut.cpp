@@ -1845,11 +1845,6 @@ void LinearCutIntRules::EvalLevelSet(ElementTransformation &Tr)
 
    // Check that the level set is linear: at each edge midpoint it must equal
    // the average of its values at the edge vertices.
-#ifdef MFEM_USE_SINGLE
-   constexpr real_t planar_tol = 1e-4;
-#else
-   constexpr real_t planar_tol = 1e-8;
-#endif
    for (int i = 0; i < nv; i++)
    {
       for (int j = i + 1; j < nv; j++)
@@ -1867,14 +1862,14 @@ void LinearCutIntRules::EvalLevelSet(ElementTransformation &Tr)
                      "reference coordinates in element " << Tr.ElementNo);
       }
    }
+   // Do not leave Tr pointing to the local IntegrationPoint above.
+   Tr.SetIntPoint(&verts.IntPoint(0));
 }
 
-void LinearCutIntRules::Subdivide(int dim)
+void LinearCutIntRules::Subdivide(Geometry::Type geom)
 {
-   const Geometry::Type geom = (dim == 1) ? Geometry::SEGMENT :
-                               (dim == 2) ? Geometry::TRIANGLE :
-                               Geometry::TETRAHEDRON;
    const IntegrationRule &verts = *Geometries.GetVertices(geom);
+   const int dim = Geometry::Dimension[geom];
    const int nv = dim + 1;
 
    bool pos[4];
@@ -1894,12 +1889,12 @@ void LinearCutIntRules::Subdivide(int dim)
       verts.IntPoint(i).Get(x, dim);
       for (int d = 0; d < dim; d++) { sub_pts(d, i) = x[d]; }
    }
-   int ep[4][4]; // ep[i][j]: index of the point on edge (i,j)
+   int edge_pt[4][4]; // edge_pt[i][j]: index of the point on edge (i,j)
    for (int i = 0, k = nv; i < nv; i++)
    {
       for (int j = i + 1; j < nv; j++, k++)
       {
-         ep[i][j] = ep[j][i] = k;
+         edge_pt[i][j] = edge_pt[j][i] = k;
          const real_t t = (pos[i] != pos[j]) ?
                           vert_ls(i) / (vert_ls(i) - vert_ls(j)) : 0.5;
          for (int d = 0; d < dim; d++)
@@ -1932,9 +1927,9 @@ void LinearCutIntRules::Subdivide(int dim)
 
    if (dim == 1)
    {
-      add_simplex(pos[0], {0, ep[0][1]});
-      add_simplex(pos[1], {ep[0][1], 1});
-      add_face({ep[0][1]});
+      add_simplex(pos[0], {0, edge_pt[0][1]});
+      add_simplex(pos[1], {edge_pt[0][1], 1});
+      add_face({edge_pt[0][1]});
       return;
    }
 
@@ -1968,7 +1963,8 @@ void LinearCutIntRules::Subdivide(int dim)
    {
       // Corner triangle at a on its side, the rest on the other side. The cut
       // is the edge (mab, mac).
-      const int mab = ep[a][b], mac = ep[a][c], mbc = ep[b][c];
+      const int mab = edge_pt[a][b], mac = edge_pt[a][c];
+      const int mbc = edge_pt[b][c];
       add_simplex(pa, {a, mab, mac});
       add_simplex(pb, {mab, b, mbc});
       add_simplex(pb, {mac, mbc, c});
@@ -1977,8 +1973,8 @@ void LinearCutIntRules::Subdivide(int dim)
       return;
    }
 
-   const int mab = ep[a][b], mac = ep[a][c], mad = ep[a][d];
-   const int mbc = ep[b][c], mbd = ep[b][d], mcd = ep[c][d];
+   const int mab = edge_pt[a][b], mac = edge_pt[a][c], mad = edge_pt[a][d];
+   const int mbc = edge_pt[b][c], mbd = edge_pt[b][d], mcd = edge_pt[c][d];
    if (npos != 2)
    {
       // Corner tet at a on its side, the other corner tets and the
@@ -2075,7 +2071,7 @@ void LinearCutIntRules::GetSurfaceIntegrationRule(ElementTransformation &Tr,
 {
    EvalLevelSet(Tr);
    const int dim = Tr.GetDimension();
-   Subdivide(dim);
+   Subdivide(Tr.GetGeometryType());
    const Geometry::Type face_geom = (dim == 1) ? Geometry::POINT :
                                     (dim == 2) ? Geometry::SEGMENT :
                                     Geometry::TRIANGLE;
@@ -2089,17 +2085,17 @@ void LinearCutIntRules::GetVolumeIntegrationRule(ElementTransformation &Tr,
                                                  const IntegrationRule *)
 {
    EvalLevelSet(Tr);
-   const int dim = Tr.GetDimension();
-   Subdivide(dim);
    const Geometry::Type geom = Tr.GetGeometryType();
+   const int nv = Geometry::NumVerts[geom];
+   Subdivide(geom);
    result.SetSize(0);
    if (region != Region::NEGATIVE)
    {
-      AddMappedRules(geom, dim + 1, pos_simplices, result);
+      AddMappedRules(geom, nv, pos_simplices, result);
    }
    if (region != Region::POSITIVE)
    {
-      AddMappedRules(geom, dim + 1, neg_simplices, result);
+      AddMappedRules(geom, nv, neg_simplices, result);
    }
    result.SetOrder(Order);
 }
