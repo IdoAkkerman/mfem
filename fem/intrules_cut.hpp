@@ -35,9 +35,24 @@ namespace mfem
 
  Interface for construction of cut-surface and cut-volume IntegrationRules. The
  cut is specified by the zero level set of a given Coefficient.
+
+ The volume IntegrationRule covers the part of the element selected by the
+ Region switch: where the level set is positive (the default), where it is
+ negative, or both parts. A rule for both parts is made of rules for each part,
+ so it integrates exactly a function that is a different polynomial on each
+ side of the cut. Not all derived classes support all regions.
 */
 class CutIntegrationRules
 {
+public:
+   /// Part of the element covered by the volume IntegrationRule.
+   enum class Region
+   {
+      POSITIVE, ///< Where the level set is positive.
+      NEGATIVE, ///< Where the level set is negative.
+      BOTH      ///< The whole element, made of rules for both parts.
+   };
+
 protected:
    /// Order of the IntegrationRule.
    int Order;
@@ -45,6 +60,8 @@ protected:
    Coefficient* LvlSet;
    /// Space order for the LS projection.
    int lsOrder;
+   /// Part of the element covered by the volume IntegrationRule.
+   Region region;
 
    /// @name Tolerances used for point comparisons
    ///@{
@@ -63,15 +80,24 @@ protected:
        @param [in] lvlset Coefficient whose zero level set specifies the cut.
        @param [in] lsO    Polynomial degree for projecting the level-set
                           Coefficient to a GridFunction, which is used to
-                          compute gradients and normals. */
-   CutIntegrationRules(int order, Coefficient& lvlset, int lsO = 2)
-      : Order(order), LvlSet(&lvlset), lsOrder(lsO)
+                          compute gradients and normals.
+       @param [in] reg    Part of the element covered by the volume
+                          IntegrationRule. */
+   CutIntegrationRules(int order, Coefficient& lvlset, int lsO = 2,
+                       Region reg = Region::POSITIVE)
+      : Order(order), LvlSet(&lvlset), lsOrder(lsO), region(reg)
    { MFEM_VERIFY(order > 0 && lsO > 0, "Invalid input") }
 
 public:
 
    /// Change the order of the constructed IntegrationRule.
    virtual void SetOrder(int order);
+
+   /// Change the part of the element covered by the volume IntegrationRule.
+   virtual void SetRegion(Region reg) { region = reg; }
+
+   /// Return the part of the element covered by the volume IntegrationRule.
+   Region GetRegion() const { return region; }
 
    /// Change the Coefficient whose zero level set specifies the cut.
    virtual void SetLevelSetCoefficient(Coefficient &ls) { LvlSet = &ls; }
@@ -95,9 +121,9 @@ public:
    /**
     @brief Construct a cut-volume IntegrationRule.
 
-    Construct an IntegrationRule to integrate in the subdomain given by the
-    positive values of the already specified level set function, for the element
-    given by @a Tr.
+    Construct an IntegrationRule to integrate in the part of the element given
+    by @a Tr selected by the Region switch: where the already specified level
+    set function is positive (default), negative, or both.
 
     @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
     @param [out] result IntegrationRule for the cut-volume
@@ -290,7 +316,7 @@ public:
 
    Construct an IntegrationRule to integrate in the subdomain given by the
    positive values of the already specified level set function, for the element
-   given by @a Tr.
+   given by @a Tr. Only Region::POSITIVE is supported.
 
    @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
    @param [out] result IntegrationRule for the cut-volume
@@ -676,7 +702,7 @@ public:
 
     Construct an IntegrationRule to integrate in the subdomain given by the
     positive values of the already specified level set function, for the element
-    given by @a Tr.
+    given by @a Tr. Only Region::POSITIVE is supported.
 
     @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
     @param [out] result IntegrationRule for the cut-volume

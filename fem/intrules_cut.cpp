@@ -74,6 +74,8 @@ void AlgoimIntegrationRules::GetVolumeIntegrationRule(ElementTransformation &Tr,
                                                       IntegrationRule &result,
                                                       const IntegrationRule *sir)
 {
+   MFEM_VERIFY(region == Region::POSITIVE,
+               "AlgoimIntegrationRules supports only Region::POSITIVE.");
    GenerateLSVector(Tr,LvlSet);
 
    const int dim=pe->GetDim();
@@ -1692,6 +1694,8 @@ void MomentFittingIntRules::GetVolumeIntegrationRule(ElementTransformation& Tr,
                                                      IntegrationRule& result,
                                                      const IntegrationRule* sir)
 {
+   MFEM_VERIFY(region == Region::POSITIVE,
+               "MomentFittingIntRules supports only Region::POSITIVE.");
    if (nBasis == -1 || nBasisVolume == -1 || dim != Tr.GetDimension())
    {
       Clear();
