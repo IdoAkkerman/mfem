@@ -1287,10 +1287,12 @@ T weight(const tensor<T, n, m>& A)
    }
    else if constexpr ((n == 3) && (m == 2))
    {
-      T E = A[0][0] * A[0][0] + A[1][0] * A[1][0] + A[2][0] * A[2][0];
-      T G = A[0][1] * A[0][1] + A[1][1] * A[1][1] + A[2][1] * A[2][1];
-      T F = A[0][0] * A[0][1] + A[1][0] * A[1][1] + A[2][0] * A[2][1];
-      return std::sqrt(E * G - F * F);
+      // Norm of the cross product of the two columns, more accurate than
+      // sqrt(E G - F^2) for nearly parallel columns.
+      const T n0 = A[1][0] * A[2][1] - A[2][0] * A[1][1];
+      const T n1 = A[2][0] * A[0][1] - A[0][0] * A[2][1];
+      const T n2 = A[0][0] * A[1][1] - A[1][0] * A[0][1];
+      return std::sqrt(n0 * n0 + n1 * n1 + n2 * n2);
    }
    // Never reached because of the static_assert, but avoids compiler warning.
    return T{};

@@ -567,11 +567,14 @@ real_t DenseMatrix::Weight() const
    }
    else if ((Height() == 3) && (Width() == 2))
    {
+      // Norm of the cross product of the two columns. This is more accurate
+      // than sqrt(E G - F^2), which loses all accuracy for nearly parallel
+      // columns (thin elements).
       const real_t *d = data;
-      real_t E = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-      real_t G = d[3] * d[3] + d[4] * d[4] + d[5] * d[5];
-      real_t F = d[0] * d[3] + d[1] * d[4] + d[2] * d[5];
-      return sqrt(E * G - F * F);
+      const real_t n0 = d[1] * d[5] - d[2] * d[4];
+      const real_t n1 = d[2] * d[3] - d[0] * d[5];
+      const real_t n2 = d[0] * d[4] - d[1] * d[3];
+      return sqrt(n0 * n0 + n1 * n1 + n2 * n2);
    }
    mfem_error("DenseMatrix::Weight(): mismatched or unsupported dimensions");
    return 0.0;

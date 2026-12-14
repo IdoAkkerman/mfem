@@ -12,6 +12,10 @@
 #include "mfem.hpp"
 #include "unit_tests.hpp"
 #include "linalg/dtensor.hpp"
+#include "linalg/tensor.hpp"
+
+#include <cmath>
+#include <limits>
 
 using namespace mfem;
 
@@ -1093,6 +1097,55 @@ TEST_CASE("DenseTensor slice copy and move assign equivalency",
       for (int j = 0; j < n; j++)
       {
          CHECK(tensor1(i, j, 0) == tensor2(i, j, 0));
+      }
+   }
+}
+
+TEST_CASE("DenseMatrix Weight of thin 3x2 matrices", "[DenseMatrix]")
+{
+   // Columns a = (1,1,1) and b = (1,1,1+delta) are nearly parallel, as for a
+   // thin triangle in 3D. All entries are exact, and a x b = (delta,-delta,0)
+   // is computed exactly, so the weight |a x b| = sqrt(2) delta is known to
+   // round-off. With sqrt(|a|^2 |b|^2 - (a.b)^2) the delta^2 term is lost and
+   // the result is zero.
+   const int digits = std::numeric_limits<real_t>::digits;
+   const real_t delta = std::ldexp(real_t(1), -(digits/2 + 2));
+   const real_t eps = std::numeric_limits<real_t>::epsilon();
+   const real_t exact = std::sqrt(real_t(2)) * delta;
+
+   DenseMatrix A(3, 2);
+   A(0,0) = 1.0; A(1,0) = 1.0; A(2,0) = 1.0;
+   A(0,1) = 1.0; A(1,1) = 1.0; A(2,1) = 1.0 + delta;
+
+   SECTION("DenseMatrix::Weight")
+   {
+      REQUIRE(std::abs(A.Weight() - exact) <= 4 * eps * exact);
+   }
+
+   SECTION("future::weight")
+   {
+      future::tensor<real_t, 3, 2> T;
+      for (int i = 0; i < 3; i++)
+      {
+         for (int j = 0; j < 2; j++) { T[i][j] = A(i,j); }
+      }
+      REQUIRE(std::abs(future::weight(T) - exact) <= 4 * eps * exact);
+   }
+
+   SECTION("Left inverse")
+   {
+      // The condition number of A is about 1/delta, so L A = I holds to about
+      // eps/delta.
+      DenseMatrix L(2, 3), LA(2, 2);
+      CalcInverse(A, L);
+      Mult(L, A, LA);
+      for (int i = 0; i < 2; i++)
+      {
+         for (int j = 0; j < 2; j++)
+         {
+            const real_t expected = (i == j) ? 1.0 : 0.0;
+            REQUIRE(std::abs(LA(i,j) - expected) <= 100 * eps / delta);
+         }
       }
    }
 }

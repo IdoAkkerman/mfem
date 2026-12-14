@@ -292,7 +292,12 @@ MFEM_HOST_DEVICE inline void SetupLORQuadData2D(
             const real_t F = J(0,0)*J(0,1) + J(1,0)*J(1,1) + J(2,0)*J(2,1);
             const real_t G = J(0,1)*J(0,1) + J(1,1)*J(1,1) + J(2,1)*J(2,1);
 
-            const real_t detg = E*G - F*F;
+            // detg = E G - F^2 = |J1 x J2|^2; the cross product is more
+            // accurate for thin elements.
+            const real_t n0 = J(1,0)*J(2,1) - J(2,0)*J(1,1);
+            const real_t n1 = J(2,0)*J(0,1) - J(0,0)*J(2,1);
+            const real_t n2 = J(0,0)*J(1,1) - J(1,0)*J(0,1);
+            const real_t detg = n0*n0 + n1*n1 + n2*n2;
             const real_t detJ = sqrt(detg);
 
             // B = J^T eps J, B = [ B00 B01 ]
