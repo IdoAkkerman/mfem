@@ -445,10 +445,12 @@ private:
    Array<IntegrationRule *> PrismIntRules;
    Array<IntegrationRule *> CubeIntRules;
 
-   /// Split rules returned by GetSplitRule(), indexed by the requested order.
+   /// @name Split rules returned by GetSplitRule(), indexed by the order.
+   ///@{
    Array<IntegrationRule *> SplitSegmentIntRules;
    Array<IntegrationRule *> SplitSquareIntRules;
    Array<IntegrationRule *> SplitCubeIntRules;
+   ///@}
 
 #if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
    Array<omp_lock_t> IntRuleLocks;
@@ -470,11 +472,6 @@ private:
       return Order | 1; // valid for all quad_type's
    }
    void DeleteIntRuleArray(Array<IntegrationRule *> &ir_array) const;
-
-   /** @brief Allocates a new split rule for a segment, square or cube, made of
-       copies of the simplex rule @a sub_ir mapped onto each sub-simplex. */
-   IntegrationRule *SplitIntegrationRule(int GeomType,
-                                         const IntegrationRule &sub_ir) const;
 
    /// The following methods allocate new IntegrationRule objects without
    /// checking if they already exist.  To avoid memory leaks use
@@ -525,7 +522,11 @@ public:
        is made for one geometry, so the mesh must have a single element
        geometry.
 
-       Prisms and pyramids are not supported. */
+       With a closed 1D rule type (e.g. Quadrature1D::GaussLobatto), the split
+       segment rule has points at the split point.
+
+       Prisms and pyramids are not supported. The returned rule is owned by
+       this object and remains valid for its lifetime. */
    const IntegrationRule &GetSplitRule(int GeomType, int Order);
 
    void Set(int GeomType, int Order, IntegrationRule &IntRule);

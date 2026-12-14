@@ -1171,6 +1171,15 @@ IntegrationRules::IntegrationRules(int ref, int type)
    CubeIntRules.SetSize(32, h_mt);
    CubeIntRules = NULL;
 
+   SplitSegmentIntRules.SetSize(32, h_mt);
+   SplitSegmentIntRules = NULL;
+
+   SplitSquareIntRules.SetSize(32, h_mt);
+   SplitSquareIntRules = NULL;
+
+   SplitCubeIntRules.SetSize(32, h_mt);
+   SplitCubeIntRules = NULL;
+
 #if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
    IntRuleLocks.SetSize(Geometry::NUM_GEOMETRIES, h_mt);
    for (int i = 0; i < Geometry::NUM_GEOMETRIES; i++)
@@ -1267,62 +1276,10 @@ void IntegrationRules::Set(int GeomType, int Order, IntegrationRule &IntRule)
 #endif
 }
 
-const IntegrationRule &IntegrationRules::GetSplitRule(int GeomType, int Order)
-{
-   Array<IntegrationRule *> *ir_array = NULL;
-   Geometry::Type sub_geom = Geometry::INVALID;
-
-   switch (GeomType)
-   {
-      case Geometry::POINT:
-      case Geometry::TRIANGLE:
-      case Geometry::TETRAHEDRON:
-         return Get(GeomType, Order);
-      case Geometry::SEGMENT:
-         ir_array = &SplitSegmentIntRules; sub_geom = Geometry::SEGMENT; break;
-      case Geometry::SQUARE:
-         ir_array = &SplitSquareIntRules; sub_geom = Geometry::TRIANGLE; break;
-      case Geometry::CUBE:
-         ir_array = &SplitCubeIntRules; sub_geom = Geometry::TETRAHEDRON; break;
-      case Geometry::PRISM:
-      case Geometry::PYRAMID:
-         MFEM_ABORT("Split integration rules are supported only for segments, "
-                    "squares, cubes and simplices, not for prisms and "
-                    "pyramids.");
-         break;
-      case Geometry::INVALID:
-      case Geometry::NUM_GEOMETRIES:
-         MFEM_ABORT("Unknown type of reference element!");
-   }
-
-   if (Order < 0)
-   {
-      Order = 0;
-   }
-
-   // Get the sub-simplex rule before taking the lock: Get() takes its own lock,
-   // which for segments is the same one.
-   const IntegrationRule &sub_ir = Get(sub_geom, Order);
-
-#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
-   omp_set_lock(&IntRuleLocks[GeomType]);
-#endif
-
-   if (!HaveIntRule(*ir_array, Order))
-   {
-      AllocIntRule(*ir_array, Order);
-      (*ir_array)[Order] = SplitIntegrationRule(GeomType, sub_ir);
-   }
-
-#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
-   omp_unset_lock(&IntRuleLocks[GeomType]);
-#endif
-
-   return *(*ir_array)[Order];
-}
-
-IntegrationRule *IntegrationRules::SplitIntegrationRule(
-   int GeomType, const IntegrationRule &sub_ir) const
+// Allocates a new split rule for a segment, square or cube, made of copies of
+// the simplex rule sub_ir mapped onto each sub-simplex.
+static IntegrationRule *SplitIntegrationRule(int GeomType,
+                                             const IntegrationRule &sub_ir)
 {
    // Vertices of the sub-simplices, dim+1 per sub-simplex.
    const int dim = Geometry::Dimension[GeomType];
@@ -1415,6 +1372,62 @@ IntegrationRule *IntegrationRules::SplitIntegrationRule(
    }
    ir->SetOrder(sub_ir.GetOrder());
    return ir;
+}
+
+const IntegrationRule &IntegrationRules::GetSplitRule(int GeomType, int Order)
+{
+   Array<IntegrationRule *> *ir_array = NULL;
+   Geometry::Type sub_geom = Geometry::INVALID;
+
+   switch (GeomType)
+   {
+      case Geometry::POINT:
+      case Geometry::TRIANGLE:
+      case Geometry::TETRAHEDRON:
+         return Get(GeomType, Order);
+      case Geometry::SEGMENT:
+         ir_array = &SplitSegmentIntRules; sub_geom = Geometry::SEGMENT; break;
+      case Geometry::SQUARE:
+         ir_array = &SplitSquareIntRules; sub_geom = Geometry::TRIANGLE; break;
+      case Geometry::CUBE:
+         ir_array = &SplitCubeIntRules; sub_geom = Geometry::TETRAHEDRON; break;
+      case Geometry::PRISM:
+      case Geometry::PYRAMID:
+         MFEM_ABORT("Split integration rules are supported only for segments, "
+                    "squares, cubes and simplices, not for prisms and "
+                    "pyramids.");
+         break;
+      case Geometry::INVALID:
+      case Geometry::NUM_GEOMETRIES:
+         MFEM_ABORT("Unknown type of reference element!");
+   }
+
+   if (Order < 0)
+   {
+      Order = 0;
+   }
+
+   // Get the sub-simplex rule before taking the lock: Get() takes its own lock,
+   // which for segments is the same one.
+   const IntegrationRule &sub_ir = Get(sub_geom, Order);
+
+#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
+   omp_set_lock(&IntRuleLocks[GeomType]);
+#endif
+
+   if (!HaveIntRule(*ir_array, Order))
+   {
+      AllocIntRule(*ir_array, Order);
+      (*ir_array)[Order] = SplitIntegrationRule(GeomType, sub_ir);
+   }
+   // Read the pointer under the lock: another thread may resize the array.
+   const IntegrationRule *ir = (*ir_array)[Order];
+
+#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
+   omp_unset_lock(&IntRuleLocks[GeomType]);
+#endif
+
+   return *ir;
 }
 
 void IntegrationRules::DeleteIntRuleArray(

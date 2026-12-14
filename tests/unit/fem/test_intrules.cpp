@@ -511,6 +511,30 @@ TEST_CASE("Split integration rules", "[IntegrationRules][SplitRules]")
               &rules.GetSplitRule(Geometry::SQUARE, 0));
    }
 
+   SECTION("closed 1D rules")
+   {
+      // Gauss-Lobatto segment rules put points at the split point; the rule
+      // is still exact for |x - 1/2|^p.
+      IntegrationRules gll_rules(0, Quadrature1D::GaussLobatto);
+      for (int order = 1; order <= 7; order++)
+      {
+         const IntegrationRule &ir =
+            gll_rules.GetSplitRule(Geometry::SEGMENT, order);
+         const int k = 0;
+         for (int p = 0; p <= order; p++)
+         {
+            real_t integral = 0.0;
+            for (int i = 0; i < ir.GetNPoints(); i++)
+            {
+               const IntegrationPoint &ip = ir.IntPoint(i);
+               integral += ip.weight * std::pow(std::abs(ip.x - 0.5), p);
+            }
+            INFO("order=" << order << ", p=" << p);
+            REQUIRE(integral == MFEM_Approx(MaxNormMonomialIntegral(1, p, &k)));
+         }
+      }
+   }
+
    SECTION("global IntRules")
    {
       const IntegrationRule &ir = IntRules.GetSplitRule(Geometry::SQUARE, 3);
