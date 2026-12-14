@@ -154,16 +154,20 @@ Lid driven cavity, single fluid, Re = 100:
 -dt 0.05 -tf 2 -dtv 1
 ```
 
-Dambreak (slip walls):
+Dambreak (slip walls). The consistent discontinuity capturing (`-nsk1`) is
+off by default in `rbvms-ls-hdiv`: for a fluid at rest its viscosity is huge
+and Newton stalls. Without any discontinuity capturing the run diverges when
+the water hits the wall (t = 0.34 on this mesh); the inconsistent one
+(`-nsk0 1`) keeps it stable:
 ```
  rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
--l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1
+-l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 -nsk0 1
 ```
-and for comparison `rbvms-ls` on the same mesh:
+and for comparison `rbvms-ls` on the same mesh, with the same options:
 ```
  mpirun -np 1 rbvms-ls -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l dambreak.so --normal-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 \
--nsk1 0 -lt 1e-6
+-nsk0 1 -nsk1 0 -lt 1e-6
 ```
 
 Manufactured Stokes solution (`mms.c`, as problem 3 of `nurbs_stokes`):
