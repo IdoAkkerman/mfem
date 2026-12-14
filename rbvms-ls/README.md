@@ -112,3 +112,63 @@ prbvms -m von-karman-nurbs.mesh -r 4 -o 2 \
 -lt 1e-3 -ni 20 -ri 10 | tee log-vkvs-nurbs-par
 ```
 
+
+---
+## H(div) velocity on NURBS meshes: `rbvms-ls-hdiv`
+
+`rbvms-ls-hdiv` is a version of `rbvms-ls` with the velocity in an H(div)
+NURBS space and the pressure in the compatible NURBS space (as in
+`miniapps/nurbs/nurbs_stokes.cpp`), so that div(V_h) = Q_h and the discrete
+velocity is divergence free up to the solver tolerances. The continuity
+equation has no PSPG terms. Limitations:
+
+- Single-patch NURBS meshes only (`NURBSExtension::GetDivExtension`).
+- Serial only, run on one MPI rank: `ParFiniteElementSpace` does not support
+  NURBS H(div) spaces (`ConstructTrueNURBSDofs` uses the scalar dof groups).
+- The velocity gradient uses `CalcPhysDVShape`, exact for affine elements.
+- The normal velocity is imposed strongly on all boundaries and keeps its
+  initial value. The tangential velocity is free (`--slip-bdr`) or imposed
+  weakly with Nitsche (`--weak-bdr`).
+- No restart files.
+
+The Jacobian is solved with FGMRES and a block lower triangular
+preconditioner. The Schur complement is approximated by a scaled pressure
+mass matrix M_p(c), chosen with `--schur-scaling`: `0` for c = dt/mu (Stokes)
+and `1` (default) for c = dt/(mu + rho h^2/dt). The factor dt appears because
+the unknowns are time derivatives.
+
+The fluid properties are set with `-rho0 -rho1 -mu0 -mu1` (default air and
+water; the level set is positive in fluid 1). Each step writes to
+`output_000000.dat` the level set volume after the flow update, after
+redistancing and after the volume correction, the size of the correction,
+the L2 norm of div u and the Newton and FGMRES iteration counts. Use
+`--no-volume-correction` to see the drift without correction; `rbvms-ls` has
+the same switch and output.
+
+Compile the case library first, e.g. `gcc -shared -fPIC -o ldc.so ldc.c`.
+
+Lid driven cavity, single fluid, Re = 100:
+```
+ rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l ldc.so --weak-bdr 1 -rho0 1 -rho1 1 -mu0 0.01 -mu1 0.01 \
+-dt 0.05 -tf 2 -dtv 1
+```
+
+Dambreak (slip walls):
+```
+ rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1
+```
+and for comparison `rbvms-ls` on the same mesh:
+```
+ mpirun -np 1 rbvms-ls -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l dambreak.so --normal-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 \
+-nsk1 0 -lt 1e-6
+```
+
+Manufactured Stokes solution (`mms.c`, as problem 3 of `nurbs_stokes`):
+```
+ rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l mms.so --weak-bdr 1 -rho0 1e-3 -rho1 1e-3 -mu0 1 -mu1 1 \
+-dt 1 -tf 4 -dtv 100
+```

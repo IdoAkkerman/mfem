@@ -36,6 +36,8 @@ set(rbvms_ls_FILES
     dambreak.geo
     dambreak.c
     dambreak.sh
+    ldc.c
+    mms.c
 )
 
 set(COPY_OUTPUTS)
