@@ -65,10 +65,11 @@ private:
    VectorCoefficient &c_force;
    const FluidProperties &fluid;
 
-   /// Numerical parameters
+   /// Diffusive and temporal constants of the stabilisation parameters
    real_t Cd = 6.0;
    real_t Ct = 1.0;
 
+   /// Inconsistent and consistent discontinuity capturing parameters
    real_t kdc0 = 0.0;
    real_t kdc1 = 0.1;
 
@@ -79,11 +80,11 @@ private:
    DenseMatrix Gij;
 
    /// Values at the integration point
-   Vector u, dudt, f, acc, grad_p, grad_phi, res_m, up, col;
+   Vector u, dudt, f, acc, grad_p, grad_phi, res_m, up;
    DenseMatrix grad_u, flux;
 
    /// Shape function data
-   Vector div_shu, sh_p, sh_phi, ushg_phi, test_phi, test_u, up_u;
+   Vector div_shu, sh_p, sh_phi, ushg_phi, test_phi, acc_shu, gphi_shu;
    DenseMatrix shu, ugshu, shg_p, shg_phi;
    DenseTensor dshu;
 
@@ -138,7 +139,8 @@ public:
     boundary, so the normal component of test functions vanishes on the
     boundary and the pressure does not appear here. The terms are the
     symmetric Nitsche terms of the viscous stress 2 mu eps(u), with penalty
-    Cb mu / h_n. */
+    Cb mu / h_n. The boundary data g is used in full, so g.n must equal the
+    strongly imposed normal velocity (its initial value). */
 class WeakBCIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
 private:
@@ -153,7 +155,7 @@ private:
    int dim;
 
    /// Values at the integration point
-   DenseMatrix Gij, grad_u;
+   DenseMatrix Gij;
    Vector u, g, nor, grad_phi, traction, eps_n;
 
    /// Shape function data
@@ -210,10 +212,15 @@ public:
    enum class Type { STOKES, INERTIA };
 
 private:
+   /// Fluid properties, level set and integrator providing the time step
    const FluidProperties &fluid;
    const GridFunction &phi;
    const BlockTimeDepNonlinearFormIntegrator &integ;
-   Type type;
+
+   /// Selected scaling
+   const Type type;
+
+   /// Temporary data
    DenseMatrix Gij;
    Vector grad_phi;
 
@@ -231,19 +238,24 @@ public:
 };
 
 /** Solver that applies a hypre preconditioner to a serial SparseMatrix, by
-    wrapping it in a HypreParMatrix on one MPI rank. */
+    wrapping it in a HypreParMatrix on MPI_COMM_SELF. */
 class SerialHypreSolver : public Solver
 {
 private:
+   /// The hypre preconditioner
    std::unique_ptr<HypreSolver> solver;
+
+   /// The wrapped matrix and its row partitioning
    std::unique_ptr<HypreParMatrix> mat;
    HYPRE_BigInt row_starts[2];
 
 public:
    /// Constructor, takes ownership of @a solver_
-   SerialHypreSolver(HypreSolver *solver_) : solver(solver_) {}
+   explicit SerialHypreSolver(HypreSolver *solver_) : solver(solver_) {}
 
-   /// Set the operator, which must be a SparseMatrix
+   /** Set the operator, which must be a finalized SparseMatrix. The wrapper
+       shares the data of the matrix, which must outlive it, and moves the
+       diagonal entry of each row to the front (see HypreParMatrix). */
    void SetOperator(const Operator &op) override;
 
    /// Apply the preconditioner
@@ -259,9 +271,13 @@ public:
 class SaddlePointLUPreconditioner : public Solver
 {
 private:
+   /// Offsets of the two blocks
    Array<int> offsets;
+
+   /// Blocks of the LU decomposition, not owned
    Array2D<Operator *> ops;
 
+   /// Temporary vectors
    mutable BlockVector sol, rhs;
    mutable Vector tmp0, tmp1;
 
@@ -287,7 +303,8 @@ public:
 class JacobianPreconditioner : public Solver
 {
 private:
-   const Array<int> &offsets;
+   /// Offsets of the three blocks, and of the velocity-pressure blocks
+   Array<int> offsets;
    Array<int> up_offsets;
 
    /// Preconditioners for the momentum and level set blocks
@@ -298,11 +315,13 @@ private:
    GSSmoother schur_smoother;
    CGSolver schur_solver;
 
+   /// Preconditioner of the velocity-pressure blocks
    SaddlePointLUPreconditioner saddle_pc;
 
-   /// Level set coupling blocks
+   /// Level set coupling blocks, not owned
    const Operator *J20 = nullptr, *J21 = nullptr;
 
+   /// Temporary vector
    mutable Vector rhs_ls;
 
 public:

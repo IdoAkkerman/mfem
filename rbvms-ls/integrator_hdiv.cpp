@@ -288,6 +288,7 @@ void RBVMSIntegrator::AssembleElementGrad(
    const Array<const Vector *> &elrate,
    const Array2D<DenseMatrix *> &elmats)
 {
+   MFEM_VERIFY(el.Size() == 3, "Incorrect number of blocks");
    const int dof_u = el[0]->GetDof();
    const int dof_p = el[1]->GetDof();
    const int dof_phi = el[2]->GetDof();
@@ -319,8 +320,8 @@ void RBVMSIntegrator::AssembleElementGrad(
    shg_phi.SetSize(dof_phi, dim);
    ushg_phi.SetSize(dof_phi);
    test_phi.SetSize(dof_phi);
-   test_u.SetSize(dof_u);
-   up_u.SetSize(dof_u);
+   acc_shu.SetSize(dof_u);
+   gphi_shu.SetSize(dof_u);
 
    DenseMatrix dup(dof_u, dim);
 
@@ -367,21 +368,22 @@ void RBVMSIntegrator::AssembleElementGrad(
       AddMult_a_ABt(w*dt*tau_m*rho, ugshu, shg_p, mat_wp);
 
       // Momentum - level set: density variation in the Galerkin terms
-      shu.Mult(acc, test_u);
-      AddMult_a_VWt(w*dt*drho, test_u, sh_phi, mat_wphi);
+      shu.Mult(acc, acc_shu);
+      AddMult_a_VWt(w*dt*drho, acc_shu, sh_phi, mat_wphi);
 
       // Continuity - velocity
       AddMult_a_VWt(-w*dt, sh_p, div_shu, mat_qu);
 
       // Level set - level set: Galerkin and SUPG
+      // d(res_ls)/d(rate) = sh_phi + dt u.grad sh_phi
       add(sh_phi, tau_ls, ushg_phi, test_phi);
-      AddMult_a_VVt(w, test_phi, mat_vphi);
+      AddMult_a_VWt(w, test_phi, sh_phi, mat_vphi);
       AddMult_a_VWt(w*dt, test_phi, ushg_phi, mat_vphi);
 
       // Level set - velocity: Galerkin and SUPG
       const real_t res_ls = dphidt + u*grad_phi;
-      shu.Mult(grad_phi, up_u);
-      AddMult_a_VWt(w*dt, test_phi, up_u, mat_vu);
+      shu.Mult(grad_phi, gphi_shu);
+      AddMult_a_VWt(w*dt, test_phi, gphi_shu, mat_vu);
       AddMult_a_ABt(w*dt*tau_ls*res_ls, shg_phi, shu, mat_vu);
    }
 }
@@ -392,7 +394,6 @@ WeakBCIntegrator::WeakBCIntegrator(VectorCoefficient &sol_u,
    : c_sol_u(sol_u), fluid(fluid_), dim(sol_u.GetVDim())
 {
    Gij.SetSize(dim);
-   grad_u.SetSize(dim);
    u.SetSize(dim);
    g.SetSize(dim);
    nor.SetSize(dim);
@@ -569,9 +570,11 @@ void SerialHypreSolver::SetOperator(const Operator &op)
    height = width = A->Height();
    row_starts[0] = 0;
    row_starts[1] = A->Height();
-   mat.reset(new HypreParMatrix(MPI_COMM_WORLD, A->Height(), row_starts,
-                                const_cast<SparseMatrix *>(A)));
-   solver->SetOperator(*mat);
+   std::unique_ptr<HypreParMatrix> new_mat(
+      new HypreParMatrix(MPI_COMM_SELF, A->Height(), row_starts,
+                         const_cast<SparseMatrix *>(A)));
+   solver->SetOperator(*new_mat);
+   mat = std::move(new_mat);
 }
 
 // Constructor
@@ -616,6 +619,15 @@ void SaddlePointLUPreconditioner::Mult(const Vector &x, Vector &y) const
    ops(0,0)->AddMult(tmp0, sol.GetBlock(0), -1.0);   // u = u - K^-1 G p
 }
 
+// Offsets of the velocity and pressure blocks out of the three block offsets
+static Array<int> VelocityPressureOffsets(const Array<int> &offsets)
+{
+   MFEM_VERIFY(offsets.Size() == 4, "Wrong number of offsets");
+   Array<int> up_offsets(3);
+   for (int i = 0; i < 3; i++) { up_offsets[i] = offsets[i]; }
+   return up_offsets;
+}
+
 // Constructor
 JacobianPreconditioner::JacobianPreconditioner(const Array<int> &offsets_,
                                                Solver *mom_pc_,
@@ -624,12 +636,11 @@ JacobianPreconditioner::JacobianPreconditioner(const Array<int> &offsets_,
                                                Coefficient &schur_scale)
    : Solver(offsets_.Last()),
      offsets(offsets_),
-     up_offsets({offsets_[0], offsets_[1], offsets_[2]}),
-mom_pc(mom_pc_), ls_pc(ls_pc_),
-schur_form(&p_space),
-saddle_pc(up_offsets)
+     up_offsets(VelocityPressureOffsets(offsets_)),
+     mom_pc(mom_pc_), ls_pc(ls_pc_),
+     schur_form(&p_space),
+     saddle_pc(up_offsets)
 {
-   MFEM_VERIFY(offsets.Size() == 4, "Wrong number of offsets");
    schur_form.AddDomainIntegrator(new MassIntegrator(schur_scale));
 
    schur_solver.iterative_mode = false;

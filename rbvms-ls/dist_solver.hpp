@@ -235,7 +235,8 @@ public:
                       ParGridFunction &distance1);
 
    /// Volume where @a distance is positive: the integral of the smoothed
-   /// Heaviside function of @a distance
+   /// Heaviside function of @a distance. Sets @a distance as the zero level
+   /// set of the redistancing integrator.
    real_t ComputeVolume(ParGridFunction &distance);
 };
 

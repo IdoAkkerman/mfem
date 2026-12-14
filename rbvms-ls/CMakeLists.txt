@@ -63,3 +63,4 @@ add_custom_target(rbvms-ls-files ALL
 )
 
 add_dependencies(rbvms-ls rbvms-ls-files)
+add_dependencies(rbvms-ls-hdiv rbvms-ls-files)

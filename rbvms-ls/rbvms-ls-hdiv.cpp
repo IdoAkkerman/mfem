@@ -55,7 +55,7 @@ void CheckBoundaries(Array<bool> &bnd_flags,
       }
       if (bnd_flags[bnd])
       {
-         mfem_error("Boundary specified more then once.");
+         mfem_error("Boundary specified more than once.");
       }
       bnd_flags[bnd] = true;
    }
@@ -156,7 +156,8 @@ int main(int argc, char *argv[])
    args.AddOption(&weak_bdr, "-wbc", "--weak-bdr",
                   "Boundaries where the tangential velocity is imposed\n\t"
                   "weakly (Nitsche). The normal velocity is strong on all\n\t"
-                  "boundaries.");
+                  "boundaries and keeps its initial value; sol_u must\n\t"
+                  "have the same normal component.");
    args.AddOption(&slip_bdr, "-slip", "--slip-bdr",
                   "Boundaries where the tangential velocity is free (slip).");
    args.AddOption(&Weak_Penalty, "-wp", "--weak-penalty",
@@ -198,7 +199,7 @@ int main(int argc, char *argv[])
                   "Inconsistent diffusion parameter of the NS formulation.");
 
    args.AddOption(&NavSto_kdc1, "-nsk1", "--navsto-kdc1",
-                  "Consistent diffusion parameter of tha NS formulation.");
+                  "Consistent diffusion parameter of the NS formulation.");
 
    // RBVMS Solver parameters. The continuity residual is small compared with
    // the momentum residual, so the linear solves need a tight tolerance to
@@ -281,7 +282,7 @@ int main(int argc, char *argv[])
    args.AddOption(&VolCons_RelTol, "-vct", "--volcons-newton-tolerance",
                   "Relative tolerance for the volume conservation solver.");
    args.AddOption(&VolCons_JacEps, "-vce", "--volcons-jac-eps",
-                  "Finite-difference pertubation for obtaining the jacobian\n\t"
+                  "Finite-difference perturbation for obtaining the Jacobian\n\t"
                   "for the volume conservation solver.");
 
    // Solution output params
@@ -300,6 +301,10 @@ int main(int argc, char *argv[])
       return 1;
    }
    if (Mpi::Root()) { args.PrintOptions(cout); }
+   MFEM_VERIFY(Mom_Prec == 0 || Mom_Prec == 1,
+               "Unknown momentum preconditioner " << Mom_Prec);
+   MFEM_VERIFY(Schur_Scaling == 0 || Schur_Scaling == 1,
+               "Unknown Schur complement scaling " << Schur_Scaling);
 
    // Read the mesh from the given mesh file.
    Mesh mesh(mesh_file, 1, 1);
@@ -371,7 +376,7 @@ int main(int argc, char *argv[])
 
    Array<FiniteElementSpace *> spaces({&u_space, &p_space, &phi_space});
 
-   // Report the degree of freedoms used
+   // Report the degrees of freedom used
    mfem::out << "Number of finite element unknowns:\n";
    mfem::out << "\tVelocity  = "<< u_space.GetTrueVSize() << endl;
    mfem::out << "\tPressure  = "<< p_space.GetTrueVSize() << endl;
@@ -421,6 +426,12 @@ int main(int argc, char *argv[])
       x_u.GetTrueDofs(xp.GetBlock(0));
       x_p.GetTrueDofs(xp.GetBlock(1));
       x_phi.GetTrueDofs(xp.GetBlock(2));
+
+      // Check that the serial and parallel level set dofs have the same order
+      x_phi_start.ProjectCoefficient(sol_phi);
+      x_phi_start -= xp.GetBlock(2);
+      MFEM_VERIFY(x_phi_start.Normlinf() <= 1e-12*xp.GetBlock(2).Normlinf(),
+                  "Serial and parallel level set dofs differ.");
 
       // Visualize initial condition
       vdc.SetCycle(0);
@@ -535,7 +546,7 @@ int main(int argc, char *argv[])
       cout<<std::defaultfloat<<std::setprecision(4);
       cout<<" step = " << si << endl;
       cout<<"   dt = " << dt << endl;
-      cout<<std::defaultfloat<<std::setprecision(6);;
+      cout<<std::defaultfloat<<std::setprecision(6);
       cout<<" time = [" << t << ", " << t+dt <<"]"<< endl;
       cout<<std::defaultfloat<<std::setprecision(4);
       line(80);
