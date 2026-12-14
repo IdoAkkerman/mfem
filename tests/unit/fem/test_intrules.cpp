@@ -14,6 +14,9 @@ using namespace mfem;
 
 #include "unit_tests.hpp"
 
+#include <algorithm>
+#include <vector>
+
 // You typically want to start by testing things one object at a time.
 TEST_CASE("Integration rule container with no refinement", "[IntegrationRules]")
 {
@@ -425,6 +428,236 @@ TEST_CASE("Simplex rule positivity", "[IntegrationRules]")
          }
       }
    }
+}
+
+// Integral over [-1/2,1/2]^n of max_i |t_i|^p * prod_i t_i^k[i]. The cube is
+// the union of 2n pyramids, one per face, with apex at the center; on the
+// pyramids of the faces t_i = -1/2 and t_i = 1/2, max_j |t_j| = |t_i|.
+static real_t MaxNormMonomialIntegral(int n, int p, const int *k)
+{
+   int N = p + n - 1;
+   for (int i = 0; i < n; i++)
+   {
+      if (k[i] % 2) { return 0.0; }
+      N += k[i];
+   }
+   real_t integral = 0.0;
+   for (int i = 0; i < n; i++)
+   {
+      // The two pyramids of the faces t_i = -1/2 and t_i = 1/2.
+      real_t pyramids = 2.0 * std::pow(0.5, N + 1) / (N + 1);
+      for (int j = 0; j < n; j++)
+      {
+         if (j != i) { pyramids *= 2.0 / (k[j] + 1); }
+      }
+      integral += pyramids;
+   }
+   return integral;
+}
+
+TEST_CASE("Split integration rules", "[IntegrationRules][SplitRules]")
+{
+   IntegrationRules rules;
+
+   const Geometry::Type split_geoms[] =
+   { Geometry::SEGMENT, Geometry::SQUARE, Geometry::CUBE };
+   const Geometry::Type sub_geoms[] =
+   { Geometry::SEGMENT, Geometry::TRIANGLE, Geometry::TETRAHEDRON };
+   const int num_sub[] = { 2, 4, 24 };
+   const int max_order[] = { 12, 10, 6 };
+
+   SECTION("simplices return the standard rule")
+   {
+      REQUIRE(&rules.GetSplitRule(Geometry::POINT, 0) ==
+              &rules.Get(Geometry::POINT, 0));
+      for (int order = 0; order <= 10; order++)
+      {
+         REQUIRE(&rules.GetSplitRule(Geometry::TRIANGLE, order) ==
+                 &rules.Get(Geometry::TRIANGLE, order));
+         REQUIRE(&rules.GetSplitRule(Geometry::TETRAHEDRON, order) ==
+                 &rules.Get(Geometry::TETRAHEDRON, order));
+      }
+   }
+
+   SECTION("points, weights and caching")
+   {
+      for (int g = 0; g < 3; g++)
+      {
+         const Geometry::Type geom = split_geoms[g];
+         for (int order = 0; order <= max_order[g]; order++)
+         {
+            INFO("geom=" << geom << ", order=" << order);
+            const IntegrationRule &ir = rules.GetSplitRule(geom, order);
+            const IntegrationRule &sub_ir = rules.Get(sub_geoms[g], order);
+            REQUIRE(&rules.GetSplitRule(geom, order) == &ir);
+            REQUIRE(ir.GetNPoints() == num_sub[g] * sub_ir.GetNPoints());
+            REQUIRE(ir.GetOrder() == sub_ir.GetOrder());
+            REQUIRE(ir.GetOrder() >= order);
+
+            real_t sum = 0.0;
+            for (int i = 0; i < ir.GetNPoints(); i++)
+            {
+               const IntegrationPoint &ip = ir.IntPoint(i);
+               REQUIRE(ip.index == i);
+               REQUIRE(ip.weight > 0.0);
+               REQUIRE(Geometry::CheckPoint(geom, ip));
+               sum += ip.weight;
+            }
+            REQUIRE(sum == MFEM_Approx(Geometry::Volume[geom]));
+         }
+      }
+      // A negative order is treated as order 0.
+      REQUIRE(&rules.GetSplitRule(Geometry::SQUARE, -1) ==
+              &rules.GetSplitRule(Geometry::SQUARE, 0));
+   }
+
+   SECTION("global IntRules")
+   {
+      const IntegrationRule &ir = IntRules.GetSplitRule(Geometry::SQUARE, 3);
+      REQUIRE(&IntRules.GetSplitRule(Geometry::SQUARE, 3) == &ir);
+      REQUIRE(ir.GetNPoints() ==
+              4 * IntRules.Get(Geometry::TRIANGLE, 3).GetNPoints());
+   }
+
+   SECTION("exact for piecewise polynomials on the sub-simplices")
+   {
+      // With t = x - 1/2, f = max_{d in S} |t_d|^p * prod_d t_d^k[d] is a
+      // polynomial of degree p + |k| on each sub-simplex for the sets S below.
+      // In the cube, S = xyz is linear on each face pyramid and S = xy, yz, zx
+      // test the split of the faces into triangles.
+      for (int g = 0; g < 3; g++)
+      {
+         const Geometry::Type geom = split_geoms[g];
+         const int dim = Geometry::Dimension[geom];
+         std::vector<std::vector<int>> sets;
+         if (dim == 1) { sets = { {0} }; }
+         if (dim == 2) { sets = { {0, 1} }; }
+         if (dim == 3) { sets = { {0, 1, 2}, {0, 1}, {1, 2}, {2, 0} }; }
+
+         for (int order = 0; order <= max_order[g]; order++)
+         {
+            const IntegrationRule &ir = rules.GetSplitRule(geom, order);
+            for (const std::vector<int> &S : sets)
+            {
+               const int n = int(S.size());
+               const int k_max[3] = { order, dim > 1 ? order : 0,
+                                      dim > 2 ? order : 0
+                                    };
+               int k[3];
+               for (k[0] = 0; k[0] <= k_max[0]; k[0]++)
+               {
+                  for (k[1] = 0; k[1] <= k_max[1]; k[1]++)
+                  {
+                     for (k[2] = 0; k[2] <= k_max[2]; k[2]++)
+                     {
+                        const int p = order - k[0] - k[1] - k[2];
+                        if (p < 0) { continue; }
+
+                        // Exact integral: the factor over S, times the 1D
+                        // integrals over the other coordinates.
+                        int k_S[3];
+                        for (int i = 0; i < n; i++) { k_S[i] = k[S[i]]; }
+                        real_t exact = MaxNormMonomialIntegral(n, p, k_S);
+                        for (int d = 0; d < dim; d++)
+                        {
+                           if (std::find(S.begin(), S.end(), d) == S.end())
+                           {
+                              exact *= MaxNormMonomialIntegral(1, 0, &k[d]);
+                           }
+                        }
+
+                        real_t integral = 0.0;
+                        for (int i = 0; i < ir.GetNPoints(); i++)
+                        {
+                           const IntegrationPoint &ip = ir.IntPoint(i);
+                           const real_t t[3] = { ip.x - 0.5, ip.y - 0.5,
+                                                 ip.z - 0.5
+                                               };
+                           real_t r = 0.0;
+                           for (int d : S) { r = std::max(r, std::abs(t[d])); }
+                           real_t f = std::pow(r, p);
+                           for (int d = 0; d < dim; d++)
+                           {
+                              f *= std::pow(t[d], k[d]);
+                           }
+                           integral += ip.weight * f;
+                        }
+
+                        INFO("geom=" << geom << ", order=" << order
+                             << ", |S|=" << n << ", p=" << p << ", k=("
+                             << k[0] << "," << k[1] << "," << k[2] << ")");
+                        REQUIRE(std::abs(integral - exact) <=
+                                1e-14 + 1e-12 * std::abs(exact));
+                     }
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   SECTION("invariant under the symmetries of the reference element")
+   {
+      // The symmetries of the segment, square and cube: permutations of the
+      // coordinates combined with reflections x_d -> 1 - x_d.
+      for (int g = 0; g < 3; g++)
+      {
+         const Geometry::Type geom = split_geoms[g];
+         const int dim = Geometry::Dimension[geom];
+         for (int order = 0; order <= max_order[g]; order++)
+         {
+            const IntegrationRule &ir = rules.GetSplitRule(geom, order);
+            const int np = ir.GetNPoints();
+            int perm[3] = { 0, 1, 2 };
+            do
+            {
+               for (int flip = 0; flip < (1 << dim); flip++)
+               {
+                  // Each mapped point must match a point with the same weight.
+                  int num_matched = 0;
+                  for (int i = 0; i < np; i++)
+                  {
+                     real_t x[3], y[3], z[3];
+                     ir.IntPoint(i).Get(x, dim);
+                     for (int d = 0; d < dim; d++)
+                     {
+                        y[d] = (flip & (1 << d)) ? 1.0 - x[perm[d]] : x[perm[d]];
+                     }
+                     for (int j = 0; j < np; j++)
+                     {
+                        ir.IntPoint(j).Get(z, dim);
+                        real_t dist = 0.0;
+                        for (int d = 0; d < dim; d++)
+                        {
+                           dist = std::max(dist, std::abs(y[d] - z[d]));
+                        }
+                        const real_t dw = ir.IntPoint(j).weight -
+                                          ir.IntPoint(i).weight;
+                        if (dist < 1e-12 && std::abs(dw) < 1e-14)
+                        {
+                           num_matched++;
+                           break;
+                        }
+                     }
+                  }
+                  INFO("geom=" << geom << ", order=" << order << ", perm=("
+                       << perm[0] << "," << perm[1] << "," << perm[2]
+                       << "), flip=" << flip);
+                  REQUIRE(num_matched == np);
+               }
+            }
+            while (std::next_permutation(perm, perm + dim));
+         }
+      }
+   }
+
+#ifdef MFEM_USE_EXCEPTIONS
+   SECTION("prisms and pyramids are not supported")
+   {
+      REQUIRE_THROWS(rules.GetSplitRule(Geometry::PRISM, 2));
+      REQUIRE_THROWS(rules.GetSplitRule(Geometry::PYRAMID, 2));
+   }
+#endif
 }
 
 
