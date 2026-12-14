@@ -445,6 +445,11 @@ private:
    Array<IntegrationRule *> PrismIntRules;
    Array<IntegrationRule *> CubeIntRules;
 
+   /// Split rules returned by GetSplitRule(), indexed by the requested order.
+   Array<IntegrationRule *> SplitSegmentIntRules;
+   Array<IntegrationRule *> SplitSquareIntRules;
+   Array<IntegrationRule *> SplitCubeIntRules;
+
 #if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
    Array<omp_lock_t> IntRuleLocks;
 #endif
@@ -465,6 +470,11 @@ private:
       return Order | 1; // valid for all quad_type's
    }
    void DeleteIntRuleArray(Array<IntegrationRule *> &ir_array) const;
+
+   /** @brief Allocates a new split rule for a segment, square or cube, made of
+       copies of the simplex rule @a sub_ir mapped onto each sub-simplex. */
+   IntegrationRule *SplitIntegrationRule(int GeomType,
+                                         const IntegrationRule &sub_ir) const;
 
    /// The following methods allocate new IntegrationRule objects without
    /// checking if they already exist.  To avoid memory leaks use
@@ -487,6 +497,36 @@ public:
 
    /// Returns an integration rule for given GeomType and Order.
    const IntegrationRule &Get(int GeomType, int Order);
+
+   /** @brief Returns an integration rule for the given geometry and order, made
+       of standard simplex rules. */
+   /** Points, triangles and tetrahedra return the standard rule from Get(), so
+       code that always calls this method also works on simplex meshes.
+       Segments, squares and cubes are split symmetrically into simplices, each
+       with the standard simplex rule of the given order:
+       - segment: 2 segments, split at the midpoint;
+       - square: 4 triangles around the center;
+       - cube: 24 tetrahedra; each face is split into 4 triangles around its
+         center, and each triangle is joined to the center of the cube.
+
+       The rule integrates exactly functions that are polynomials of degree
+       @a Order on each sub-simplex, such as products of shape functions of
+       elements that are piecewise linear on these sub-simplices. The standard
+       rules from Get() are accurate for such functions, but not exact, because
+       of the kinks along the sub-simplex boundaries.
+
+       Integrators pick their rules with Get(geometry, order) and cannot tell
+       that a function is piecewise polynomial, so the split rule must be set
+       explicitly, e.g.
+       @code
+       integ->SetIntRule(&IntRules.GetSplitRule(Geometry::SQUARE, order));
+       @endcode
+       Note that SetIntRule() applies one rule to every element, and the rule
+       is made for one geometry, so the mesh must have a single element
+       geometry.
+
+       Prisms and pyramids are not supported. */
+   const IntegrationRule &GetSplitRule(int GeomType, int Order);
 
    void Set(int GeomType, int Order, IntegrationRule &IntRule);
 

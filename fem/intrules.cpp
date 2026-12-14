@@ -1267,6 +1267,156 @@ void IntegrationRules::Set(int GeomType, int Order, IntegrationRule &IntRule)
 #endif
 }
 
+const IntegrationRule &IntegrationRules::GetSplitRule(int GeomType, int Order)
+{
+   Array<IntegrationRule *> *ir_array = NULL;
+   Geometry::Type sub_geom = Geometry::INVALID;
+
+   switch (GeomType)
+   {
+      case Geometry::POINT:
+      case Geometry::TRIANGLE:
+      case Geometry::TETRAHEDRON:
+         return Get(GeomType, Order);
+      case Geometry::SEGMENT:
+         ir_array = &SplitSegmentIntRules; sub_geom = Geometry::SEGMENT; break;
+      case Geometry::SQUARE:
+         ir_array = &SplitSquareIntRules; sub_geom = Geometry::TRIANGLE; break;
+      case Geometry::CUBE:
+         ir_array = &SplitCubeIntRules; sub_geom = Geometry::TETRAHEDRON; break;
+      case Geometry::PRISM:
+      case Geometry::PYRAMID:
+         MFEM_ABORT("Split integration rules are supported only for segments, "
+                    "squares, cubes and simplices, not for prisms and "
+                    "pyramids.");
+         break;
+      case Geometry::INVALID:
+      case Geometry::NUM_GEOMETRIES:
+         MFEM_ABORT("Unknown type of reference element!");
+   }
+
+   if (Order < 0)
+   {
+      Order = 0;
+   }
+
+   // Get the sub-simplex rule before taking the lock: Get() takes its own lock,
+   // which for segments is the same one.
+   const IntegrationRule &sub_ir = Get(sub_geom, Order);
+
+#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
+   omp_set_lock(&IntRuleLocks[GeomType]);
+#endif
+
+   if (!HaveIntRule(*ir_array, Order))
+   {
+      AllocIntRule(*ir_array, Order);
+      (*ir_array)[Order] = SplitIntegrationRule(GeomType, sub_ir);
+   }
+
+#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
+   omp_unset_lock(&IntRuleLocks[GeomType]);
+#endif
+
+   return *(*ir_array)[Order];
+}
+
+IntegrationRule *IntegrationRules::SplitIntegrationRule(
+   int GeomType, const IntegrationRule &sub_ir) const
+{
+   // Vertices of the sub-simplices, dim+1 per sub-simplex.
+   const int dim = Geometry::Dimension[GeomType];
+   const IntegrationRule &ref_vert = *Geometries.GetVertices(GeomType);
+   Array<IntegrationPoint> verts;
+   IntegrationPoint center;
+   center.Set3(0.5, 0.5, 0.5);
+
+   switch (GeomType)
+   {
+      case Geometry::SEGMENT:
+         // Two halves.
+         for (int i = 0; i < 2; i++)
+         {
+            verts.Append(ref_vert[i]);
+            verts.Append(center);
+         }
+         break;
+      case Geometry::SQUARE:
+         // Four triangles around the center; the vertices of the reference
+         // square are numbered counterclockwise.
+         for (int i = 0; i < 4; i++)
+         {
+            verts.Append(center);
+            verts.Append(ref_vert[i]);
+            verts.Append(ref_vert[(i + 1) % 4]);
+         }
+         break;
+      case Geometry::CUBE:
+      {
+         // Four triangles around the center of each face, each joined to the
+         // center of the cube. The face vertices are numbered cyclically.
+         using cube = Geometry::Constants<Geometry::CUBE>;
+         for (int f = 0; f < cube::NumFaces; f++)
+         {
+            const int *fv = cube::FaceVert[f];
+            IntegrationPoint face_center;
+            face_center.Init(0);
+            for (int j = 0; j < 4; j++)
+            {
+               face_center.x += 0.25 * ref_vert[fv[j]].x;
+               face_center.y += 0.25 * ref_vert[fv[j]].y;
+               face_center.z += 0.25 * ref_vert[fv[j]].z;
+            }
+            for (int j = 0; j < 4; j++)
+            {
+               verts.Append(center);
+               verts.Append(face_center);
+               verts.Append(ref_vert[fv[j]]);
+               verts.Append(ref_vert[fv[(j + 1) % 4]]);
+            }
+         }
+         break;
+      }
+      default:
+         MFEM_ABORT("Unsupported geometry: " << GeomType);
+   }
+
+   // Map sub_ir affinely onto each sub-simplex: x = v_0 + J xi, where the
+   // columns of J are the edge vectors v_k - v_0, and scale the weights by
+   // |det J|.
+   const int nv = dim + 1;
+   const int num_simplices = verts.Size() / nv;
+   const int np = sub_ir.GetNPoints();
+   IntegrationRule *ir = new IntegrationRule(num_simplices * np);
+   DenseMatrix J(dim);
+   real_t v0[3], vk[3], xi[3], x[3];
+   for (int s = 0; s < num_simplices; s++)
+   {
+      verts[s * nv].Get(v0, dim);
+      for (int k = 0; k < dim; k++)
+      {
+         verts[s * nv + k + 1].Get(vk, dim);
+         for (int d = 0; d < dim; d++) { J(d, k) = vk[d] - v0[d]; }
+      }
+      const real_t det = std::abs(J.Det());
+      for (int i = 0; i < np; i++)
+      {
+         const IntegrationPoint &sip = sub_ir.IntPoint(i);
+         sip.Get(xi, dim);
+         for (int d = 0; d < dim; d++)
+         {
+            x[d] = v0[d];
+            for (int k = 0; k < dim; k++) { x[d] += J(d, k) * xi[k]; }
+         }
+         IntegrationPoint &ip = ir->IntPoint(s * np + i);
+         ip.Set(x, dim);
+         ip.weight = sip.weight * det;
+      }
+   }
+   ir->SetOrder(sub_ir.GetOrder());
+   return ir;
+}
+
 void IntegrationRules::DeleteIntRuleArray(
    Array<IntegrationRule *> &ir_array) const
 {
@@ -1291,6 +1441,11 @@ IntegrationRules::~IntegrationRules()
       omp_destroy_lock(&IntRuleLocks[i]);
    }
 #endif
+
+   // The split rules are always generated here, so they are always owned.
+   DeleteIntRuleArray(SplitSegmentIntRules);
+   DeleteIntRuleArray(SplitSquareIntRules);
+   DeleteIntRuleArray(SplitCubeIntRules);
 
    if (!own_rules) { return; }
 
