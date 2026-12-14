@@ -11,7 +11,10 @@
 
 #include "mfem.hpp"
 #include "unit_tests.hpp"
+#include <array>
 #include <cmath>
+#include <functional>
+#include <vector>
 
 using namespace mfem;
 
