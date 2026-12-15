@@ -2426,6 +2426,15 @@ public:
 
    CoefficientBase *GetCoefficientBase() const { return CoefficientBase::Get(Q, VQ, MQ); }
 
+   /// Return the scalar coefficient, or nullptr if not set.
+   const Coefficient *GetScalarCoefficient() const { return Q; }
+
+   /// Return the vector coefficient, or nullptr if not set.
+   const VectorCoefficient *GetVectorCoefficient() const { return VQ; }
+
+   /// Return the matrix coefficient, or nullptr if not set.
+   const MatrixCoefficient *GetMatrixCoefficient() const { return MQ; }
+
    template <int DIM, int D1D, int Q1D>
    static void AddSpecialization()
    {

@@ -727,6 +727,9 @@ public:
    */
    void SetDiagonalPolicy(DiagonalPolicy policy);
 
+   /// Get the policy for the diagonal entries of eliminated essential DOFs.
+   DiagonalPolicy GetDiagonalPolicy() const { return diag_policy; }
+
    /// Indicate that integrators are not owned by the BilinearForm
    void UseExternalIntegrators() { extern_bfs = 1; }
 

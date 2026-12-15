@@ -13,71 +13,163 @@
 #define MFEM_KRONECKER_BILINEARFORM
 
 #include "../config/config.hpp"
+#include "../general/array.hpp"
 #include "../linalg/densemat.hpp"
 #include "../linalg/kronecker.hpp"
-#include "fespace.hpp"
-
-#include <memory>
+#include "bilinearform.hpp"
+#include "bilinearform_ext.hpp"
+#include <vector>
 
 namespace mfem
 {
 
-/** @brief Compute the lexicographic ordering of the dofs of @a fes.
+/// BilinearFormExtension assembling scalar reaction-diffusion / Helmholtz forms
+/// @f$ a(u, v) = c_d (\nabla u, \nabla v) + c_m (u, v) @f$ on an axis-aligned
+/// tensor-product mesh as a sum of KroneckerProductOperator terms.
+///
+/// Supported finite element spaces (1D/2D/3D, serial, scalar, conforming):
+/// - TensorBasisElement-backed H1_FECollection (uniform order, non-serendipity)
+///   on straight vertex-defined axis-aligned Cartesian meshes
+///   (Mesh::GetNodes() == nullptr).
+/// - Single-patch NURBSFECollection with constant positive weights and an
+///   axis-aligned separable control net with strictly increasing coordinates
+///   (arbitrary per-axis orders >= 1 and knot multiplicities). On non-affine
+///   graded NURBS patches of geometric order >= 2, 1D quadrature matches the
+///   true separable integral and may differ from DiffusionIntegrator by
+///   quadrature error.
+///
+/// Supported domain integrators: unmarked constant-scalar DiffusionIntegrator
+/// and MassIntegrator with default integration rules. When both are present,
+/// the mass term is folded into axis 0 so only @a dim Kronecker products are
+/// evaluated per Mult(). FormSystemMatrix() supports DiagonalPolicy::DIAG_ONE
+/// and DiagonalPolicy::DIAG_ZERO; FormLinearSystem() requires
+/// DiagonalPolicy::DIAG_ONE.
+///
+/// Input and output vectors may reside on host or device and are synchronized
+/// through MFEM's memory manager; factor products execute on the host. Under
+/// MFEM_THREAD_SAFE, Mult(), MultTranspose(), AddMult(), AddMultTranspose(),
+/// and AssembleDiagonal() use local host scratch buffers and are safe for
+/// concurrent calls with host-valid vectors on the same instance (assuming
+/// KroneckerProductOperator executes purely on host without touching
+/// MemoryManager).
+class KroneckerBilinearFormExtension : public BilinearFormExtension
+{
+protected:
+   int dim = 0;
+   real_t diff_coeff = real_t(0);
+   real_t mass_coeff = real_t(0);
+   real_t outer_scale = real_t(0);
+   real_t other_term_scale = real_t(0);
+   bool assembled = false;
+   bool identity_perm = true;
 
-    The dofs are sorted by the physical coordinates of their nodes, with the
-    x-coordinate varying fastest, then y, then z. On exit, `lex[i]` is the dof
-    of @a fes at lexicographic position `i`.
+   // Unscaled symmetric 1D mass and stiffness matrices in 1D lexicographic
+   // DOF order. Declared before kron_ops so factor pointers stay valid until
+   // kron_ops is destroyed.
+   std::vector<DenseMatrix> M_1d;
+   std::vector<DenseMatrix> K_1d;
 
-    @a fes must be a scalar space on a nodal finite element collection (for
-    example H1). The ordering is only meaningful on tensor-product meshes. */
-void GetLexicographicDofOrdering(const FiniteElementSpace &fes,
-                                 Array<int> &lex);
+   // Combined axis-0 factor (diff_coeff * K_0 + mass_coeff * M_0) when both
+   // diffusion and mass terms are active, eliminating an extra Kronecker term.
+   DenseMatrix K0_shifted;
 
-/** @brief Assemble the 1D H1 mass and stiffness matrices on a uniform mesh.
+   // Active Kronecker terms (term 0 always has internal scale 1).
+   std::vector<KroneckerProductOperator> kron_ops;
 
-    The matrices are assembled with BilinearForm, MassIntegrator and
-    DiffusionIntegrator on a uniform mesh of [0, @a length] with
-    @a num_elements elements of polynomial order @a order. A Gauss-Legendre
-    rule of order 2 * @a order + 1 is used, so both integrals are exact.
+   // Maps global lexicographic DOF index (axis 0 fastest) to MFEM DOF index.
+   Array<int> lex_to_mfem;
 
-    The rows and columns of @a mass and @a stiffness are in lexicographic
-    (left-to-right) order. If @a remove_boundary is true, the two boundary
-    dofs are removed, which corresponds to homogeneous Dirichlet conditions
-    at both ends. */
-void AssembleKronecker1DFactors(int num_elements, int order, real_t length,
-                                bool remove_boundary, DenseMatrix &mass,
-                                DenseMatrix &stiffness);
+#ifndef MFEM_THREAD_SAFE
+   // Host-only scratch storage kept outside MFEM's MemoryManager.
+   mutable std::vector<real_t> x_lex_buf;
+   mutable std::vector<real_t> y_lex_buf;
+#endif
 
-/** @brief Matrix-free 2D diffusion operator in Kronecker form.
+   // Shared implementation for Mult, MultTranspose, AddMult, AddMultTranspose.
+   void MultImpl(const Vector &x, Vector &y,
+                 bool transpose, bool add, real_t scale) const;
 
-    Represents the H1 stiffness matrix of \f$ -\Delta u \f$ on a uniform
-    Cartesian grid of \f$ [0, l_x] \times [0, l_y] \f$, applied as
-    \f$ M_y \otimes K_x + K_y \otimes M_x \f$, where the 1D factors come from
-    AssembleKronecker1DFactors().
+public:
+   using Operator::FormLinearSystem;
 
-    Vectors use the lexicographic dof ordering returned by
-    GetLexicographicDofOrdering(). On this grid, the operator equals the
-    matrix assembled by a 2D BilinearForm with a DiffusionIntegrator. */
-class KroneckerDiffusionOperator : public Operator
+   explicit KroneckerBilinearFormExtension(BilinearForm *form);
+
+   // Non-copyable and non-movable because kron_ops holds pointers to M_1d,
+   // K_1d, and K0_shifted.
+   KroneckerBilinearFormExtension(
+      const KroneckerBilinearFormExtension &) = delete;
+   KroneckerBilinearFormExtension &operator=(
+      const KroneckerBilinearFormExtension &) = delete;
+   KroneckerBilinearFormExtension(
+      KroneckerBilinearFormExtension &&) = delete;
+   KroneckerBilinearFormExtension &operator=(
+      KroneckerBilinearFormExtension &&) = delete;
+
+   MemoryClass GetMemoryClass() const override { return MemoryClass::HOST; }
+
+   void Assemble() override;
+
+   void AssembleDiagonal(Vector &diag) const override;
+
+   void FormSystemMatrix(const Array<int> &ess_tdof_list,
+                         OperatorHandle &A) override;
+
+   void FormLinearSystem(const Array<int> &ess_tdof_list,
+                         Vector &x, Vector &b,
+                         OperatorHandle &A, Vector &X, Vector &B,
+                         int copy_interior = 0) override;
+
+   void Mult(const Vector &x, Vector &y) const override;
+   void MultTranspose(const Vector &x, Vector &y) const override;
+   void AddMult(const Vector &x, Vector &y,
+                const real_t alpha = real_t(1)) const override;
+   void AddMultTranspose(const Vector &x, Vector &y,
+                         const real_t alpha = real_t(1)) const override;
+
+   void Update() override;
+
+   /// Return true if Assemble() has completed and not been invalidated by
+   /// Update().
+   bool IsAssembled() const { return assembled; }
+
+   /// Return the assembled unscaled 1D mass matrix along axis @a d.
+   const DenseMatrix &GetMass1D(int d) const;
+
+   /// Return the assembled unscaled 1D stiffness matrix along axis @a d.
+   const DenseMatrix &GetStiffness1D(int d) const;
+
+   /// Return the summed scalar diffusion coefficient @f$ c_d @f$.
+   real_t GetDiffusionCoefficient() const;
+
+   /// Return the summed scalar mass coefficient @f$ c_m @f$.
+   real_t GetMassCoefficient() const;
+
+   /// Return the global lexicographic-to-MFEM DOF permutation.
+   const Array<int> &GetLexToMFEM() const;
+};
+
+/// BilinearForm specialization using KroneckerBilinearFormExtension for
+/// serial tensor-product Cartesian H1 and single-patch NURBS reaction-diffusion
+/// forms.
+///
+/// Usage mirrors BilinearForm: register DiffusionIntegrator and/or
+/// MassIntegrator domain terms, call Assemble(), then call FormLinearSystem(),
+/// Mult(), and RecoverFEMSolution(). Unlike BilinearForm (which defaults to
+/// DiagonalPolicy::DIAG_KEEP), this constructor sets DiagonalPolicy::DIAG_ONE.
+/// GetAssemblyLevel() reports AssemblyLevel::NONE because no dedicated
+/// AssemblyLevel enumerator is added. Direct calls to SetAssemblyLevel() are
+/// deleted; note that BilinearForm::SetAssemblyLevel() is non-virtual, so
+/// calling it through a base BilinearForm reference will replace the extension.
+class KroneckerBilinearForm : public BilinearForm
 {
 public:
-   /// Build the operator on an @a nx by @a ny grid of order @a order.
-   /// See AssembleKronecker1DFactors() for @a remove_boundary.
-   KroneckerDiffusionOperator(int nx, int ny, int order, real_t lx, real_t ly,
-                              bool remove_boundary);
+   /// Construct a Kronecker-assembled bilinear form on FE space @a f.
+   explicit KroneckerBilinearForm(FiniteElementSpace *f);
 
-   /// Compute y = A x. @a x and @a y must be different vectors.
-   void Mult(const Vector &x, Vector &y) const override;
+   void SetAssemblyLevel(AssemblyLevel assembly_level) = delete;
 
-   /// The operator is symmetric, so this is the same as Mult().
-   void MultTranspose(const Vector &x, Vector &y) const override
-   { Mult(x, y); }
-
-private:
-   DenseMatrix mx, kx, my, ky;
-   std::unique_ptr<KroneckerProductOperator> term_x; ///< M_y (x) K_x
-   std::unique_ptr<KroneckerProductOperator> term_y; ///< K_y (x) M_x
-   mutable Vector tmp; ///< Scratch vector for the second term.
+   /// Access the underlying KroneckerBilinearFormExtension.
+   const KroneckerBilinearFormExtension &GetKroneckerExtension() const;
 };
 
 } // namespace mfem
