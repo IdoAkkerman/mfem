@@ -877,6 +877,186 @@ TEST_CASE("LinearCutIntRules split elements exactness",
    }
 }
 
+TEST_CASE("LinearCutIntRules uncut elements",
+          "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]")
+{
+   // An element that is not cut gets the rule of GetSplitRule(), point by
+   // point, for the region that contains it.
+   const Geometry::Type geom = GENERATE(Geometry::SEGMENT, Geometry::SQUARE,
+                                        Geometry::CUBE, Geometry::TRIANGLE,
+                                        Geometry::TETRAHEDRON);
+   const real_t sign = GENERATE(1.0, -1.0);
+   const int order = GENERATE(1, 3);
+   CAPTURE(geom, sign, order);
+   const int dim = Geometry::Dimension[geom];
+   Mesh mesh = (geom == Geometry::TRIANGLE || geom == Geometry::TETRAHEDRON) ?
+               SimplexMesh(dim, false) : SplitGeomMesh(dim, false);
+   IsoparametricTransformation Tr;
+   mesh.GetElementTransformation(0, &Tr);
+   REQUIRE(Tr.GetGeometryType() == geom);
+
+   RefLevelSet ls(1, -0.5, sign); // sign*(xi_0 + 0.5): no cut
+   LinearCutIntRules cut_rules(order, ls);
+   const IntegrationRule &ir_split = IntRules.GetSplitRule(geom, order);
+   const Region inside = (sign > 0) ? Region::POSITIVE : Region::NEGATIVE;
+   const Region outside = (sign > 0) ? Region::NEGATIVE : Region::POSITIVE;
+   IntegrationRule ir;
+   for (const Region region : {inside, Region::BOTH})
+   {
+      cut_rules.SetRegion(region);
+      cut_rules.GetVolumeIntegrationRule(Tr, ir);
+      REQUIRE(ir.GetNPoints() == ir_split.GetNPoints());
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(i);
+         const IntegrationPoint &sip = ir_split.IntPoint(i);
+         REQUIRE(ip.x == MFEM_Approx(sip.x, tol, tol));
+         REQUIRE(ip.y == MFEM_Approx(sip.y, tol, tol));
+         REQUIRE(ip.z == MFEM_Approx(sip.z, tol, tol));
+         REQUIRE(ip.weight == MFEM_Approx(sip.weight, tol, tol));
+      }
+   }
+   cut_rules.SetRegion(outside);
+   cut_rules.GetVolumeIntegrationRule(Tr, ir);
+   REQUIRE(ir.GetNPoints() == 0);
+   cut_rules.GetSurfaceIntegrationRule(Tr, ir);
+   REQUIRE(ir.GetNPoints() == 0);
+}
+
+TEST_CASE("LinearCutIntRules cut along a split face",
+          "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]")
+{
+   // On a square, a level set in the split space that is zero on the diagonal
+   // from vertex 0 to vertex 2, positive (slope 1) on one side and negative
+   // (slope 2) on the other. The cut is the diagonal, which is made of faces
+   // between sub-triangles with different level set gradients.
+   const bool mapped = GENERATE(false, true);
+   CAPTURE(mapped);
+   Mesh mesh = SplitGeomMesh(2, mapped);
+   IsoparametricTransformation Tr;
+   mesh.GetElementTransformation(0, &Tr);
+   Tr.SetIntPoint(&Geometries.GetCenter(Geometry::SQUARE));
+   const real_t detJ = std::abs(Tr.Weight());
+   const real_t g[3] = {1.0, -1.0, 0.0}; // normal to the diagonal
+   const real_t cut_ex = std::sqrt(2.0) * AffineCutRatio(Tr, 2, g);
+
+   auto fec = SplitFEC(2, false);
+   FiniteElementSpace fes(&mesh, fec.get());
+   GridFunction ls_gf(&fes);
+   ls_gf = 0.0;
+   Array<int> dofs;
+   fes.GetElementDofs(0, dofs);
+   REQUIRE(dofs.Size() == 5);
+   ls_gf(dofs[1]) = 1.0;
+   ls_gf(dofs[3]) = -2.0;
+   GridFunctionCoefficient ls(&ls_gf);
+   CheckExact(Tr, ls, 2, 0, [&](const int *, real_t &pos, real_t &neg,
+                                real_t &cut)
+   {
+      pos = neg = 0.5 * detJ;
+      cut = cut_ex;
+   });
+}
+
+TEST_CASE("LinearCutIntRules curved split element",
+          "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]")
+{
+   const int dim = GENERATE(2, 3);
+   CAPTURE(dim);
+   Mesh mesh = SplitGeomMesh(dim, false);
+   mesh.SetCurvature(2);
+   mesh.Transform([](const Vector &x, Vector &y)
+   {
+      y = x;
+      y(0) += 0.1 * x(1) * x(1);
+      y(1) += 0.1 * x(0) * x(0);
+      if (x.Size() == 3) { y(2) += 0.1 * x(0) * x(1); y(0) += 0.05 * x(2); }
+   });
+   IsoparametricTransformation Tr;
+   mesh.GetElementTransformation(0, &Tr);
+   const Geometry::Type geom = Tr.GetGeometryType();
+
+   // Level set xi_0 - c in the split space: the positive part is the box
+   // {xi_0 >= c} and the cut is the face {xi_0 = c}.
+   const real_t c = 0.4;
+   auto fec = SplitFEC(dim, false);
+   FiniteElementSpace fes(&mesh, fec.get());
+   GridFunction ls_gf(&fes);
+   RefLevelSet ref_ls(1, c);
+   // Interpolate at the nodes in reference coordinates
+   const FiniteElement &fe = *fes.GetFE(0);
+   Array<int> dofs;
+   fes.GetElementDofs(0, dofs);
+   for (int i = 0; i < fe.GetDof(); i++)
+   {
+      ls_gf(dofs[i]) = ref_ls.Eval(Tr, fe.GetNodes().IntPoint(i));
+   }
+   GridFunctionCoefficient ls(&ls_gf);
+
+   const int order = 16;
+   LinearCutIntRules cut_rules(order, ls);
+   IntegrationRule ir_pos, ir_neg, ir_cut;
+   cut_rules.GetVolumeIntegrationRule(Tr, ir_pos);
+   cut_rules.SetRegion(Region::NEGATIVE);
+   cut_rules.GetVolumeIntegrationRule(Tr, ir_neg);
+   cut_rules.GetSurfaceIntegrationRule(Tr, ir_cut);
+   Vector sw;
+   cut_rules.GetSurfaceWeights(Tr, ir_cut, sw);
+   const real_t vol_pos = PhysWeights(Tr, ir_pos).Sum();
+   const real_t vol_neg = PhysWeights(Tr, ir_neg).Sum();
+   const real_t cut_meas = PhysWeights(Tr, ir_cut, &sw).Sum();
+   const real_t vol = PhysWeights(Tr, IntRules.Get(geom, order)).Sum();
+
+   // Reference values with tensor Gauss rules on {xi_0 >= c} and on the cut
+   // {xi_0 = c}: the volume integrand det(J) is a polynomial, and the cut
+   // integrand |J t| (2D) or |J t1 x J t2| (3D) is smooth.
+   const IntegrationRule &ir1 = IntRules.Get(Geometry::SEGMENT, order);
+   real_t vol_ex = 0.0, cut_ex = 0.0;
+   IntegrationPoint ip;
+   ip.Init(0);
+   const int n1 = ir1.GetNPoints();
+   for (int i = 0; i < n1; i++)
+   {
+      const real_t x = c + (1.0 - c) * ir1.IntPoint(i).x;
+      const real_t wx = (1.0 - c) * ir1.IntPoint(i).weight;
+      for (int j = 0; j < n1; j++)
+      {
+         const real_t y = ir1.IntPoint(j).x, wy = ir1.IntPoint(j).weight;
+         for (int k = 0; k < (dim == 3 ? n1 : 1); k++)
+         {
+            const real_t z = (dim == 3) ? ir1.IntPoint(k).x : 0.0;
+            const real_t wz = (dim == 3) ? ir1.IntPoint(k).weight : 1.0;
+            ip.Set3(x, y, z);
+            Tr.SetIntPoint(&ip);
+            vol_ex += wx * wy * wz * Tr.Weight();
+            if (i > 0) { continue; }
+            ip.Set3(c, y, z);
+            Tr.SetIntPoint(&ip);
+            const DenseMatrix &J = Tr.Jacobian();
+            if (dim == 2)
+            {
+               cut_ex += wy * std::hypot(J(0, 1), J(1, 1));
+            }
+            else
+            {
+               Vector t1(3), t2(3), n(3);
+               J.GetColumn(1, t1);
+               J.GetColumn(2, t2);
+               t1.cross3D(t2, n);
+               cut_ex += wy * wz * n.Norml2();
+            }
+         }
+      }
+   }
+   REQUIRE(vol_pos == MFEM_Approx(vol_ex, tol, tol));
+   REQUIRE(vol_pos + vol_neg == MFEM_Approx(vol, tol, tol));
+#ifdef MFEM_USE_SINGLE
+   REQUIRE(cut_meas == MFEM_Approx(cut_ex, tol, tol));
+#else
+   REQUIRE(cut_meas == MFEM_Approx(cut_ex, 1e-9, 1e-9));
+#endif
+}
+
 TEST_CASE("LinearCutIntRules split mesh conservation",
           "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]")
 {
