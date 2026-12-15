@@ -74,7 +74,7 @@ private:
    real_t kdc1 = 0.1;
 
    /// Integrate with IntegrationRules::GetSplitRule()
-   bool split_rule = false;
+   bool use_split_rule = false;
 
    /// Dimension
    int dim;
@@ -119,9 +119,11 @@ public:
    void SetConsistentDC(real_t k1) { kdc1 = k1; }
 
    /** Integrate with IntegrationRules::GetSplitRule() instead of the standard
-       rule of the same order. Needed for a level set in a split space
-       (H1Split_FECollection), for which the split rule is exact. */
-   void UseSplitRule(bool use) { split_rule = use; }
+       rule. Use it for a level set in a split space (H1Split_FECollection):
+       the split rule follows the kinks of the level set between the
+       simplices of the split. Its order is raised so that it integrates the
+       velocity mass terms exactly, as the standard rule does. */
+   void UseSplitRule(bool use) { use_split_rule = use; }
 
    /// Set the time
    void SetTime(const real_t &t) override { c_force.SetTime(t); }
@@ -160,7 +162,7 @@ private:
    real_t Cb = 12.0;
 
    /// Integrate with IntegrationRules::GetSplitRule()
-   bool split_rule = false;
+   bool use_split_rule = false;
 
    /// Dimension
    int dim;
@@ -188,8 +190,10 @@ public:
    void SetPenalty(real_t Cb_) { Cb = Cb_; }
 
    /** Integrate with IntegrationRules::GetSplitRule() of the face instead of
-       the standard rule of the same order (see RBVMSIntegrator). */
-   void UseSplitRule(bool use) { split_rule = use; }
+       the standard rule (see RBVMSIntegrator::UseSplitRule). Needed in 3D,
+       where the level set has kinks on the faces; in 2D it is linear along
+       each edge, so the split rule only adds points. */
+   void UseSplitRule(bool use) { use_split_rule = use; }
 
    /// Set the time
    void SetTime(const real_t &t) override { c_sol_u.SetTime(t); }

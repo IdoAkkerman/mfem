@@ -21,8 +21,9 @@
 // (--reduced), which is linear on each simplex of a fixed split of every
 // element. The level set space is element based (not NURBS); it shares the
 // elements and reference coordinates with the NURBS velocity and pressure.
-// All element and boundary integrals, and the redistancing and volume
-// integrals, use IntRules.GetSplitRule(). Everything else is as in
+// The residual and Jacobian integrals, and the redistancing and volume
+// integrals, use IntRules.GetSplitRule(); the Schur complement preconditioner
+// and the error norms keep the standard rules. Everything else is as in
 // rbvms-ls-hdiv, including the smoothed Heaviside for the density and
 // viscosity, and the redistancing and volume correction (dist_solver):
 //  - No PSPG: the continuity equation is plain Galerkin.
@@ -154,7 +155,8 @@ int main(int argc, char *argv[])
                   "level set is split linear for any order.");
    args.AddOption(&reduced, "-reduced", "--reduced", "-split", "--split",
                   "Level set space: H1SplitReduced (vertex dofs only) or\n\t"
-                  "H1Split (also the face and element centers).");
+                  "H1Split (also the element centers, and the face\n\t"
+                  "centers in 3D).");
 
    // Problem parameters
    Array<int> weak_bdr;

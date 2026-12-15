@@ -31,11 +31,15 @@ real_t FluidProperties::RhoDeriv(real_t phi, Vector &grad_phi,
    return (rho1 - rho0)*Heaviside::dirac(phi, grad_phi, Gij);
 }
 
-// Standard or split integration rule of the given geometry and order
-static const IntegrationRule &GetRule(int geom, int order, bool split)
+// Standard or split integration rule for the velocity order p. The standard
+// (tensor) rule of order 2p+2 is exact for the velocity mass integrand, of
+// degree 2p+2 in one direction and 2p in the others. The split rule is made
+// of simplex rules, exact up to a total degree, so it needs order 2 d p + 2,
+// with d the dimension of the geometry.
+static const IntegrationRule &GetRule(Geometry::Type geom, int p, bool split)
 {
-   return split ? IntRules.GetSplitRule(geom, order)
-          : IntRules.Get(geom, order);
+   if (!split) { return IntRules.Get(geom, 2*p + 2); }
+   return IntRules.GetSplitRule(geom, 2*Geometry::Dimension[geom]*p + 2);
 }
 
 // Sum over i,j of A(a,i,j)*B(i,j) for each shape function a
@@ -236,9 +240,8 @@ void RBVMSIntegrator::AssembleElementVector(
    shg_phi.SetSize(dof_phi, dim);
    ushg_phi.SetSize(dof_phi);
 
-   const int intorder = 2*el[0]->GetOrder() + 2;
-   const IntegrationRule &ir = GetRule(el[0]->GetGeomType(), intorder,
-                                       split_rule);
+   const IntegrationRule &ir = GetRule(el[0]->GetGeomType(),
+                                       el[0]->GetOrder(), use_split_rule);
 
    real_t p, phi, dphidt, tau_m, tau_c, tau_ls;
    for (int i = 0; i < ir.GetNPoints(); ++i)
@@ -333,9 +336,8 @@ void RBVMSIntegrator::AssembleElementGrad(
 
    DenseMatrix dup(dof_u, dim);
 
-   const int intorder = 2*el[0]->GetOrder() + 2;
-   const IntegrationRule &ir = GetRule(el[0]->GetGeomType(), intorder,
-                                       split_rule);
+   const IntegrationRule &ir = GetRule(el[0]->GetGeomType(),
+                                       el[0]->GetOrder(), use_split_rule);
 
    real_t p, phi, dphidt, tau_m, tau_c, tau_ls;
    for (int i = 0; i < ir.GetNPoints(); ++i)
@@ -483,9 +485,8 @@ void WeakBCIntegrator::AssembleFaceVector(
    *elvec[1] = 0.0;
    *elvec[2] = 0.0;
 
-   const int intorder = 2*el1[0]->GetOrder() + 2;
-   const IntegrationRule &ir = GetRule(Tr.GetGeometryType(), intorder,
-                                       split_rule);
+   const IntegrationRule &ir = GetRule(Tr.GetGeometryType(),
+                                       el1[0]->GetOrder(), use_split_rule);
 
    real_t mu, tau_b;
    for (int i = 0; i < ir.GetNPoints(); i++)
@@ -530,9 +531,8 @@ void WeakBCIntegrator::AssembleFaceGrad(
    }
    DenseMatrix &mat_wu = *elmats(0,0);
 
-   const int intorder = 2*el1[0]->GetOrder() + 2;
-   const IntegrationRule &ir = GetRule(Tr.GetGeometryType(), intorder,
-                                       split_rule);
+   const IntegrationRule &ir = GetRule(Tr.GetGeometryType(),
+                                       el1[0]->GetOrder(), use_split_rule);
 
    real_t mu, tau_b;
    for (int i = 0; i < ir.GetNPoints(); i++)
