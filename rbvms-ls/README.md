@@ -240,8 +240,9 @@ them (both since the start, without boundary faces), and the time of the solve
 of this step.
 
 The dambreak needs a smaller time step than `rbvms-ls-hdiv`. With `-dt 0.01`
-Newton diverges when the water hits the wall (t = 0.33 on this mesh); with
-`-dt 0.005` it converges.
+Newton diverges when the water hits the wall (t = 0.33 on this mesh). With
+`-dt 0.005` the run gets past the impact, although a few steps reach the Newton
+iteration limit; with `--reduced` it still diverges there.
 
 Dambreak:
 ```
