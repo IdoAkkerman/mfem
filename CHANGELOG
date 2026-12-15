@@ -38,6 +38,13 @@ Discretization improvements
   assembly on the CPU, in serial and parallel, on meshes with a single element
   geometry.
 
+- Added class LinearCutIntRules for exact cut-volume and cut-surface
+  integration rules on segments, triangles and tetrahedra cut by a level set
+  that is linear in reference coordinates, e.g. a linear (P1) GridFunction,
+  including on curved high-order meshes. Added a Region switch to
+  CutIntegrationRules that selects the positive part (default), the negative
+  part, or both parts of the element for the volume rule.
+
 Meshing improvements
 --------------------
 - Fixed the essential DOFs on interior boundaries of 2D non-conforming meshes

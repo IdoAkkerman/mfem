@@ -13,6 +13,8 @@
 
 #include "fem.hpp"
 #include <cmath>
+#include <initializer_list>
+#include <limits>
 
 using namespace std;
 
@@ -74,6 +76,8 @@ void AlgoimIntegrationRules::GetVolumeIntegrationRule(ElementTransformation &Tr,
                                                       IntegrationRule &result,
                                                       const IntegrationRule *sir)
 {
+   MFEM_VERIFY(region == Region::POSITIVE,
+               "AlgoimIntegrationRules supports only Region::POSITIVE.");
    GenerateLSVector(Tr,LvlSet);
 
    const int dim=pe->GetDim();
@@ -1692,6 +1696,8 @@ void MomentFittingIntRules::GetVolumeIntegrationRule(ElementTransformation& Tr,
                                                      IntegrationRule& result,
                                                      const IntegrationRule* sir)
 {
+   MFEM_VERIFY(region == Region::POSITIVE,
+               "MomentFittingIntRules supports only Region::POSITIVE.");
    if (nBasis == -1 || nBasisVolume == -1 || dim != Tr.GetDimension())
    {
       Clear();
@@ -1816,5 +1822,308 @@ void MomentFittingIntRules::GetSurfaceWeights(ElementTransformation& Tr,
 }
 
 #endif // MFEM_USE_LAPACK
+
+void LinearCutIntRules::EvalLevelSet(ElementTransformation &Tr)
+{
+   const Geometry::Type geom = Tr.GetGeometryType();
+   MFEM_VERIFY(geom == Geometry::SEGMENT || geom == Geometry::TRIANGLE ||
+               geom == Geometry::TETRAHEDRON,
+               "LinearCutIntRules supports only segments, triangles and "
+               "tetrahedra.");
+
+   const IntegrationRule &verts = *Geometries.GetVertices(geom);
+   const int nv = verts.GetNPoints();
+   vert_ls.SetSize(nv);
+   real_t ls_max = 0.0;
+   for (int i = 0; i < nv; i++)
+   {
+      const IntegrationPoint &ip = verts.IntPoint(i);
+      Tr.SetIntPoint(&ip);
+      vert_ls(i) = LvlSet->Eval(Tr, ip);
+      ls_max = std::max(ls_max, std::abs(vert_ls(i)));
+   }
+
+   // Check that the level set is linear: at each edge midpoint it must equal
+   // the average of its values at the edge vertices.
+   for (int i = 0; i < nv; i++)
+   {
+      for (int j = i + 1; j < nv; j++)
+      {
+         const IntegrationPoint &vi = verts.IntPoint(i);
+         const IntegrationPoint &vj = verts.IntPoint(j);
+         IntegrationPoint ip;
+         ip.Init(0);
+         ip.Set3((vi.x + vj.x) / 2, (vi.y + vj.y) / 2, (vi.z + vj.z) / 2);
+         Tr.SetIntPoint(&ip);
+         const real_t ls_mid = LvlSet->Eval(Tr, ip);
+         MFEM_VERIFY(std::abs(ls_mid - (vert_ls(i) + vert_ls(j)) / 2)
+                     <= planar_tol * ls_max,
+                     "LinearCutIntRules: the level set is not linear in "
+                     "reference coordinates in element " << Tr.ElementNo);
+      }
+   }
+   // Do not leave Tr pointing to the local IntegrationPoint above.
+   Tr.SetIntPoint(&verts.IntPoint(0));
+}
+
+void LinearCutIntRules::Subdivide(Geometry::Type geom)
+{
+   const IntegrationRule &verts = *Geometries.GetVertices(geom);
+   const int dim = Geometry::Dimension[geom];
+   const int nv = dim + 1;
+
+   bool pos[4];
+   int npos = 0;
+   for (int i = 0; i < nv; i++)
+   {
+      pos[i] = (vert_ls(i) >= 0.0); // a zero value counts as positive
+      if (pos[i]) { npos++; }
+   }
+
+   // Points: the vertices, then one point per edge. The point on edge (i,j)
+   // is the cut point if the edge is cut, and the midpoint otherwise.
+   sub_pts.SetSize(dim, nv + nv*(nv-1)/2);
+   for (int i = 0; i < nv; i++)
+   {
+      real_t x[3];
+      verts.IntPoint(i).Get(x, dim);
+      for (int d = 0; d < dim; d++) { sub_pts(d, i) = x[d]; }
+   }
+   int edge_pt[4][4]; // edge_pt[i][j]: index of the point on edge (i,j)
+   for (int i = 0, k = nv; i < nv; i++)
+   {
+      for (int j = i + 1; j < nv; j++, k++)
+      {
+         edge_pt[i][j] = edge_pt[j][i] = k;
+         const real_t t = (pos[i] != pos[j]) ?
+                          vert_ls(i) / (vert_ls(i) - vert_ls(j)) : 0.5;
+         for (int d = 0; d < dim; d++)
+         {
+            sub_pts(d, k) = (1.0 - t) * sub_pts(d, i) + t * sub_pts(d, j);
+         }
+      }
+   }
+
+   pos_simplices.SetSize(0);
+   neg_simplices.SetSize(0);
+   cut_faces.SetSize(0);
+   auto add_simplex = [&](bool positive, std::initializer_list<int> pts)
+   {
+      Array<int> &simplices = positive ? pos_simplices : neg_simplices;
+      for (int p : pts) { simplices.Append(p); }
+   };
+   auto add_face = [&](std::initializer_list<int> pts)
+   {
+      for (int p : pts) { cut_faces.Append(p); }
+   };
+
+   if (npos == 0 || npos == nv)
+   {
+      // Not cut: the element itself
+      Array<int> &simplices = (npos > 0) ? pos_simplices : neg_simplices;
+      for (int i = 0; i < nv; i++) { simplices.Append(i); }
+      return;
+   }
+
+   if (dim == 1)
+   {
+      add_simplex(pos[0], {0, edge_pt[0][1]});
+      add_simplex(pos[1], {edge_pt[0][1], 1});
+      add_face({edge_pt[0][1]});
+      return;
+   }
+
+   // Relabel the vertices: a is alone on its side (in 3D, with npos == 2, a
+   // and b are on one side and c and d on the other).
+   int a = 0, b = 1, c = 2, d = 3;
+   if (dim == 2 || npos != 2)
+   {
+      const bool alone_pos = (npos == 1);
+      for (int i = 0; i < nv; i++)
+      {
+         if (pos[i] == alone_pos) { a = i; break; }
+      }
+      int others[3], n = 0;
+      for (int i = 0; i < nv; i++) { if (i != a) { others[n++] = i; } }
+      b = others[0]; c = others[1]; d = (dim == 3) ? others[2] : -1;
+   }
+   else
+   {
+      int same[2], diff[2], ns = 0, nd = 0;
+      for (int i = 0; i < nv; i++)
+      {
+         if (pos[i] == pos[0]) { same[ns++] = i; }
+         else { diff[nd++] = i; }
+      }
+      a = same[0]; b = same[1]; c = diff[0]; d = diff[1];
+   }
+   const bool pa = pos[a], pb = pos[b];
+
+   if (dim == 2)
+   {
+      // Corner triangle at a on its side, the rest on the other side. The cut
+      // is the edge (mab, mac).
+      const int mab = edge_pt[a][b], mac = edge_pt[a][c];
+      const int mbc = edge_pt[b][c];
+      add_simplex(pa, {a, mab, mac});
+      add_simplex(pb, {mab, b, mbc});
+      add_simplex(pb, {mac, mbc, c});
+      add_simplex(pb, {mab, mbc, mac});
+      add_face({mab, mac});
+      return;
+   }
+
+   const int mab = edge_pt[a][b], mac = edge_pt[a][c], mad = edge_pt[a][d];
+   const int mbc = edge_pt[b][c], mbd = edge_pt[b][d], mcd = edge_pt[c][d];
+   if (npos != 2)
+   {
+      // Corner tet at a on its side, the other corner tets and the
+      // octahedron on the other side. The octahedron is split into 4 tets
+      // around its diagonal (mab, mcd). The cut is the face (mab, mac, mad).
+      add_simplex(pa, {a, mab, mac, mad});
+      add_simplex(pb, {mab, b, mbc, mbd});
+      add_simplex(pb, {mac, mbc, c, mcd});
+      add_simplex(pb, {mad, mbd, mcd, d});
+      add_simplex(pb, {mab, mcd, mac, mad});
+      add_simplex(pb, {mab, mcd, mad, mbd});
+      add_simplex(pb, {mab, mcd, mbd, mbc});
+      add_simplex(pb, {mab, mcd, mbc, mac});
+      add_face({mab, mac, mad});
+   }
+   else
+   {
+      // Corner tets at a and b on one side, at c and d on the other. The cut
+      // points form the planar quad (mac, mad, mbd, mbc), which splits the
+      // octahedron into two pyramids with apexes mab and mcd. The quad and
+      // the pyramids are split along the diagonal (mac, mbd).
+      const bool pc = pos[c];
+      add_simplex(pa, {a, mab, mac, mad});
+      add_simplex(pa, {mab, b, mbc, mbd});
+      add_simplex(pa, {mab, mac, mad, mbd});
+      add_simplex(pa, {mab, mac, mbd, mbc});
+      add_simplex(pc, {mac, mbc, c, mcd});
+      add_simplex(pc, {mad, mbd, mcd, d});
+      add_simplex(pc, {mcd, mac, mad, mbd});
+      add_simplex(pc, {mcd, mac, mbd, mbc});
+      add_face({mac, mad, mbd});
+      add_face({mac, mbd, mbc});
+   }
+}
+
+void LinearCutIntRules::AddMappedRules(Geometry::Type geom, int nv,
+                                       const Array<int> &simplices,
+                                       IntegrationRule &result) const
+{
+   // Sub-simplices of zero size (up to rounding) are skipped. They appear
+   // when the cut goes through a vertex of the element.
+   constexpr real_t zero_tol = 10 * std::numeric_limits<real_t>::epsilon();
+
+   const IntegrationRule &ir = IntRules.Get(geom, Order);
+   const int dim = sub_pts.Height();
+   DenseMatrix A(dim, nv - 1);
+   real_t x[3] = {0.0, 0.0, 0.0};
+   for (int s = 0; s < simplices.Size() / nv; s++)
+   {
+      const int *v = simplices.GetData() + s * nv;
+      // Affine map x = p_0 + A xi, from the reference simplex of geom
+      for (int k = 1; k < nv; k++)
+      {
+         for (int d = 0; d < dim; d++)
+         {
+            A(d, k - 1) = sub_pts(d, v[k]) - sub_pts(d, v[0]);
+         }
+      }
+      // Size of the simplex relative to the reference simplex of geom. For a
+      // triangle in 3D, use the cross product: A.Weight() loses accuracy for
+      // thin triangles.
+      real_t scale = 1.0;
+      if (nv - 1 == dim) { scale = std::abs(A.Det()); }
+      else if (nv == 2) { scale = A.FNorm(); }
+      else if (nv == 3)
+      {
+         const real_t n[3] = {A(1,0)*A(2,1) - A(2,0)*A(1,1),
+                              A(2,0)*A(0,1) - A(0,0)*A(2,1),
+                              A(0,0)*A(1,1) - A(1,0)*A(0,1)
+                             };
+         scale = std::sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
+      }
+      if (scale <= zero_tol) { continue; }
+
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &rip = ir.IntPoint(q);
+         const real_t xi[3] = {rip.x, rip.y, rip.z};
+         for (int d = 0; d < dim; d++)
+         {
+            x[d] = sub_pts(d, v[0]);
+            for (int k = 0; k < nv - 1; k++) { x[d] += A(d, k) * xi[k]; }
+         }
+         IntegrationPoint ip;
+         ip.Init(result.Size());
+         ip.Set3w(x[0], x[1], x[2], rip.weight * scale);
+         result.Append(ip);
+      }
+   }
+}
+
+void LinearCutIntRules::GetSurfaceIntegrationRule(ElementTransformation &Tr,
+                                                  IntegrationRule &result)
+{
+   EvalLevelSet(Tr);
+   const int dim = Tr.GetDimension();
+   Subdivide(Tr.GetGeometryType());
+   const Geometry::Type face_geom = (dim == 1) ? Geometry::POINT :
+                                    (dim == 2) ? Geometry::SEGMENT :
+                                    Geometry::TRIANGLE;
+   result.SetSize(0);
+   AddMappedRules(face_geom, dim, cut_faces, result);
+   result.SetOrder(Order);
+}
+
+void LinearCutIntRules::GetVolumeIntegrationRule(ElementTransformation &Tr,
+                                                 IntegrationRule &result,
+                                                 const IntegrationRule *)
+{
+   EvalLevelSet(Tr);
+   const Geometry::Type geom = Tr.GetGeometryType();
+   const int nv = Geometry::NumVerts[geom];
+   Subdivide(geom);
+   result.SetSize(0);
+   if (region != Region::NEGATIVE)
+   {
+      AddMappedRules(geom, nv, pos_simplices, result);
+   }
+   if (region != Region::POSITIVE)
+   {
+      AddMappedRules(geom, nv, neg_simplices, result);
+   }
+   result.SetOrder(Order);
+}
+
+void LinearCutIntRules::GetSurfaceWeights(ElementTransformation &Tr,
+                                          const IntegrationRule &sir,
+                                          Vector &weights)
+{
+   EvalLevelSet(Tr);
+   const int dim = Tr.GetDimension();
+
+   // Gradient of the level set in reference coordinates: the reference
+   // vertices are the origin and the unit vectors.
+   Vector ref_grad(dim), phys_grad(Tr.GetSpaceDim());
+   for (int d = 0; d < dim; d++) { ref_grad(d) = vert_ls(d + 1) - vert_ls(0); }
+   const real_t ref_norm = ref_grad.Norml2();
+
+   // With the unit normal n = ref_grad/|ref_grad| to the cut in reference
+   // space, the physical and reference area elements satisfy
+   // dA = det(J) |J^{-T} n| da (Nanson's formula). The caller multiplies by
+   // det(J) = Tr.Weight().
+   weights.SetSize(sir.GetNPoints());
+   for (int i = 0; i < sir.GetNPoints(); i++)
+   {
+      Tr.SetIntPoint(&sir.IntPoint(i));
+      Tr.InverseJacobian().MultTranspose(ref_grad, phys_grad);
+      weights(i) = phys_grad.Norml2() / ref_norm;
+   }
+}
 
 }

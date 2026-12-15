@@ -35,9 +35,24 @@ namespace mfem
 
  Interface for construction of cut-surface and cut-volume IntegrationRules. The
  cut is specified by the zero level set of a given Coefficient.
+
+ The volume IntegrationRule covers the part of the element selected by the
+ Region switch: where the level set is positive (the default), where it is
+ negative, or both parts. A rule for both parts is made of rules for each part,
+ so it integrates exactly a function that is a different polynomial on each
+ side of the cut. Not all derived classes support all regions.
 */
 class CutIntegrationRules
 {
+public:
+   /// Part of the element covered by the volume IntegrationRule.
+   enum class Region
+   {
+      POSITIVE, ///< Where the level set is positive.
+      NEGATIVE, ///< Where the level set is negative.
+      BOTH      ///< The whole element, made of rules for both parts.
+   };
+
 protected:
    /// Order of the IntegrationRule.
    int Order;
@@ -45,6 +60,8 @@ protected:
    Coefficient* LvlSet;
    /// Space order for the LS projection.
    int lsOrder;
+   /// Part of the element covered by the volume IntegrationRule.
+   Region region;
 
    /// @name Tolerances used for point comparisons
    ///@{
@@ -63,15 +80,24 @@ protected:
        @param [in] lvlset Coefficient whose zero level set specifies the cut.
        @param [in] lsO    Polynomial degree for projecting the level-set
                           Coefficient to a GridFunction, which is used to
-                          compute gradients and normals. */
-   CutIntegrationRules(int order, Coefficient& lvlset, int lsO = 2)
-      : Order(order), LvlSet(&lvlset), lsOrder(lsO)
+                          compute gradients and normals.
+       @param [in] reg    Part of the element covered by the volume
+                          IntegrationRule. */
+   CutIntegrationRules(int order, Coefficient& lvlset, int lsO = 2,
+                       Region reg = Region::POSITIVE)
+      : Order(order), LvlSet(&lvlset), lsOrder(lsO), region(reg)
    { MFEM_VERIFY(order > 0 && lsO > 0, "Invalid input") }
 
 public:
 
    /// Change the order of the constructed IntegrationRule.
    virtual void SetOrder(int order);
+
+   /// Change the part of the element covered by the volume IntegrationRule.
+   virtual void SetRegion(Region reg) { region = reg; }
+
+   /// Return the part of the element covered by the volume IntegrationRule.
+   Region GetRegion() const { return region; }
 
    /// Change the Coefficient whose zero level set specifies the cut.
    virtual void SetLevelSetCoefficient(Coefficient &ls) { LvlSet = &ls; }
@@ -95,9 +121,9 @@ public:
    /**
     @brief Construct a cut-volume IntegrationRule.
 
-    Construct an IntegrationRule to integrate in the subdomain given by the
-    positive values of the already specified level set function, for the element
-    given by @a Tr.
+    Construct an IntegrationRule to integrate in the part of the element given
+    by @a Tr selected by the Region switch: where the already specified level
+    set function is positive (default), negative, or both.
 
     @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
     @param [out] result IntegrationRule for the cut-volume
@@ -290,7 +316,7 @@ public:
 
    Construct an IntegrationRule to integrate in the subdomain given by the
    positive values of the already specified level set function, for the element
-   given by @a Tr.
+   given by @a Tr. Only Region::POSITIVE is supported.
 
    @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
    @param [out] result IntegrationRule for the cut-volume
@@ -676,7 +702,7 @@ public:
 
     Construct an IntegrationRule to integrate in the subdomain given by the
     positive values of the already specified level set function, for the element
-    given by @a Tr.
+    given by @a Tr. Only Region::POSITIVE is supported.
 
     @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
     @param [out] result IntegrationRule for the cut-volume
@@ -706,6 +732,133 @@ public:
 };
 
 #endif //MFEM_USE_LAPACK
+
+/**
+ @brief Exact IntegrationRules for simplices cut by a linear level set.
+
+ Class for cut-surface and cut-volume IntegrationRules on segments, triangles
+ and tetrahedra, for a level set that is linear in reference coordinates. The
+ level set Coefficient is evaluated at the vertices of the reference element,
+ and the cut is the plane through these values. The element is subdivided into
+ simplices that each lie on one side of the cut, and the standard rule of the
+ given order is mapped to each of them. The rules are therefore exact for
+ polynomials (in reference coordinates) up to the given order, on each side of
+ the cut and on the cut itself.
+
+ The level set must be linear in reference coordinates, e.g. a linear (P1)
+ GridFunction on any mesh, including curved high-order meshes, or a linear
+ function of the physical coordinates on a mesh with affine elements. Each call
+ verifies this: the level set at the edge midpoints must equal the average of
+ its values at the edge vertices, up to a tolerance relative to the largest
+ vertex value. In single precision, a level set given as a function of the
+ physical coordinates may fail this check on elements that are very small
+ compared with their distance to the origin; a P1 GridFunction does not.
+
+ A vertex where the level set is exactly zero counts as positive. Hence a cut
+ along a face shared by two elements, with the level set positive on one side
+ and negative on the other, is returned only by the element on the negative
+ side. A level set that is zero on a face and negative on both sides gives that
+ face as a cut in both elements, and one that is zero on a face and positive on
+ both sides gives no cut.
+
+ The volume IntegrationRule supports all values of Region. The level set
+ projection order (see SetLevelSetProjectionOrder()) is not used. All methods
+ change the integration point of the given ElementTransformation.
+*/
+class LinearCutIntRules : public CutIntegrationRules
+{
+public:
+   /** @brief Constructor to set up the generated cut IntegrationRules.
+
+       @param [in] order  Order of the constructed IntegrationRule.
+       @param [in] lvlset Coefficient whose zero level set specifies the cut.
+                          It must be linear in reference coordinates. It is not
+                          owned and must remain valid while this object is
+                          used.
+       @param [in] reg    Part of the element covered by the volume
+                          IntegrationRule. */
+   LinearCutIntRules(int order, Coefficient &lvlset,
+                     Region reg = Region::POSITIVE)
+      : CutIntegrationRules(order, lvlset, 1, reg) { }
+
+   /**
+    @brief Construct a cut-surface IntegrationRule.
+
+    Construct an IntegrationRule on the cut of the element given by @a Tr, in
+    reference coordinates: its weights integrate over the cut in the reference
+    element. Use GetSurfaceWeights() for integration over the cut in physical
+    space. The rule is empty if the element is not cut.
+
+    @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
+    @param [out] result IntegrationRule on the cut-surface
+   */
+   void GetSurfaceIntegrationRule(ElementTransformation &Tr,
+                                  IntegrationRule &result) override;
+
+   /**
+    @brief Construct a cut-volume IntegrationRule.
+
+    Construct an IntegrationRule to integrate in the part of the element given
+    by @a Tr selected by the Region switch. An element that is not cut gets the
+    standard rule if it lies in the selected part, and an empty rule otherwise.
+    With Region::BOTH, the rule has no points on the cut.
+
+    @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
+    @param [out] result IntegrationRule for the cut-volume
+    @param [in]  sir    Not used.
+   */
+   void GetVolumeIntegrationRule(ElementTransformation &Tr,
+                                 IntegrationRule &result,
+                                 const IntegrationRule *sir = nullptr) override;
+
+   /**
+    @brief Compute transformation quadrature weights for surface integration.
+
+    Compute the factors that convert the weights of the cut-surface rule from
+    reference to physical space: the integral over the cut in physical space is
+    the sum of `sir.IntPoint(i).weight * weights(i) * Tr.Weight()`, with @a Tr
+    set to the i-th point. The factors are computed with the Jacobian at each
+    point, so curved elements are supported.
+
+    @param [in]  Tr      Specifies the IntegrationRule's associated element.
+    @param [in]  sir     IntegrationRule defining the IntegrationPoints
+    @param [out] weights Vector containing the transformation weights.
+   */
+   void GetSurfaceWeights(ElementTransformation &Tr,
+                          const IntegrationRule &sir,
+                          Vector &weights) override;
+
+private:
+   /// @brief Tolerance of the linearity check of the level set, relative to
+   /// its largest vertex value.
+#ifdef MFEM_USE_SINGLE
+   static constexpr real_t planar_tol = 1e-4;
+#else
+   static constexpr real_t planar_tol = 1e-8;
+#endif
+
+   /// Level set values at the vertices of the current element.
+   Vector vert_ls;
+   /// Points of the subdivision in reference coordinates: the element
+   /// vertices, then one point per edge (column-wise).
+   DenseMatrix sub_pts;
+   /// Sub-simplices on the positive and negative side, and faces on the cut,
+   /// as indices into the columns of sub_pts.
+   Array<int> pos_simplices, neg_simplices, cut_faces;
+
+   /// Evaluate and check the level set at the vertices of the element @a Tr.
+   void EvalLevelSet(ElementTransformation &Tr);
+
+   /// @brief Subdivide the reference element of geometry @a geom into
+   /// simplices on each side of the cut, based on the values in vert_ls.
+   /// Fills sub_pts, pos_simplices, neg_simplices and cut_faces.
+   void Subdivide(Geometry::Type geom);
+
+   /// @brief Append to @a result the rule of geometry @a geom mapped to each
+   /// of the simplices in @a simplices, given by their @a nv vertices.
+   void AddMappedRules(Geometry::Type geom, int nv, const Array<int> &simplices,
+                       IntegrationRule &result) const;
+};
 
 namespace DivFreeBasis
 {
