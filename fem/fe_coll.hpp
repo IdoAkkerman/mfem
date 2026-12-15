@@ -1435,6 +1435,79 @@ public:
    int GetContType() const override { return CONTINUOUS; }
 };
 
+/** @brief Continuous split linear finite elements on segment, quad and hex
+    meshes, with the face and element centers as dofs. */
+/** Uses H1Split_SegmentElement (1D meshes only), H1Split_QuadrilateralElement
+    and H1Split_HexahedronElement; the edges of quads and hexes use
+    H1SplitReduced_SegmentElement. See SplitLinearFiniteElement.
+
+    Integrate with IntegrationRules::GetSplitRule(), set on the integrators
+    with SetIntRule(): it is exact for these elements, while the standard
+    rules are accurate but not exact. SetIntRule() applies one rule to every
+    element, and the rule is made for one geometry, so the mesh must have a
+    single element geometry: hybrid meshes are not supported.
+
+    Supported: full assembly on the CPU, in serial and parallel. Not supported:
+    AMR, partial assembly and device kernels, and use as mesh nodes. */
+class H1Split_FECollection : public FiniteElementCollection
+{
+private:
+   const int dim;
+   const PointFiniteElement PointFE;
+   const H1Split_SegmentElement SegmentFE;
+   const H1SplitReduced_SegmentElement EdgeFE;
+   const H1Split_QuadrilateralElement QuadrilateralFE;
+   const H1Split_HexahedronElement HexahedronFE;
+
+public:
+   /// Construct the collection for a mesh of dimension @a dim (1, 2 or 3).
+   explicit H1Split_FECollection(const int dim);
+
+   const FiniteElement *
+   FiniteElementForGeometry(Geometry::Type GeomType) const override;
+
+   int DofForGeometry(Geometry::Type GeomType) const override;
+
+   const int *DofOrderForOrientation(Geometry::Type GeomType,
+                                     int Or) const override;
+
+   const char *Name() const override;
+
+   int GetContType() const override { return CONTINUOUS; }
+};
+
+/** @brief Continuous split linear finite elements on segment, quad and hex
+    meshes, with only the vertices as dofs. */
+/** Uses H1SplitReduced_SegmentElement, H1SplitReduced_QuadrilateralElement
+    and H1SplitReduced_HexahedronElement; the value at a face or element
+    center is the average of the values at the vertices of the face or
+    element. See SplitLinearFiniteElement, and H1Split_FECollection for the
+    integration rules and the supported features. */
+class H1SplitReduced_FECollection : public FiniteElementCollection
+{
+private:
+   const PointFiniteElement PointFE;
+   const H1SplitReduced_SegmentElement SegmentFE;
+   const H1SplitReduced_QuadrilateralElement QuadrilateralFE;
+   const H1SplitReduced_HexahedronElement HexahedronFE;
+
+public:
+   /// Construct the H1SplitReduced_FECollection.
+   H1SplitReduced_FECollection() : FiniteElementCollection(1) { }
+
+   const FiniteElement *
+   FiniteElementForGeometry(Geometry::Type GeomType) const override;
+
+   int DofForGeometry(Geometry::Type GeomType) const override;
+
+   const int *DofOrderForOrientation(Geometry::Type GeomType,
+                                     int Or) const override;
+
+   const char *Name() const override { return "H1SplitReduced"; }
+
+   int GetContType() const override { return CONTINUOUS; }
+};
+
 /** @brief Lowest order Nedelec finite elements in 3D. This class is kept only
     for backward compatibility, consider using the new ND_FECollection
     instead. */

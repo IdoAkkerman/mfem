@@ -251,6 +251,14 @@ FiniteElementCollection *FiniteElementCollection::New(const char *name)
    {
       fec = new H1Pos_FECollection(atoi(name + 10), atoi(name + 6));
    }
+   else if (!strncmp(name, "H1Split_", 8))
+   {
+      fec = new H1Split_FECollection(atoi(name + 8));
+   }
+   else if (!strcmp(name, "H1SplitReduced"))
+   {
+      fec = new H1SplitReduced_FECollection;
+   }
    else if (!strncmp(name, "H1Ser_", 6))
    {
       fec = new H1Ser_FECollection(atoi(name + 10), atoi(name + 6));
@@ -1582,6 +1590,100 @@ const int *RefinedLinearFECollection::DofOrderForOrientation(
    static int indexes[] = { 0 };
 
    return indexes;
+}
+
+
+static const char *split_geom_msg =
+   "Split elements support only segment, quad and hex meshes; hybrid meshes "
+   "are not supported.";
+
+H1Split_FECollection::H1Split_FECollection(const int dim)
+   : FiniteElementCollection(1), dim(dim)
+{
+   MFEM_VERIFY(dim >= 1 && dim <= 3, "Invalid dimension: " << dim);
+}
+
+const FiniteElement *
+H1Split_FECollection::FiniteElementForGeometry(Geometry::Type GeomType) const
+{
+   switch (GeomType)
+   {
+      case Geometry::POINT:   return &PointFE;
+      case Geometry::SEGMENT:
+         if (dim == 1) { return &SegmentFE; }
+         return &EdgeFE;
+      case Geometry::SQUARE:  return &QuadrilateralFE;
+      case Geometry::CUBE:    return &HexahedronFE;
+      default:
+         if (error_mode == RETURN_NULL) { return nullptr; }
+         MFEM_ABORT(split_geom_msg);
+   }
+   return nullptr;
+}
+
+int H1Split_FECollection::DofForGeometry(Geometry::Type GeomType) const
+{
+   switch (GeomType)
+   {
+      case Geometry::POINT:   return 1;
+      case Geometry::SEGMENT: return (dim == 1) ? 1 : 0;
+      case Geometry::SQUARE:  return 1;
+      case Geometry::CUBE:    return 1;
+      default:
+         MFEM_ABORT(split_geom_msg);
+   }
+   return 0;
+}
+
+const int *H1Split_FECollection::DofOrderForOrientation(
+   Geometry::Type GeomType, int Or) const
+{
+   // At most one dof per entity, so the orientation does not matter.
+   static const int indexes[] = { 0 };
+   return indexes;
+}
+
+const char *H1Split_FECollection::Name() const
+{
+   static const char *names[3] = {"H1Split_1D", "H1Split_2D", "H1Split_3D"};
+   return names[dim - 1];
+}
+
+const FiniteElement *
+H1SplitReduced_FECollection::FiniteElementForGeometry(
+   Geometry::Type GeomType) const
+{
+   switch (GeomType)
+   {
+      case Geometry::POINT:   return &PointFE;
+      case Geometry::SEGMENT: return &SegmentFE;
+      case Geometry::SQUARE:  return &QuadrilateralFE;
+      case Geometry::CUBE:    return &HexahedronFE;
+      default:
+         if (error_mode == RETURN_NULL) { return nullptr; }
+         MFEM_ABORT(split_geom_msg);
+   }
+   return nullptr;
+}
+
+int H1SplitReduced_FECollection::DofForGeometry(Geometry::Type GeomType) const
+{
+   switch (GeomType)
+   {
+      case Geometry::POINT:   return 1;
+      case Geometry::SEGMENT: return 0;
+      case Geometry::SQUARE:  return 0;
+      case Geometry::CUBE:    return 0;
+      default:
+         MFEM_ABORT(split_geom_msg);
+   }
+   return 0;
+}
+
+const int *H1SplitReduced_FECollection::DofOrderForOrientation(
+   Geometry::Type GeomType, int Or) const
+{
+   return NULL;
 }
 
 
