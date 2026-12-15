@@ -680,9 +680,11 @@ TEST_CASE("CutIntegrationRules invalid input",
 {
    Mesh tri_mesh = SimplexMesh(2, false);
    Mesh quad_mesh = Mesh::MakeCartesian2D(1, 1, Element::QUADRILATERAL);
-   IsoparametricTransformation Tr_tri, Tr_quad;
+   Mesh wedge_mesh = Mesh::MakeCartesian3D(1, 1, 1, Element::WEDGE);
+   IsoparametricTransformation Tr_tri, Tr_quad, Tr_wedge;
    tri_mesh.GetElementTransformation(0, &Tr_tri);
    quad_mesh.GetElementTransformation(0, &Tr_quad);
+   wedge_mesh.GetElementTransformation(0, &Tr_wedge);
    RefLevelSet ls(1, 0.4);
    IntegrationRule ir;
 
@@ -694,9 +696,9 @@ TEST_CASE("CutIntegrationRules invalid input",
 #endif
 
 #ifdef MFEM_USE_EXCEPTIONS
-   // Non-simplex geometry
-   REQUIRE_THROWS(cut_rules.GetVolumeIntegrationRule(Tr_quad, ir));
-   REQUIRE_THROWS(cut_rules.GetSurfaceIntegrationRule(Tr_quad, ir));
+   // Unsupported geometry
+   REQUIRE_THROWS(cut_rules.GetVolumeIntegrationRule(Tr_wedge, ir));
+   REQUIRE_THROWS(cut_rules.GetSurfaceIntegrationRule(Tr_wedge, ir));
 
    // Level set that is not linear in reference coordinates
    RefQuadraticLevelSet ls_quad;
@@ -706,6 +708,13 @@ TEST_CASE("CutIntegrationRules invalid input",
    Vector sw;
    REQUIRE_THROWS(quad_rules.GetSurfaceWeights(Tr_tri, ir, sw));
    REQUIRE_NOTHROW(cut_rules.GetVolumeIntegrationRule(Tr_tri, ir));
+
+   // Level set that is bilinear, not linear on the sub-simplices of a square
+   FunctionCoefficient ls_bilin([](const Vector &x)
+   { return x(0) * x(1) - 0.2; });
+   LinearCutIntRules bilin_rules(2, ls_bilin);
+   REQUIRE_THROWS(bilin_rules.GetVolumeIntegrationRule(Tr_quad, ir));
+   REQUIRE_NOTHROW(cut_rules.GetVolumeIntegrationRule(Tr_quad, ir));
 
 #ifdef MFEM_USE_LAPACK
    // MomentFittingIntRules supports only Region::POSITIVE

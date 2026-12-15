@@ -734,32 +734,44 @@ public:
 #endif //MFEM_USE_LAPACK
 
 /**
- @brief Exact IntegrationRules for simplices cut by a linear level set.
+ @brief Exact IntegrationRules for elements cut by a piecewise linear level
+ set.
 
  Class for cut-surface and cut-volume IntegrationRules on segments, triangles
- and tetrahedra, for a level set that is linear in reference coordinates. The
- level set Coefficient is evaluated at the vertices of the reference element,
- and the cut is the plane through these values. The element is subdivided into
- simplices that each lie on one side of the cut, and the standard rule of the
- given order is mapped to each of them. The rules are therefore exact for
- polynomials (in reference coordinates) up to the given order, on each side of
- the cut and on the cut itself.
+ and tetrahedra, for a level set that is linear in reference coordinates, and
+ on segments, squares and cubes, for a level set that is linear on each
+ sub-simplex of the split used by IntegrationRules::GetSplitRule(), e.g. a
+ GridFunction in an H1Split_FECollection or H1SplitReduced_FECollection space.
 
- The level set must be linear in reference coordinates, e.g. a linear (P1)
- GridFunction on any mesh, including curved high-order meshes, or a linear
- function of the physical coordinates on a mesh with affine elements. Each call
- verifies this: the level set at the edge midpoints must equal the average of
- its values at the edge vertices, up to a tolerance relative to the largest
- vertex value. In single precision, a level set given as a function of the
- physical coordinates may fail this check on elements that are very small
- compared with their distance to the origin; a P1 GridFunction does not.
+ The level set Coefficient is evaluated at the vertices of the sub-simplices
+ (the element vertices, and on segments, squares and cubes also the element
+ center and the face centers of cubes), and the cut is the plane through these
+ values in each sub-simplex. Each sub-simplex is subdivided into simplices that
+ each lie on one side of the cut, and the standard rule of the given order is
+ mapped to each of them. The rules are therefore exact for functions that are
+ polynomial (in reference coordinates) up to the given order on each side of
+ the cut in each sub-simplex, and on the cut itself. In particular, an element
+ that is not cut gets the same rule as from IntegrationRules::GetSplitRule() if
+ it lies in the selected part.
+
+ The level set must be linear in reference coordinates on each sub-simplex,
+ e.g. a linear (P1) GridFunction on a simplex mesh or a GridFunction in a split
+ space, on any mesh, including curved high-order meshes, or a linear function
+ of the physical coordinates on a mesh with affine elements. Each call
+ verifies this: on each edge of each sub-simplex, the level set at the midpoint
+ must equal the average of its values at the edge vertices, up to a tolerance
+ relative to the largest vertex value. In single precision, a level set given
+ as a function of the physical coordinates may fail this check on elements that
+ are very small compared with their distance to the origin; a GridFunction does
+ not.
 
  A vertex where the level set is exactly zero counts as positive. Hence a cut
  along a face shared by two elements, with the level set positive on one side
  and negative on the other, is returned only by the element on the negative
  side. A level set that is zero on a face and negative on both sides gives that
  face as a cut in both elements, and one that is zero on a face and positive on
- both sides gives no cut.
+ both sides gives no cut. The same holds for the faces between the
+ sub-simplices of one element.
 
  The volume IntegrationRule supports all values of Region. The level set
  projection order (see SetLevelSetProjectionOrder()) is not used. All methods
@@ -772,7 +784,8 @@ public:
 
        @param [in] order  Order of the constructed IntegrationRule.
        @param [in] lvlset Coefficient whose zero level set specifies the cut.
-                          It must be linear in reference coordinates. It is not
+                          It must be linear in reference coordinates on each
+                          sub-simplex (see the class description). It is not
                           owned and must remain valid while this object is
                           used.
        @param [in] reg    Part of the element covered by the volume
@@ -837,22 +850,43 @@ private:
    static constexpr real_t planar_tol = 1e-8;
 #endif
 
-   /// Level set values at the vertices of the current element.
+   /// @brief Vertices of the split of the current geometry in reference
+   /// coordinates (column-wise): the element vertices, then for cubes the
+   /// face centers, then for segments, squares and cubes the center.
+   DenseMatrix split_pts;
+   /// @brief Sub-simplices of the split, dim+1 indices into the columns of
+   /// split_pts each. Simplices are not split: they are their own
+   /// sub-simplex.
+   Array<int> split_simplices;
+   /// Geometry of split_pts and split_simplices.
+   Geometry::Type split_geom = Geometry::INVALID;
+   /// Level set values at the split vertices of the current element.
    Vector vert_ls;
-   /// Points of the subdivision in reference coordinates: the element
-   /// vertices, then one point per edge (column-wise).
+   /// @brief Points of the subdivision in reference coordinates
+   /// (column-wise): for each sub-simplex of the split, its vertices, then
+   /// one point per edge.
    DenseMatrix sub_pts;
    /// Sub-simplices on the positive and negative side, and faces on the cut,
    /// as indices into the columns of sub_pts.
    Array<int> pos_simplices, neg_simplices, cut_faces;
 
-   /// Evaluate and check the level set at the vertices of the element @a Tr.
+   /// @brief Set split_pts and split_simplices for the geometry @a geom,
+   /// which must be a segment, triangle, tetrahedron, square or cube.
+   void SetSplit(Geometry::Type geom);
+
+   /// @brief Evaluate the level set at the split vertices of the element
+   /// @a Tr and check that it is linear on each sub-simplex.
    void EvalLevelSet(ElementTransformation &Tr);
 
-   /// @brief Subdivide the reference element of geometry @a geom into
-   /// simplices on each side of the cut, based on the values in vert_ls.
-   /// Fills sub_pts, pos_simplices, neg_simplices and cut_faces.
-   void Subdivide(Geometry::Type geom);
+   /// @brief Subdivide each sub-simplex of the split into simplices on each
+   /// side of the cut, based on the values in vert_ls. Fills sub_pts,
+   /// pos_simplices, neg_simplices and cut_faces.
+   void Subdivide();
+
+   /// @brief Subdivide the sub-simplex with split vertices @a sv (dim+1
+   /// indices into split_pts), storing its points in the columns of sub_pts
+   /// from @a off on.
+   void CutSimplex(const int *sv, int off);
 
    /// @brief Append to @a result the rule of geometry @a geom mapped to each
    /// of the simplices in @a simplices, given by their @a nv vertices.
