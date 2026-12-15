@@ -27,6 +27,13 @@ add_mfem_miniapp(rbvms-ls-hdiv-split
   EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp ../tudship-util.hpp
   LIBRARIES mfem)
 
+add_mfem_miniapp(rbvms-ls-hdiv-sharp
+  MAIN rbvms-ls-hdiv-sharp.cpp
+  EXTRA_SOURCES integrator_hdiv_sharp.cpp integrator_hdiv.cpp dist_solver.cpp
+  EXTRA_HEADERS integrator_hdiv_sharp.hpp integrator_hdiv.hpp dist_solver.hpp
+                ../tudship-util.hpp
+  LIBRARIES mfem)
+
 add_custom_command(OUTPUT "${PROJECT_BINARY_DIR}/buildInfo.hpp"
                    COMMAND /bin/bash "${PROJECT_SOURCE_DIR}/buildInfo.sh" "${PROJECT_BINARY_DIR}/buildInfo.hpp"
                    COMMENT "Getting git info")
@@ -71,3 +78,4 @@ add_custom_target(rbvms-ls-files ALL
 add_dependencies(rbvms-ls rbvms-ls-files)
 add_dependencies(rbvms-ls-hdiv rbvms-ls-files)
 add_dependencies(rbvms-ls-hdiv-split rbvms-ls-files)
+add_dependencies(rbvms-ls-hdiv-sharp rbvms-ls-files)

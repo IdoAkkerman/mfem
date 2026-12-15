@@ -211,3 +211,35 @@ Lid driven cavity, single fluid, Re = 100:
 -l ldc.so --weak-bdr 1 -rho0 1 -rho1 1 -mu0 0.01 -mu1 0.01 \
 -dt 0.05 -tf 2 -dtv 1
 ```
+
+---
+## Sharp interface: `rbvms-ls-hdiv-sharp`
+
+`rbvms-ls-hdiv-sharp` is `rbvms-ls-hdiv-split` without a smoothed interface.
+The density and viscosity follow the sign of the level set at each quadrature
+point. Elements cut by the interface use `LinearCutIntRules`, which have no
+points on the interface, so the jump of the properties is integrated exactly.
+All other elements use the standard rule, and the level set equation uses
+`IntRules.GetSplitRule()`. All dofs stay active in both fluids.
+
+- The level set is not redistanced. Its volume is computed exactly from the cut
+  rules. After each step a constant shift of the level set restores the initial
+  volume; `--no-volume-correction` switches this off.
+- The derivative of the momentum residual with respect to the level set is an
+  integral over the interface of the jump of the residual, divided by the norm
+  of the level set gradient. `--no-interface-jacobian` leaves it out of the
+  Jacobian (inexact Newton).
+- The cut rules are reused while the level set does not change, e.g. for the
+  residual and the Jacobian of one Newton iteration; `--no-cut-cache` switches
+  this off.
+
+Each step writes to `output_000000.dat` the volume after the flow update and
+after the correction, the shift, the L2 norm of div u, the Newton and FGMRES
+iteration counts, the number of cut rules built and the time spent on them
+(both since the start), and the time of the solve.
+
+Dambreak, with the same options as `rbvms-ls-hdiv` above:
+```
+ rbvms-ls-hdiv-sharp -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 -nsk0 1
+```
