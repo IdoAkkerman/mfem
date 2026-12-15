@@ -48,8 +48,7 @@ Discretization improvements
 - Extended LinearCutIntRules to segments, quads and hexes cut by a level set
   that is linear on each sub-simplex of the split used by
   IntegrationRules::GetSplitRule, e.g. a GridFunction in an
-  H1Split_FECollection or H1SplitReduced_FECollection space. The new miniapp
-  miniapps/shifted/lsf_split_integral demonstrates it.
+  H1Split_FECollection or H1SplitReduced_FECollection space.
 
 Meshing improvements
 --------------------
@@ -68,6 +67,11 @@ New and updated examples and miniapps
 -------------------------------------
 - Added a new example for solving the biharmonic equation (examples/ex42) based
   on the C0 interior penalty method of Brenner & Sung using H1 elements.
+
+- Added a new serial miniapp, miniapps/shifted/lsf_split_integral, that computes
+  exact volumes and surface areas of domains given by a level set in a split
+  space (H1Split_FECollection or H1SplitReduced_FECollection) on quad and hex
+  meshes, without external libraries.
 
 Miscellaneous
 -------------

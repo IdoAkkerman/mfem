@@ -28,7 +28,7 @@
 //
 //  Sample runs:
 //
-//  Disk on quad meshes with 4x4 to 32x32 elements:
+//  Disk on quad meshes with 4x4 to 64x64 elements:
 //    lsf_split_integral -n 4 -r 4
 //
 //  Ball on hex meshes with the reduced split space:
@@ -37,6 +37,7 @@
 #include "mfem.hpp"
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 
 using namespace mfem;
@@ -111,6 +112,8 @@ int main(int argc, char *argv[])
    // the element volume, over all elements
    cout << scientific;
    real_t vol_err_old = 0.0, area_err_old = 0.0;
+   // Largest conservation error over all levels
+   real_t cons_err = 0.0;
    for (int level = 0; level <= ref_levels; level++)
    {
       // Split spaces do not support updates after refinement, so create the
@@ -182,6 +185,7 @@ int main(int argc, char *argv[])
            << setprecision(2) << setw(11) << area_err;
       print_rate(area_err_old, area_err);
       cout << setw(13) << max_cons_err << endl;
+      cons_err = max(cons_err, max_cons_err);
       if (level == ref_levels)
       {
          cout << "\nOn the finest mesh: inside + outside - domain volume = "
@@ -201,5 +205,12 @@ int main(int argc, char *argv[])
                << "window_title 'Level set'\n" << flush;
    }
 
+   // Fail if the volume is not conserved up to round-off
+   const real_t cons_tol = 1e3 * numeric_limits<real_t>::epsilon();
+   if (cons_err > cons_tol)
+   {
+      cout << "Error: the conservation error exceeds " << cons_tol << endl;
+      return 1;
+   }
    return 0;
 }
