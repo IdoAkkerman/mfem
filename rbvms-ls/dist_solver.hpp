@@ -196,6 +196,11 @@ public:
    void SetInconsistentDC(real_t k0) { integrator.SetInconsistentDC(k0); };
    void SetConsistentDC(real_t k1) { integrator.SetConsistentDC(k1); };
 
+   /// Set the integration rule of the redistancing and volume integrals,
+   /// e.g. IntRules.GetSplitRule() for a level set in a split space. The
+   /// default is the standard rule of twice the element order.
+   void SetIntRule(const IntegrationRule *ir) { integrator.SetIntRule(ir); }
+
    // Set linear solver parameters
    void SetLinearRelTol(real_t rtol) { gmres.SetRelTol(rtol); }
    void SetLinearAbsTol(real_t atol) { gmres.SetAbsTol(atol); }

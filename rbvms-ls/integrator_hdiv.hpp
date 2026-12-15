@@ -73,6 +73,9 @@ private:
    real_t kdc0 = 0.0;
    real_t kdc1 = 0.1;
 
+   /// Integrate with IntegrationRules::GetSplitRule()
+   bool split_rule = false;
+
    /// Dimension
    int dim;
 
@@ -115,6 +118,11 @@ public:
    /// Set the consistent discontinuity capturing parameter
    void SetConsistentDC(real_t k1) { kdc1 = k1; }
 
+   /** Integrate with IntegrationRules::GetSplitRule() instead of the standard
+       rule of the same order. Needed for a level set in a split space
+       (H1Split_FECollection), for which the split rule is exact. */
+   void UseSplitRule(bool use) { split_rule = use; }
+
    /// Set the time
    void SetTime(const real_t &t) override { c_force.SetTime(t); }
 
@@ -151,6 +159,9 @@ private:
    /// Penalty parameter
    real_t Cb = 12.0;
 
+   /// Integrate with IntegrationRules::GetSplitRule()
+   bool split_rule = false;
+
    /// Dimension
    int dim;
 
@@ -175,6 +186,10 @@ public:
 
    /// Set the penalty parameter
    void SetPenalty(real_t Cb_) { Cb = Cb_; }
+
+   /** Integrate with IntegrationRules::GetSplitRule() of the face instead of
+       the standard rule of the same order (see RBVMSIntegrator). */
+   void UseSplitRule(bool use) { split_rule = use; }
 
    /// Set the time
    void SetTime(const real_t &t) override { c_sol_u.SetTime(t); }

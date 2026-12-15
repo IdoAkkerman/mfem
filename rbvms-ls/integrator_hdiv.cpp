@@ -31,6 +31,13 @@ real_t FluidProperties::RhoDeriv(real_t phi, Vector &grad_phi,
    return (rho1 - rho0)*Heaviside::dirac(phi, grad_phi, Gij);
 }
 
+// Standard or split integration rule of the given geometry and order
+static const IntegrationRule &GetRule(int geom, int order, bool split)
+{
+   return split ? IntRules.GetSplitRule(geom, order)
+          : IntRules.Get(geom, order);
+}
+
 // Sum over i,j of A(a,i,j)*B(i,j) for each shape function a
 static void AddContract(real_t w, const DenseTensor &A, const DenseMatrix &B,
                         Vector &y)
@@ -230,7 +237,8 @@ void RBVMSIntegrator::AssembleElementVector(
    ushg_phi.SetSize(dof_phi);
 
    const int intorder = 2*el[0]->GetOrder() + 2;
-   const IntegrationRule &ir = IntRules.Get(el[0]->GetGeomType(), intorder);
+   const IntegrationRule &ir = GetRule(el[0]->GetGeomType(), intorder,
+                                       split_rule);
 
    real_t p, phi, dphidt, tau_m, tau_c, tau_ls;
    for (int i = 0; i < ir.GetNPoints(); ++i)
@@ -326,7 +334,8 @@ void RBVMSIntegrator::AssembleElementGrad(
    DenseMatrix dup(dof_u, dim);
 
    const int intorder = 2*el[0]->GetOrder() + 2;
-   const IntegrationRule &ir = IntRules.Get(el[0]->GetGeomType(), intorder);
+   const IntegrationRule &ir = GetRule(el[0]->GetGeomType(), intorder,
+                                       split_rule);
 
    real_t p, phi, dphidt, tau_m, tau_c, tau_ls;
    for (int i = 0; i < ir.GetNPoints(); ++i)
@@ -475,7 +484,8 @@ void WeakBCIntegrator::AssembleFaceVector(
    *elvec[2] = 0.0;
 
    const int intorder = 2*el1[0]->GetOrder() + 2;
-   const IntegrationRule &ir = IntRules.Get(Tr.GetGeometryType(), intorder);
+   const IntegrationRule &ir = GetRule(Tr.GetGeometryType(), intorder,
+                                       split_rule);
 
    real_t mu, tau_b;
    for (int i = 0; i < ir.GetNPoints(); i++)
@@ -521,7 +531,8 @@ void WeakBCIntegrator::AssembleFaceGrad(
    DenseMatrix &mat_wu = *elmats(0,0);
 
    const int intorder = 2*el1[0]->GetOrder() + 2;
-   const IntegrationRule &ir = IntRules.Get(Tr.GetGeometryType(), intorder);
+   const IntegrationRule &ir = GetRule(Tr.GetGeometryType(), intorder,
+                                       split_rule);
 
    real_t mu, tau_b;
    for (int i = 0; i < ir.GetNPoints(); i++)
