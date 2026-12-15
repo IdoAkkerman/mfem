@@ -190,8 +190,9 @@ and reference coordinates with the NURBS velocity and pressure. The residual
 and Jacobian integrals, and the redistancing and volume integrals, use
 `IntRules.GetSplitRule()`, which is exact for functions that are polynomial
 on each simplex. Its order is raised so that the velocity mass terms are
-integrated as exactly as with the standard rule; this makes assembly a few
-times more expensive.
+integrated as exactly as with the standard rule. In 2D with `-o 1` this is
+48 points per element instead of 9, and a time step costs about 5 times as
+much as with `rbvms-ls-hdiv`; in 3D the ratio is larger.
 
 Everything else is as in `rbvms-ls-hdiv`: the density and viscosity use the
 smoothed Heaviside of the level set, and the level set is redistanced and its
