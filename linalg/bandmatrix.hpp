@@ -243,7 +243,12 @@ public:
 void Mult(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a);
 void Mult(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a);
 void Mult(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a);
-
+void MultABt(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a);
+void MultABt(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a);
+void MultABt(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a);
+void MultAtB(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a);
+void MultAtB(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a);
+void MultAtB(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a);
 /// C = A + beta*B
 void Add(const DenseMatrix &A, const BandMatrix &B,
          real_t alpha, DenseMatrix &C);

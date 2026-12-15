@@ -389,6 +389,35 @@ void Mult(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
    Mult(b.ToDenseMatrix(),c.ToDenseMatrix(),a);
 }
 
+void MultAtB(const BandMatrix &a, const DenseMatrix &b, DenseMatrix &AtB)
+{
+   MultAtB(a.ToDenseMatrix(), b, AtB);
+}
+
+void MultAtB(const DenseMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+{
+   MultAtB(a, b.ToDenseMatrix(), AtB);
+}
+
+void MultAtB(const BandMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+{
+   MultAtB(a.ToDenseMatrix(), b.ToDenseMatrix(), AtB);
+}
+
+void MultABt(const BandMatrix &a, const DenseMatrix &b, DenseMatrix &AtB)
+{
+   MultABt(a.ToDenseMatrix(), b, AtB);
+}
+
+void MultABt(const DenseMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+{
+   MultABt(a, b.ToDenseMatrix(), AtB);
+}
+
+void MultABt(const BandMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+{
+   MultABt(a.ToDenseMatrix(), b.ToDenseMatrix(), AtB);
+}
 
 /// C = A + beta*B
 void Add(const DenseMatrix &A, const BandMatrix &B,
