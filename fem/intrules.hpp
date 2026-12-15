@@ -508,9 +508,11 @@ public:
 
        The rule integrates exactly functions that are polynomials of degree
        @a Order on each sub-simplex, such as products of shape functions of
-       elements that are piecewise linear on these sub-simplices. The standard
-       rules from Get() are accurate for such functions, but not exact, because
-       of the kinks along the sub-simplex boundaries.
+       elements that are piecewise linear on these sub-simplices (see
+       SplitLinearFiniteElement, H1Split_FECollection and
+       H1SplitReduced_FECollection). The standard rules from Get() are
+       accurate for such functions, but not exact, because of the kinks along
+       the sub-simplex boundaries.
 
        Integrators pick their rules with Get(geometry, order) and cannot tell
        that a function is piecewise polynomial, so the split rule must be set

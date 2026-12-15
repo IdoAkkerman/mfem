@@ -29,6 +29,14 @@ Discretization improvements
   (4 triangles) and cubes (24 tetrahedra). These rules are exact for functions
   that are polynomial on each sub-simplex.
 
+- Added split linear finite elements on segments, quads and hexes, which are
+  linear on each sub-simplex of the split used by
+  IntegrationRules::GetSplitRule, and their collections H1Split_FECollection
+  (face and element centers are DOFs) and H1SplitReduced_FECollection (vertex
+  DOFs only; the values at the centers are vertex averages). They support full
+  assembly on the CPU, in serial and parallel, on meshes with a single element
+  geometry.
+
 Meshing improvements
 --------------------
 - Fixed the essential DOFs on interior boundaries of 2D non-conforming meshes
