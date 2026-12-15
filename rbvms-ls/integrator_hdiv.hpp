@@ -26,8 +26,8 @@ namespace RBVMS_HDiv
 {
 
 /** Density and viscosity of the two fluids. The level set is positive in
-    fluid 1 and negative in fluid 0; the properties are blended with the
-    smoothed Heaviside function of the level set (see Heaviside). */
+    fluid 1 and negative in fluid 0. By default, the properties are blended
+    with the smoothed Heaviside function of the level set (see Heaviside). */
 class FluidProperties
 {
 public:
@@ -40,6 +40,10 @@ public:
    /// Dynamic viscosity of fluid 1 (default: water at 20C)
    real_t mu1 = 1.00e-3;
 
+   /** Sharp interface: take the properties from the sign of the level set (zero
+       counts as positive), without smoothing. RhoDeriv() is then zero. */
+   bool sharp = false;
+
    /// Density for the level set value @a phi
    real_t Rho(real_t phi, Vector &grad_phi, DenseMatrix &Gij) const;
 
@@ -49,6 +53,16 @@ public:
    /// Derivative of the density with respect to the level set value
    real_t RhoDeriv(real_t phi, Vector &grad_phi, DenseMatrix &Gij) const;
 };
+
+/** Order of a split or cut integration rule for the velocity order @a p. The
+    standard (tensor) rule of order 2p+2 is exact for the velocity mass
+    integrand, of degree 2p+2 in one direction and 2p in the others. Split and
+    cut rules are made of simplex rules, exact up to a total degree, so they
+    need order 2dp+2, with d the dimension of the geometry. */
+int GetSplitRuleOrder(Geometry::Type geom, int p);
+
+/// Standard or split integration rule for the velocity order @a p
+const IntegrationRule &GetRule(Geometry::Type geom, int p, bool split);
 
 /** Residual-based variational multiscale integrator for incompressible
     two-fluid flow with a convected level set, for an H(div) velocity.
@@ -60,7 +74,7 @@ public:
     equation is plain Galerkin (no PSPG). */
 class RBVMSIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
-private:
+protected:
    /// Physical coefficients
    VectorCoefficient &c_force;
    const FluidProperties &fluid;
@@ -85,25 +99,64 @@ private:
    /// Values at the integration point
    Vector u, dudt, f, acc, grad_p, grad_phi, res_m, up;
    DenseMatrix grad_u, flux;
+   real_t div_u;
 
    /// Shape function data
    Vector div_shu, sh_p, sh_phi, ushg_phi, test_phi, acc_shu, gphi_shu;
-   DenseMatrix shu, ugshu, shg_p, shg_phi;
+   DenseMatrix shu, ugshu, dup, shg_p, shg_phi;
    DenseTensor dshu;
 
-   /// Compute the shape functions and the fields at the integration point
-   void EvalFields(const Array<const FiniteElement *> &el,
-                   ElementTransformation &Tr,
-                   const Array<const Vector *> &elsol,
-                   const Array<const Vector *> &elrate,
-                   real_t &p, real_t &phi, real_t &dphidt);
+   /// Check the element and size the shape function data
+   void InitElement(const Array<const FiniteElement *> &el,
+                    const ElementTransformation &Tr);
 
-   /// Compute RBVMS stabilisation parameters
-   void GetTau(real_t &tau_m, real_t &tau_c, real_t &tau_ls,
-               real_t rho, real_t mu) const;
+   /// Compute the metric tensor, the velocity and its shape functions
+   void EvalVelocity(const Array<const FiniteElement *> &el,
+                     ElementTransformation &Tr,
+                     const Array<const Vector *> &elsol);
+
+   /** Compute the other fields and shape functions of the momentum and
+       continuity equations. Call EvalVelocity() first. */
+   void EvalFlow(const Array<const FiniteElement *> &el,
+                 ElementTransformation &Tr,
+                 const Array<const Vector *> &elsol,
+                 const Array<const Vector *> &elrate,
+                 real_t &p);
+
+   /** Compute the fields and shape functions of the level set equation. Call
+       EvalVelocity() first. */
+   void EvalLevelSet(const Array<const FiniteElement *> &el,
+                     ElementTransformation &Tr,
+                     const Array<const Vector *> &elsol,
+                     const Array<const Vector *> &elrate,
+                     real_t &phi, real_t &dphidt);
+
+   /** Temporal and convective part of the stabilisation parameters, which is
+       the inverse of the level set stabilisation parameter */
+   real_t GetInvTauLS() const;
+
+   /// Compute the stabilisation parameters of the momentum equation
+   void GetTau(real_t &tau_m, real_t &tau_c, real_t rho, real_t mu) const;
 
    /// Compute discontinuity capturing viscosity
    real_t GetKdc() const;
+
+   /** Add the momentum residual at the integration point, with weight @a w and
+       fluid properties @a rho and @a mu */
+   void AddMomentumResidual(real_t w, real_t rho, real_t mu, real_t p,
+                            Vector &elvec_u);
+
+   /// Add the level set residual at the integration point
+   void AddLevelSetResidual(real_t w, real_t dphidt, Vector &elvec_phi);
+
+   /** Add the momentum and continuity rows of the Jacobian at the integration
+       point, without the derivative with respect to the level set */
+   void AddFlowGrad(real_t w, real_t rho, real_t mu,
+                    const Array2D<DenseMatrix *> &elmats);
+
+   /// Add the level set row of the Jacobian at the integration point
+   void AddLevelSetGrad(real_t w, real_t dphidt,
+                        const Array2D<DenseMatrix *> &elmats);
 
 public:
    /// Constructor
@@ -153,7 +206,7 @@ public:
     strongly imposed normal velocity (its initial value). */
 class WeakBCIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
-private:
+protected:
    /// Physical coefficients
    VectorCoefficient &c_sol_u;
    const FluidProperties &fluid;
@@ -180,7 +233,29 @@ private:
    void EvalFields(const Array<const FiniteElement *> &el,
                    FaceElementTransformations &Tr,
                    const Array<const Vector *> &elsol,
-                   real_t &mu, real_t &tau_b);
+                   real_t &mu);
+
+   /// Penalty parameter for the viscosity @a mu
+   real_t GetPenalty(real_t mu) const;
+
+   /** Add the residual at the face point, with weight @a w and viscosity
+       @a mu. It is linear in @a mu. */
+   void AddResidual(real_t w, real_t mu, const Array<const Vector *> &elsol,
+                    FaceElementTransformations &Tr, Vector &elvec_u);
+
+   /// Assemble the residual vectors with the rule @a ir
+   void AssembleVector(const IntegrationRule &ir,
+                       const Array<const FiniteElement *> &el,
+                       FaceElementTransformations &Tr,
+                       const Array<const Vector *> &elsol,
+                       const Array<Vector *> &elvec);
+
+   /// Assemble the gradient matrices with the rule @a ir
+   void AssembleGrad(const IntegrationRule &ir,
+                     const Array<const FiniteElement *> &el,
+                     FaceElementTransformations &Tr,
+                     const Array<const Vector *> &elsol,
+                     const Array2D<DenseMatrix *> &elmats);
 
 public:
    /// Constructor
