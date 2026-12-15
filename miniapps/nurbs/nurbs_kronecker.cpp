@@ -9,6 +9,7 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
+#include "fem/bilinearform.hpp"
 #include "fem/kronecker_bilinearform.hpp"
 #include "mfem.hpp"
 
@@ -100,7 +101,8 @@ int main(int argc, char *argv[])
    GridFunction x(&fespace);
    x = 0.0;
 
-   KroneckerBilinearForm a(&fespace);
+   BilinearForm a(&fespace);
+   a.SetAssemblyLevel(AssemblyLevel::KRONECKER);
    a.AddDomainIntegrator(new DiffusionIntegrator(one));
    a.Assemble();
 

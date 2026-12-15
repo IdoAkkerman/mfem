@@ -16,7 +16,6 @@
 #include "../general/array.hpp"
 #include "../linalg/densemat.hpp"
 #include "../linalg/kronecker.hpp"
-#include "bilinearform.hpp"
 #include "bilinearform_ext.hpp"
 #include <vector>
 
@@ -26,6 +25,15 @@ namespace mfem
 /// BilinearFormExtension assembling scalar reaction-diffusion / Helmholtz forms
 /// @f$ a(u, v) = c_d (\nabla u, \nabla v) + c_m (u, v) @f$ on an axis-aligned
 /// tensor-product mesh as a sum of KroneckerProductOperator terms.
+///
+/// Typical usage is through BilinearForm::SetAssemblyLevel() with
+/// AssemblyLevel::KRONECKER; assembled 1D factors and DOF mappings can be
+/// inspected via BilinearForm::GetExtension(). Calling
+/// SetAssemblyLevel(AssemblyLevel::KRONECKER) promotes the default
+/// DiagonalPolicy::DIAG_KEEP to DiagonalPolicy::DIAG_ONE while preserving a
+/// pre-configured DiagonalPolicy::DIAG_ZERO. FormSystemMatrix() supports
+/// DiagonalPolicy::DIAG_ONE and DiagonalPolicy::DIAG_ZERO; FormLinearSystem()
+/// requires DiagonalPolicy::DIAG_ONE.
 ///
 /// Supported finite element spaces (1D/2D/3D, serial, scalar, conforming):
 /// - TensorBasisElement-backed H1_FECollection (uniform order, non-serendipity)
@@ -41,17 +49,16 @@ namespace mfem
 /// Supported domain integrators: unmarked constant-scalar DiffusionIntegrator
 /// and MassIntegrator with default integration rules. When both are present,
 /// the mass term is folded into axis 0 so only @a dim Kronecker products are
-/// evaluated per Mult(). FormSystemMatrix() supports DiagonalPolicy::DIAG_ONE
-/// and DiagonalPolicy::DIAG_ZERO; FormLinearSystem() requires
-/// DiagonalPolicy::DIAG_ONE.
+/// evaluated per Mult().
 ///
 /// Input and output vectors may reside on host or device and are synchronized
 /// through MFEM's memory manager; factor products execute on the host. Under
-/// MFEM_THREAD_SAFE, Mult(), MultTranspose(), AddMult(), AddMultTranspose(),
-/// and AssembleDiagonal() use local host scratch buffers and are safe for
-/// concurrent calls with host-valid vectors on the same instance (assuming
-/// KroneckerProductOperator executes purely on host without touching
-/// MemoryManager).
+/// MFEM_THREAD_SAFE, x_lex_buf and y_lex_buf are allocated as local host
+/// buffers rather than mutable members. Concurrent calls to Mult(),
+/// MultTranspose(), AddMult(), AddMultTranspose(), and AssembleDiagonal() on
+/// the same instance are only safe under host-only execution
+/// (!Device::IsEnabled()) when KroneckerProductOperator executes without
+/// shared mutable scratch or MemoryManager mutations.
 class KroneckerBilinearFormExtension : public BilinearFormExtension
 {
 protected:
@@ -146,30 +153,6 @@ public:
 
    /// Return the global lexicographic-to-MFEM DOF permutation.
    const Array<int> &GetLexToMFEM() const;
-};
-
-/// BilinearForm specialization using KroneckerBilinearFormExtension for
-/// serial tensor-product Cartesian H1 and single-patch NURBS reaction-diffusion
-/// forms.
-///
-/// Usage mirrors BilinearForm: register DiffusionIntegrator and/or
-/// MassIntegrator domain terms, call Assemble(), then call FormLinearSystem(),
-/// Mult(), and RecoverFEMSolution(). Unlike BilinearForm (which defaults to
-/// DiagonalPolicy::DIAG_KEEP), this constructor sets DiagonalPolicy::DIAG_ONE.
-/// GetAssemblyLevel() reports AssemblyLevel::NONE because no dedicated
-/// AssemblyLevel enumerator is added. Direct calls to SetAssemblyLevel() are
-/// deleted; note that BilinearForm::SetAssemblyLevel() is non-virtual, so
-/// calling it through a base BilinearForm reference will replace the extension.
-class KroneckerBilinearForm : public BilinearForm
-{
-public:
-   /// Construct a Kronecker-assembled bilinear form on FE space @a f.
-   explicit KroneckerBilinearForm(FiniteElementSpace *f);
-
-   void SetAssemblyLevel(AssemblyLevel assembly_level) = delete;
-
-   /// Access the underlying KroneckerBilinearFormExtension.
-   const KroneckerBilinearFormExtension &GetKroneckerExtension() const;
 };
 
 } // namespace mfem

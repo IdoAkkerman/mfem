@@ -50,6 +50,9 @@ enum class AssemblyLevel
    /// "Matrix-free" form that computes all of its action on-the-fly without any
    /// substantial storage.
    NONE,
+   /// Kronecker-product form for serial scalar tensor-product diffusion and
+   /// mass forms on axis-aligned Cartesian H1 or single-patch NURBS meshes.
+   KRONECKER,
 };
 
 
@@ -190,6 +193,7 @@ public:
        - AssemblyLevel::PARTIAL
        - AssemblyLevel::ELEMENT
        - AssemblyLevel::NONE
+       - AssemblyLevel::KRONECKER
 
        If used, this method must be called before assembly. */
    void SetAssemblyLevel(AssemblyLevel assembly_level);
@@ -211,6 +215,15 @@ public:
 
    /// Returns the assembly level
    AssemblyLevel GetAssemblyLevel() const { return assembly; }
+
+   /// Return a non-owning pointer to the underlying BilinearFormExtension,
+   /// or nullptr if none is set (e.g. AssemblyLevel::LEGACY).
+   BilinearFormExtension *GetExtension() { return ext.get(); }
+
+   /// Return a non-owning const pointer to the underlying
+   /// BilinearFormExtension, or nullptr if none is set
+   /// (e.g. AssemblyLevel::LEGACY).
+   const BilinearFormExtension *GetExtension() const { return ext.get(); }
 
    Hybridization *GetHybridization() const { return hybridization.get(); }
 

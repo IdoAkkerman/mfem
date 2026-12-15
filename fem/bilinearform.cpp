@@ -12,6 +12,7 @@
 // Implementation of class BilinearForm
 
 #include "fem.hpp"
+#include "kronecker_bilinearform.hpp"
 #include "../general/device.hpp"
 #include "../mesh/nurbs.hpp"
 #include <cmath>
@@ -129,6 +130,14 @@ void BilinearForm::SetAssemblyLevel(AssemblyLevel assembly_level)
          break;
       case AssemblyLevel::NONE:
          ext.reset(new MFBilinearFormExtension(this));
+         break;
+      case AssemblyLevel::KRONECKER:
+         ext = std::make_unique<KroneckerBilinearFormExtension>(this);
+         if (diag_policy == DIAG_KEEP)
+         {
+            SetDiagonalPolicy(DIAG_ONE);
+         }
+         assembly = assembly_level;
          break;
       default:
          MFEM_ABORT("BilinearForm: unknown assembly level");

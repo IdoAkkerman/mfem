@@ -14,6 +14,7 @@
 #include "../linalg/operator.hpp"
 #include "../mesh/mesh.hpp"
 #include "../mesh/nurbs.hpp"
+#include "bilinearform.hpp"
 #include "bilininteg.hpp"
 #include "coefficient.hpp"
 #include "eltrans.hpp"
@@ -28,7 +29,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <memory>
 #include <typeinfo>
 #include <vector>
 
@@ -102,17 +102,17 @@ struct TensorLayout
 {
    int dim = 0;
    bool is_nurbs = false;
-   Array<int> p_1d;                          // Polynomial degree per axis.
-   Array<int> n_1d;                          // Global 1D DOF count per axis.
-   std::vector<std::vector<int>> slice_elem; // 1D element slice per axis.
-   std::vector<std::vector<int>> dof_start;  // Starting 1D DOF [elem][axis].
+   Array<int> p_1d;         // Polynomial degree per axis.
+   Array<int> n_1d;         // Global 1D DOF count per axis.
+   Array<int> slice_elem[3]; // 1D element slice per axis.
+   Array2D<int> dof_start;  // Starting 1D DOF (elem, axis).
 };
 
 // Verify uniqueness of cell (e_idx[0..dim-1]) and record it in 1D slices.
 void RecordCellInLayout(const int e,
                         const int e_idx[3],
                         const Array<int> &ne_1d,
-                        std::vector<bool> &visited,
+                        Array<bool> &visited,
                         TensorLayout &layout)
 {
    const int dim = layout.dim;
@@ -123,9 +123,9 @@ void RecordCellInLayout(const int e,
       flat_cell += e_idx[d] * stride;
       stride *= ne_1d[d];
    }
-   MFEM_VERIFY(!visited[static_cast<std::size_t>(flat_cell)],
+   MFEM_VERIFY(!visited[flat_cell],
                "Duplicate tensor-product grid cell detected.");
-   visited[static_cast<std::size_t>(flat_cell)] = true;
+   visited[flat_cell] = true;
 
    for (int d = 0; d < dim; ++d)
    {
@@ -140,8 +140,7 @@ void RecordCellInLayout(const int e,
       }
       if (on_slice)
       {
-         auto &slice_d = layout.slice_elem[static_cast<std::size_t>(d)];
-         slice_d[static_cast<std::size_t>(e_idx[d])] = e;
+         layout.slice_elem[d][e_idx[d]] = e;
       }
    }
 }
@@ -151,7 +150,8 @@ void RecordCellInLayout(const int e,
 bool VerifyBijectionAndIdentity(const Array<int> &lex_to_mfem,
                                 const int total_dofs)
 {
-   std::vector<bool> seen(static_cast<std::size_t>(total_dofs), false);
+   Array<bool> seen(total_dofs);
+   seen = false;
    bool is_identity = true;
    const int *perm = lex_to_mfem.HostRead();
    for (int i = 0; i < total_dofs; ++i)
@@ -159,10 +159,10 @@ bool VerifyBijectionAndIdentity(const Array<int> &lex_to_mfem,
       const int dof = perm[i];
       MFEM_VERIFY(dof >= 0 && dof < total_dofs,
                   "Incomplete tensor-product DOF mapping.");
-      MFEM_VERIFY(!seen[static_cast<std::size_t>(dof)],
+      MFEM_VERIFY(!seen[dof],
                   "Duplicate DOF in tensor-product mapping (periodic or "
                   "non-tensor topology is not supported).");
-      seen[static_cast<std::size_t>(dof)] = true;
+      seen[dof] = true;
       if (dof != i)
       {
          is_identity = false;
@@ -201,20 +201,22 @@ void BuildLexToMFEM(const Mesh &mesh,
       MFEM_VERIFY(edofs.Size() == local_ndof,
                   "Element DOF count does not match tensor-product order.");
 
-      const Array<int> *dof_map_ptr = nullptr;
+      const int *dof_map = nullptr;
       if (!layout.is_nurbs)
       {
          const auto *tbe =
             dynamic_cast<const TensorBasisElement *>(fes.GetFE(e));
          MFEM_VERIFY(tbe != nullptr,
                      "H1 element is not a TensorBasisElement.");
-         if (tbe->GetDofMap().Size() > 0)
+         const Array<int> &dm = tbe->GetDofMap();
+         if (dm.Size() > 0)
          {
-            dof_map_ptr = &tbe->GetDofMap();
+            MFEM_VERIFY(dm.Size() == local_ndof,
+                        "TensorBasisElement DOF map size mismatch.");
+            dof_map = dm.HostRead();
          }
       }
 
-      const auto &start = layout.dof_start[static_cast<std::size_t>(e)];
       for (int l_lex = 0; l_lex < local_ndof; ++l_lex)
       {
          int tmp = l_lex;
@@ -225,15 +227,14 @@ void BuildLexToMFEM(const Mesh &mesh,
             const int nd_loc = nloc_1d[d];
             const int l_d = tmp % nd_loc;
             tmp /= nd_loc;
-            const int g_d = start[static_cast<std::size_t>(d)] + l_d;
+            const int g_d = layout.dof_start(e, d) + l_d;
             MFEM_VERIFY(g_d >= 0 && g_d < layout.n_1d[d],
                         "1D DOF index out of range in tensor-product map.");
             g_lex += g_d * stride;
             stride *= layout.n_1d[d];
          }
 
-         const int local =
-            (dof_map_ptr != nullptr) ? (*dof_map_ptr)[l_lex] : l_lex;
+         const int local = (dof_map != nullptr) ? dof_map[l_lex] : l_lex;
          const int dof = edofs[local];
          MFEM_VERIFY(dof >= 0 && dof < total_dofs,
                      "Invalid or signed DOF index in tensor-product map.");
@@ -277,8 +278,9 @@ void ExtractH1Layout(const Mesh &mesh,
 
    // Mark active vertices referenced by elements so orphan mesh vertices
    // cannot pollute the Cartesian grid coordinates.
-   std::vector<bool> used_vert(static_cast<std::size_t>(nv_total), false);
-   std::size_t num_used_verts = 0;
+   Array<bool> used_vert(nv_total);
+   used_vert = false;
+   int num_used_verts = 0;
    Array<int> verts;
    for (int e = 0; e < ne_total; ++e)
    {
@@ -290,52 +292,51 @@ void ExtractH1Layout(const Mesh &mesh,
       {
          const int v = verts[j];
          MFEM_VERIFY(v >= 0 && v < nv_total, "Invalid element vertex index.");
-         if (!used_vert[static_cast<std::size_t>(v)])
+         if (!used_vert[v])
          {
-            used_vert[static_cast<std::size_t>(v)] = true;
+            used_vert[v] = true;
             ++num_used_verts;
          }
       }
    }
 
    const real_t base_tol = BaseTol();
-   std::vector<std::vector<real_t>> grid_coords(static_cast<std::size_t>(dim));
+   Array<real_t> grid_coords[3];
    real_t tol[3] = {real_t(0), real_t(0), real_t(0)};
    Array<int> ne_1d(dim);
-   std::vector<real_t> vals;
-   vals.reserve(num_used_verts);
+   Array<real_t> vals;
+   vals.Reserve(num_used_verts);
 
    for (int d = 0; d < dim; ++d)
    {
-      vals.clear();
+      vals.SetSize(0);
       for (int v = 0; v < nv_total; ++v)
       {
-         if (used_vert[static_cast<std::size_t>(v)])
+         if (used_vert[v])
          {
-            vals.push_back(mesh.GetVertex(v)[d]);
+            vals.Append(mesh.GetVertex(v)[d]);
          }
       }
-      std::sort(vals.begin(), vals.end());
-      const real_t span = vals.back() - vals.front();
+      vals.Sort();
+      const real_t span = vals.Last() - vals[0];
       MFEM_VERIFY(span > real_t(0),
                   "Degenerate zero-span Cartesian axis in Kronecker assembly.");
       const real_t coord_scale =
-         std::max(span,
-                  std::max(std::abs(vals.front()), std::abs(vals.back())));
+         std::max(span, std::max(std::abs(vals[0]), std::abs(vals.Last())));
       tol[d] = base_tol * coord_scale;
 
-      auto &gc = grid_coords[static_cast<std::size_t>(d)];
-      gc.push_back(vals.front());
-      for (std::size_t i = 1; i < vals.size(); ++i)
+      Array<real_t> &gc = grid_coords[d];
+      gc.Append(vals[0]);
+      for (int i = 1; i < vals.Size(); ++i)
       {
-         if (vals[i] - gc.back() > tol[d])
+         if (vals[i] - gc.Last() > tol[d])
          {
-            gc.push_back(vals[i]);
+            gc.Append(vals[i]);
          }
       }
-      MFEM_VERIFY(gc.size() >= 2,
+      MFEM_VERIFY(gc.Size() >= 2,
                   "Degenerate Cartesian mesh axis in Kronecker assembly.");
-      ne_1d[d] = static_cast<int>(gc.size()) - 1;
+      ne_1d[d] = gc.Size() - 1;
    }
 
    MFEM_VERIFY(CheckedIntProduct(ne_1d) == ne_total,
@@ -346,20 +347,20 @@ void ExtractH1Layout(const Mesh &mesh,
    layout.p_1d.SetSize(dim);
    layout.p_1d = order;
    layout.n_1d.SetSize(dim);
-   layout.slice_elem.resize(static_cast<std::size_t>(dim));
    for (int d = 0; d < dim; ++d)
    {
       const int ned = ne_1d[d];
       MFEM_VERIFY(order <= (std::numeric_limits<int>::max() - 1) / ned,
                   "Integer overflow in 1D H1 DOF count.");
       layout.n_1d[d] = ned * order + 1;
-      layout.slice_elem[static_cast<std::size_t>(d)].assign(
-         static_cast<std::size_t>(ned), -1);
+      layout.slice_elem[d].SetSize(ned);
+      layout.slice_elem[d] = -1;
    }
-   layout.dof_start.assign(static_cast<std::size_t>(ne_total),
-                           std::vector<int>(static_cast<std::size_t>(dim), 0));
+   layout.dof_start.SetSize(ne_total, dim);
+   layout.dof_start = 0;
 
-   std::vector<bool> visited(static_cast<std::size_t>(ne_total), false);
+   Array<bool> visited(ne_total);
+   visited = false;
    for (int e = 0; e < ne_total; ++e)
    {
       mesh.GetElementVertices(e, verts);
@@ -392,22 +393,20 @@ void ExtractH1Layout(const Mesh &mesh,
          }
       }
 
-      auto &e_start = layout.dof_start[static_cast<std::size_t>(e)];
       int e_idx[3] = {0, 0, 0};
       for (int d = 0; d < dim; ++d)
       {
-         const auto &gc = grid_coords[static_cast<std::size_t>(d)];
+         const Array<real_t> &gc = grid_coords[d];
          const real_t t = tol[d];
-         auto it = std::lower_bound(gc.begin(), gc.end(), emin[d] - t);
+         const real_t *it = std::lower_bound(gc.begin(), gc.end(), emin[d] - t);
          MFEM_VERIFY(it != gc.end() && std::abs(*it - emin[d]) <= t,
                      "Element corner does not match Cartesian grid.");
          const int idx = static_cast<int>(it - gc.begin());
-         MFEM_VERIFY(idx + 1 < static_cast<int>(gc.size()) &&
-                     std::abs(gc[static_cast<std::size_t>(idx + 1)] - emax[d])
-                     <= t,
+         MFEM_VERIFY(idx + 1 < gc.Size() &&
+                     std::abs(gc[idx + 1] - emax[d]) <= t,
                      "Element does not span a single Cartesian grid cell.");
          e_idx[d] = idx;
-         e_start[static_cast<std::size_t>(d)] = idx * order;
+         layout.dof_start(e, d) = idx * order;
       }
       RecordCellInLayout(e, e_idx, ne_1d, visited, layout);
    }
@@ -473,9 +472,13 @@ void ExtractSinglePatchNURBSLayout(const Mesh &mesh,
    MFEM_VERIFY(CheckedIntProduct(ne_1d) == ne_total,
                "NURBS element count does not match single-patch knot spans.");
 
-   layout.dof_start.assign(static_cast<std::size_t>(ne_total),
-                           std::vector<int>(static_cast<std::size_t>(dim), 0));
-   std::vector<std::vector<int>> active_spans(static_cast<std::size_t>(dim));
+   layout.dof_start.SetSize(ne_total, dim);
+   layout.dof_start = 0;
+   Array<int> active_spans[3];
+   for (int d = 0; d < dim; ++d)
+   {
+      active_spans[d].Reserve(ne_total);
+   }
    for (int e = 0; e < ne_total; ++e)
    {
       const auto *nfe = dynamic_cast<const NURBSFiniteElement *>(fes.GetFE(e));
@@ -488,7 +491,6 @@ void ExtractSinglePatchNURBSLayout(const Mesh &mesh,
       MFEM_VERIFY(nfe->KnotVectors().Size() == dim,
                   "Inconsistent NURBS element dimension.");
       const int *ijk = nfe->GetIJK();
-      auto &e_start = layout.dof_start[static_cast<std::size_t>(e)];
       for (int d = 0; d < dim; ++d)
       {
          MFEM_VERIFY(nfe->KnotVectors()[d] == kv[d],
@@ -498,40 +500,32 @@ void ExtractSinglePatchNURBSLayout(const Mesh &mesh,
          const int dof0 = ijk[d];
          MFEM_VERIFY(dof0 >= 0 && dof0 <= layout.n_1d[d] - 1 - layout.p_1d[d],
                      "NURBS starting DOF index out of range.");
-         e_start[static_cast<std::size_t>(d)] = dof0;
-         active_spans[static_cast<std::size_t>(d)].push_back(dof0);
+         layout.dof_start(e, d) = dof0;
+         active_spans[d].Append(dof0);
       }
    }
 
    for (int d = 0; d < dim; ++d)
    {
-      auto &sp = active_spans[static_cast<std::size_t>(d)];
-      std::sort(sp.begin(), sp.end());
-      sp.erase(std::unique(sp.begin(), sp.end()), sp.end());
-      MFEM_VERIFY(static_cast<int>(sp.size()) == ne_1d[d],
+      active_spans[d].Sort();
+      active_spans[d].Unique();
+      MFEM_VERIFY(active_spans[d].Size() == ne_1d[d],
                   "NURBS active knot spans do not match KnotVector::GetNE().");
+      layout.slice_elem[d].SetSize(ne_1d[d]);
+      layout.slice_elem[d] = -1;
    }
 
-   layout.slice_elem.resize(static_cast<std::size_t>(dim));
-   for (int d = 0; d < dim; ++d)
-   {
-      layout.slice_elem[static_cast<std::size_t>(d)].assign(
-         static_cast<std::size_t>(ne_1d[d]), -1);
-   }
-
-   std::vector<bool> visited(static_cast<std::size_t>(ne_total), false);
+   Array<bool> visited(ne_total);
+   visited = false;
    for (int e = 0; e < ne_total; ++e)
    {
-      const auto &e_start = layout.dof_start[static_cast<std::size_t>(e)];
       int e_idx[3] = {0, 0, 0};
       for (int d = 0; d < dim; ++d)
       {
-         const auto &sp = active_spans[static_cast<std::size_t>(d)];
-         const int dof0 = e_start[static_cast<std::size_t>(d)];
-         auto it = std::lower_bound(sp.begin(), sp.end(), dof0);
-         MFEM_VERIFY(it != sp.end() && *it == dof0,
-                     "Inconsistent NURBS element knot span.");
-         e_idx[d] = static_cast<int>(it - sp.begin());
+         const int dof0 = layout.dof_start(e, d);
+         const int idx = active_spans[d].FindSorted(dof0);
+         MFEM_VERIFY(idx >= 0, "Inconsistent NURBS element knot span.");
+         e_idx[d] = idx;
       }
       RecordCellInLayout(e, e_idx, ne_1d, visited, layout);
    }
@@ -581,7 +575,7 @@ void ValidateNURBSGeometry(const Mesh &mesh)
    {
       const int nd = geo_layout.n_1d[d];
       MFEM_VERIFY(nd >= 2, "Degenerate NURBS control net along axis.");
-      std::vector<real_t> p_ref(static_cast<std::size_t>(nd));
+      Array<real_t> p_ref(nd);
       real_t p_min = std::numeric_limits<real_t>::max();
       real_t p_max = std::numeric_limits<real_t>::lowest();
       for (int id = 0; id < nd; ++id)
@@ -589,7 +583,7 @@ void ValidateNURBSGeometry(const Mesh &mesh)
          const int lex_idx = id * stride[d];
          const int vdof = nodes_fes->DofToVDof(geo_perm[lex_idx], d);
          const real_t val = node_data[vdof];
-         p_ref[static_cast<std::size_t>(id)] = val;
+         p_ref[id] = val;
          p_min = std::min(p_min, val);
          p_max = std::max(p_max, val);
       }
@@ -605,8 +599,7 @@ void ValidateNURBSGeometry(const Mesh &mesh)
       // Require strictly increasing control coordinates (positive orientation).
       for (int id = 1; id < nd; ++id)
       {
-         const real_t diff = p_ref[static_cast<std::size_t>(id)] -
-                             p_ref[static_cast<std::size_t>(id - 1)];
+         const real_t diff = p_ref[id] - p_ref[id - 1];
          MFEM_VERIFY(diff > mono_tol,
                      "NURBS control coordinates along each axis must be "
                      "strictly increasing.");
@@ -617,8 +610,7 @@ void ValidateNURBSGeometry(const Mesh &mesh)
       {
          const int id = (lex_idx / stride[d]) % nd;
          const int vdof = nodes_fes->DofToVDof(geo_perm[lex_idx], d);
-         const real_t diff =
-            std::abs(node_data[vdof] - p_ref[static_cast<std::size_t>(id)]);
+         const real_t diff = std::abs(node_data[vdof] - p_ref[id]);
          MFEM_VERIFY(diff <= sep_tol,
                      "NURBS geometry is not an axis-aligned separable "
                      "tensor-product patch.");
@@ -659,14 +651,15 @@ void Assemble1DSlice(Mesh &mesh,
 
    Vector shape(local_ndof);
    DenseMatrix dshape(local_ndof, dim);
-   std::vector<real_t> phi_1d(static_cast<std::size_t>(nloc_d));
-   std::vector<real_t> dphi_1d(static_cast<std::size_t>(nloc_d));
-   std::vector<real_t> jdd_q;
+   Array<real_t> phi_1d(nloc_d);
+   Array<real_t> dphi_1d(nloc_d);
+   Array<real_t> jdd_q;
 
    const real_t base_tol = BaseTol();
-   const auto &slice = layout.slice_elem[static_cast<std::size_t>(d)];
-   for (int e : slice)
+   const Array<int> &slice = layout.slice_elem[d];
+   for (int s_idx = 0; s_idx < slice.Size(); ++s_idx)
    {
+      const int e = slice[s_idx];
       MFEM_VERIFY(e >= 0, "Missing element in 1D tensor-product slice.");
       // Pre-evaluate ElementTransformation Jacobians before calling
       // fes.GetFE(e) so shared NURBSFECollection caches cannot mutate Tr.
@@ -678,7 +671,7 @@ void Assemble1DSlice(Mesh &mesh,
       const int q_order = 2 * pd + std::max(0, Tr->OrderW()) + 2;
       const IntegrationRule &ir = IntRules.Get(Geometry::SEGMENT, q_order);
       const int nq = ir.GetNPoints();
-      jdd_q.resize(static_cast<std::size_t>(nq));
+      jdd_q.SetSize(nq);
 
       for (int q = 0; q < nq; ++q)
       {
@@ -705,26 +698,28 @@ void Assemble1DSlice(Mesh &mesh,
                }
             }
          }
-         jdd_q[static_cast<std::size_t>(q)] = J(d, d);
+         jdd_q[q] = J(d, d);
       }
 
       const FiniteElement *fe = fes.GetFE(e);
       MFEM_VERIFY(fe != nullptr, "Invalid FiniteElement.");
 
-      const Array<int> *dof_map_ptr = nullptr;
+      const int *dof_map = nullptr;
       if (!layout.is_nurbs)
       {
          const auto *tbe = dynamic_cast<const TensorBasisElement *>(fe);
          MFEM_VERIFY(tbe != nullptr,
                      "H1 element is not a TensorBasisElement.");
-         if (tbe->GetDofMap().Size() > 0)
+         const Array<int> &dm = tbe->GetDofMap();
+         if (dm.Size() > 0)
          {
-            dof_map_ptr = &tbe->GetDofMap();
+            MFEM_VERIFY(dm.Size() == local_ndof,
+                        "TensorBasisElement DOF map size mismatch.");
+            dof_map = dm.HostRead();
          }
       }
 
-      const auto &e_start = layout.dof_start[static_cast<std::size_t>(e)];
-      const int g_offset = e_start[static_cast<std::size_t>(d)];
+      const int g_offset = layout.dof_start(e, d);
 
       for (int q = 0; q < nq; ++q)
       {
@@ -734,19 +729,18 @@ void Assemble1DSlice(Mesh &mesh,
          fe->CalcShape(ip, shape);
          fe->CalcDShape(ip, dshape);
 
-         std::fill(phi_1d.begin(), phi_1d.end(), real_t(0));
-         std::fill(dphi_1d.begin(), dphi_1d.end(), real_t(0));
+         phi_1d = real_t(0);
+         dphi_1d = real_t(0);
          // Collapse orthogonal axes by partition of unity.
          real_t phi_sum = real_t(0);
          real_t abs_sum = real_t(0);
          for (int l_lex = 0; l_lex < local_ndof; ++l_lex)
          {
             const int l_d = (l_lex / axis_stride) % nloc_d;
-            const int local =
-               (dof_map_ptr != nullptr) ? (*dof_map_ptr)[l_lex] : l_lex;
+            const int local = (dof_map != nullptr) ? dof_map[l_lex] : l_lex;
             const real_t s = shape(local);
-            phi_1d[static_cast<std::size_t>(l_d)] += s;
-            dphi_1d[static_cast<std::size_t>(l_d)] += dshape(local, d);
+            phi_1d[l_d] += s;
+            dphi_1d[l_d] += dshape(local, d);
             phi_sum += s;
             abs_sum += std::abs(s);
          }
@@ -755,20 +749,19 @@ void Assemble1DSlice(Mesh &mesh,
                      "1D Kronecker extraction requires partition-of-unity "
                      "tensor-product basis functions.");
 
-         const real_t jdd = jdd_q[static_cast<std::size_t>(q)];
+         const real_t jdd = jdd_q[q];
          const real_t w_mass = ip1d.weight * jdd;
          const real_t w_stiff = ip1d.weight / jdd;
          for (int a = 0; a < nloc_d; ++a)
          {
             const int ga = g_offset + a;
-            const real_t w_pa = w_mass * phi_1d[static_cast<std::size_t>(a)];
-            const real_t w_dpa =
-               w_stiff * dphi_1d[static_cast<std::size_t>(a)];
+            const real_t w_pa = w_mass * phi_1d[a];
+            const real_t w_dpa = w_stiff * dphi_1d[a];
             for (int b = a; b < nloc_d; ++b)
             {
                const int gb = g_offset + b;
-               M_lex(ga, gb) += w_pa * phi_1d[static_cast<std::size_t>(b)];
-               K_lex(ga, gb) += w_dpa * dphi_1d[static_cast<std::size_t>(b)];
+               M_lex(ga, gb) += w_pa * phi_1d[b];
+               K_lex(ga, gb) += w_dpa * dphi_1d[b];
             }
          }
       }
@@ -1033,21 +1026,21 @@ void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag) const
       return;
    }
 
-   // Pre-extract 1D matrix diagonals to keep the O(N) loop cache-friendly.
-   std::vector<std::vector<real_t>> m_diag(static_cast<std::size_t>(dim));
-   std::vector<std::vector<real_t>> k_diag(static_cast<std::size_t>(dim));
+   // Pre-extract 1D diagonals into host-only scratch outside MemoryManager.
+   std::vector<real_t> m_diag[3];
+   std::vector<real_t> k_diag[3];
    int n_1d[3] = {1, 1, 1};
    for (int d = 0; d < dim; ++d)
    {
       const std::size_t ds = static_cast<std::size_t>(d);
       const int nd = M_1d[ds].Height();
       n_1d[d] = nd;
-      m_diag[ds].resize(static_cast<std::size_t>(nd));
-      k_diag[ds].resize(static_cast<std::size_t>(nd));
+      m_diag[d].resize(static_cast<std::size_t>(nd));
+      k_diag[d].resize(static_cast<std::size_t>(nd));
       for (int j = 0; j < nd; ++j)
       {
-         m_diag[ds][static_cast<std::size_t>(j)] = M_1d[ds](j, j);
-         k_diag[ds][static_cast<std::size_t>(j)] = K_1d[ds](j, j);
+         m_diag[d][static_cast<std::size_t>(j)] = M_1d[ds](j, j);
+         k_diag[d][static_cast<std::size_t>(j)] = K_1d[ds](j, j);
       }
    }
 
@@ -1076,9 +1069,7 @@ void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag) const
                   real_t prod = real_t(1);
                   for (int d = 0; d < dim; ++d)
                   {
-                     const std::size_t ds = static_cast<std::size_t>(d);
-                     prod *= (d == k) ? k_diag[ds][idx[d]]
-                             : m_diag[ds][idx[d]];
+                     prod *= (d == k) ? k_diag[d][idx[d]] : m_diag[d][idx[d]];
                   }
                   diff_sum += prod;
                }
@@ -1089,7 +1080,7 @@ void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag) const
                real_t mass_prod = real_t(1);
                for (int d = 0; d < dim; ++d)
                {
-                  mass_prod *= m_diag[static_cast<std::size_t>(d)][idx[d]];
+                  mass_prod *= m_diag[d][idx[d]];
                }
                val += mass_coeff * mass_prod;
             }
@@ -1183,12 +1174,14 @@ void KroneckerBilinearFormExtension::MultImpl(const Vector &x,
    }
 #endif
 
+   // Always synchronize x to host before entering host Kronecker kernels,
+   // including the identity-permutation path.
+   const real_t *x_ptr = x.HostRead();
    Vector x_lex_view;
    const Vector *x_in = &x;
    const int *perm = nullptr;
    if (!identity_perm)
    {
-      const real_t *x_ptr = x.HostRead();
       perm = lex_to_mfem.HostRead();
       for (int i = 0; i < height; ++i)
       {
@@ -1351,24 +1344,6 @@ const Array<int> &KroneckerBilinearFormExtension::GetLexToMFEM() const
                "KroneckerBilinearFormExtension::Assemble() must be called "
                "before GetLexToMFEM().");
    return lex_to_mfem;
-}
-
-KroneckerBilinearForm::KroneckerBilinearForm(FiniteElementSpace *f)
-   : BilinearForm(f)
-{
-   assembly = AssemblyLevel::NONE;
-   SetDiagonalPolicy(DIAG_ONE);
-   ext = std::make_unique<KroneckerBilinearFormExtension>(this);
-}
-
-const KroneckerBilinearFormExtension &
-KroneckerBilinearForm::GetKroneckerExtension() const
-{
-   const auto *kext =
-      dynamic_cast<const KroneckerBilinearFormExtension *>(ext.get());
-   MFEM_VERIFY(kext != nullptr,
-               "KroneckerBilinearForm extension has been replaced.");
-   return *kext;
 }
 
 } // namespace mfem
