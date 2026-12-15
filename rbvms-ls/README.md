@@ -218,13 +218,13 @@ Lid driven cavity, single fluid, Re = 100:
 `rbvms-ls-hdiv-sharp` is `rbvms-ls-hdiv-split` without a smoothed interface.
 The density and viscosity follow the sign of the level set at each quadrature
 point. Elements cut by the interface use `LinearCutIntRules`, which have no
-points on the interface, so the jump of the properties is integrated exactly.
+points on the interface and follow the jump of the properties.
 All other elements use the standard rule, and the level set equation uses
 `IntRules.GetSplitRule()`. All dofs stay active in both fluids.
 
-- The level set is not redistanced. Its volume is computed exactly from the cut
-  rules. After each step a constant shift of the level set restores the initial
-  volume; `--no-volume-correction` switches this off.
+- The level set is not redistanced. Its volume is computed from the cut rules,
+  exactly for affine elements. After each step a constant shift of the level
+  set restores the initial volume; `--no-volume-correction` switches this off.
 - The derivative of the momentum residual with respect to the level set is an
   integral over the interface of the jump of the residual, divided by the norm
   of the level set gradient. `--no-interface-jacobian` leaves it out of the
@@ -235,11 +235,16 @@ All other elements use the standard rule, and the level set equation uses
 
 Each step writes to `output_000000.dat` the volume after the flow update and
 after the correction, the shift, the L2 norm of div u, the Newton and FGMRES
-iteration counts, the number of cut rules built and the time spent on them
-(both since the start), and the time of the solve.
+iteration counts, the number of element cut rules built and the time spent on
+them (both since the start, without boundary faces), and the time of the solve
+of this step.
 
-Dambreak, with the same options as `rbvms-ls-hdiv` above:
+The dambreak needs a smaller time step than `rbvms-ls-hdiv`. With `-dt 0.01`
+Newton diverges when the water hits the wall (t = 0.33 on this mesh); with
+`-dt 0.005` it converges.
+
+Dambreak:
 ```
  rbvms-ls-hdiv-sharp -m ../../data/square-nurbs.mesh -r 4 -o 1 \
--l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 -nsk0 1
+-l dambreak.so --slip-bdr 1 -s 45 -dt 0.005 -tf 0.4 -dtv 0.1 -nsk0 1
 ```

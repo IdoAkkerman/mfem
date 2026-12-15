@@ -18,16 +18,15 @@
 //
 // This is a version of rbvms-ls-hdiv-split without a smoothed interface:
 //  - The density and viscosity follow the sign of the level set. The elements
-//    cut by the interface use LinearCutIntRules (both parts), so the jump is
-//    integrated exactly; the other elements use the standard rule. The level
-//    set equation uses IntRules.GetSplitRule(). All dofs stay active in both
-//    fluids.
+//    cut by the interface use LinearCutIntRules (both parts), which follow the
+//    jump; the other elements use the standard rule. The level set equation
+//    uses IntRules.GetSplitRule(). All dofs stay active in both fluids.
 //  - The Jacobian includes the derivative of the momentum residual with respect
 //    to the level set, an integral over the interface (switch off with
 //    --no-interface-jacobian).
-//  - The level set is not redistanced. The volume is computed exactly from the
-//    cut rules. It is corrected with a constant shift of the level set (switch
-//    off with --no-volume-correction).
+//  - The level set is not redistanced. The volume is computed from the cut
+//    rules, exactly for affine elements. It is corrected with a constant shift
+//    of the level set (switch off with --no-volume-correction).
 // Everything else is as in rbvms-ls-hdiv-split:
 //  - No PSPG: the continuity equation is plain Galerkin.
 //  - The normal velocity is imposed strongly on all boundaries; it keeps its

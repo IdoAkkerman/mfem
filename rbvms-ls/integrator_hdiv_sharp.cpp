@@ -103,7 +103,11 @@ const IntegrationRule &SharpRBVMSIntegrator::GetFlowRule(
 {
    const Geometry::Type geom = el[0]->GetGeomType();
    const int p = el[0]->GetOrder();
-   if (!CutRules::IsCut(phi)) { return GetRule(geom, p, false); }
+   if (!CutRules::IsCut(phi))
+   {
+      cut_rules.Remove(Tr);
+      return GetRule(geom, p, false);
+   }
    return cut_rules.GetVolumeRule(Tr, *el[2], phi, GetSplitRuleOrder(geom, p));
 }
 
@@ -207,8 +211,10 @@ void SharpRBVMSIntegrator::AssembleElementGrad(
          EvalVelocity(el, Tr, elsol);
          EvalFlow(el, Tr, elsol, elrate, p);
          EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-         const real_t w = ip.weight * weights(i) * Tr.Weight() /
-                          grad_phi.Norml2();
+         const real_t grad_norm = grad_phi.Norml2();
+         // Level set zero on a whole sub-simplex: no derivative on this side
+         if (grad_norm == 0.0) { continue; }
+         const real_t w = ip.weight * weights(i) * Tr.Weight() / grad_norm;
          jump = 0.0;
          AddMomentumResidual(w, fluid.rho1, fluid.mu1, p, jump);
          AddMomentumResidual(-w, fluid.rho0, fluid.mu0, p, jump);
@@ -246,7 +252,11 @@ const IntegrationRule &SharpWeakBCIntegrator::GetFaceRule(
 {
    const Geometry::Type geom = Tr.GetGeometryType();
    const int p = el[0]->GetOrder();
-   if (!CutRules::IsCut(phi)) { return GetRule(geom, p, false); }
+   if (!CutRules::IsCut(phi))
+   {
+      cut_rules.Remove(Tr);
+      return GetRule(geom, p, false);
+   }
    return cut_rules.GetVolumeRule(Tr, *el[2], phi, GetSplitRuleOrder(geom, p),
                                   &Tr.Loc1);
 }
@@ -294,8 +304,9 @@ void SharpWeakBCIntegrator::AssembleFaceGrad(
       // The derivative of the cut position along the face needs the gradient
       // of the level set along the face only
       grad_phi.Add(-(grad_phi*nor), nor);
-      const real_t w = ip.weight * weights(i) * Tr.Weight() /
-                       grad_phi.Norml2();
+      const real_t grad_norm = grad_phi.Norml2();
+      if (grad_norm == 0.0) { continue; } // as in SharpRBVMSIntegrator
+      const real_t w = ip.weight * weights(i) * Tr.Weight() / grad_norm;
       jump = 0.0;
       AddResidual(w, fluid.mu1 - fluid.mu0, elsol, Tr, jump);
       AddMult_a_VWt(dt, jump, sh_phi, *elmats(0,2));
@@ -343,13 +354,14 @@ real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
    real_t a = 0.0, fa = error(a);
    if (std::abs(fa) <= tol) { return 0.0; }
 
-   // Bracket the shift [a,b]
+   // Bracket the shift [a,b]. After 11 doublings |b| exceeds the largest level
+   // set value, so the volume is zero or the whole domain.
    real_t step = (fa > 0.0 ? -1e-3 : 1e-3)*phi.Normlinf();
    real_t b = step, fb = error(b);
-   int it = 0;
-   while (fa*fb > 0.0)
+   int num_doubled = 0;
+   while (fa*fb > 0.0 && std::abs(fb) > tol)
    {
-      MFEM_VERIFY(it++ < max_iter, "No shift found for volume " << volume);
+      MFEM_VERIFY(num_doubled++ < 11, "No shift found for volume " << volume);
       a = b; fa = fb;
       step *= 2.0;
       b += step;
@@ -359,7 +371,7 @@ real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
    // Illinois iteration: regula falsi, with the function value halved at an
    // end point that is kept twice in a row
    real_t c = b, fc = fb;
-   for (it = 0; it < max_iter && std::abs(fc) > tol; it++)
+   for (int it = 0; it < max_iter && std::abs(fc) > tol; it++)
    {
       c = (a*fb - b*fa)/(fb - fa);
       fc = error(c);

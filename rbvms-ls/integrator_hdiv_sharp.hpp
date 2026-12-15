@@ -18,8 +18,8 @@
 
     The density and viscosity follow the sign of the level set
     (FluidProperties::sharp), so they jump at the interface. The elements cut
-    by the interface use LinearCutIntRules, which have no points on the
-    interface and follow the jump. All dofs stay active in both fluids
+    by the interface use LinearCutIntRules, whose volume rules have no points on
+    the interface and follow the jump. All dofs stay active in both fluids
     (one-fluid formulation). */
 namespace RBVMS_HDiv
 {
@@ -62,6 +62,9 @@ public:
                                          Vector &weights,
                                          IntegrationPointTransformation *loc
                                          = nullptr);
+
+   /// Free the rules of @a Tr, if any, when it is no longer cut
+   void Remove(const ElementTransformation &Tr) { entries.erase(Tr.ElementNo); }
 
    /// Reuse the rules while the level set is unchanged (default), or not
    void UseCache(bool use) { use_cache = use; }
@@ -119,7 +122,7 @@ private:
 
     The flow terms use the cut rules in cut elements, and the standard rule in
     all others. The level set terms do not depend on the fluid properties and
-    always use IntegrationRules::GetSplitRule().
+    always use IntegrationRules::GetSplitRule(). UseSplitRule() has no effect.
 
     The derivative of the momentum residual with respect to the level set is
     concentrated on the interface. For a residual integrand F_1 in fluid 1 and
@@ -167,7 +170,10 @@ public:
 /** WeakBCIntegrator with a sharp interface: the boundary faces of cut elements
     use the cut rule of the face, all others the standard rule. The Jacobian has
     the same interface term as SharpRBVMSIntegrator, on the intersection of the
-    interface and the boundary. */
+    interface and the boundary. UseSplitRule() has no effect.
+
+    A face where the level set is zero everywhere counts as fluid 1, also if the
+    element is in fluid 0. */
 class SharpWeakBCIntegrator : public WeakBCIntegrator
 {
 private:
@@ -214,7 +220,9 @@ real_t ComputePositiveVolume(const GridFunction &phi);
 
 /** Shift @a phi by a constant, so that the volume where it is positive equals
     @a volume up to the relative tolerance @a rtol. The shift is found with a
-    bracketed secant (Illinois) iteration. Returns the shift. */
+    bracketed secant (Illinois) iteration. If it does not converge in
+    @a max_iter iterations, e.g. because @a phi is constant on a part of the
+    domain, it gives a warning and uses the last shift. Returns the shift. */
 real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
                      GridFunction &phi);
 
