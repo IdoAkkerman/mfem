@@ -262,7 +262,6 @@ TEST_CASE("KroneckerProductOperator API and Semantics",
       const BandMatrix B0 = MakeRandomBand(4, 1, 303, B0_ref);
       const BandMatrix B1 = MakeRandomBand(3, 1, 304, B1_ref);
 
-      // Array<Factor> (also exercises Factor triviality for Array<T>).
       Array<KroneckerProductOperator::Factor> mixed;
       mixed.Append(&D0);
       mixed.Append(&B0);

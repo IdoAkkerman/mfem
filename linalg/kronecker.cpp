@@ -39,10 +39,8 @@ void TensorModeProduct(const real_t *X_data,
    const int mode_width = D.Width();
    const int out_dim = transpose ? mode_width : mode_height;
    const int in_dim = transpose ? mode_height : mode_width;
-   if (outer_size == 0 || inner_size == 0 || out_dim == 0)
-   {
-      return;
-   }
+   MFEM_VERIFY(outer_size > 0 && inner_size > 0 && in_dim > 0 &&
+               out_dim > 0, "outer_size, inner_size, in_dim and out_dim have to be >0.");
 
    if (inner_size == 1)
    {
