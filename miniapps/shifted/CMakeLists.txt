@@ -14,10 +14,15 @@ add_mfem_miniapp(lsf_integral
   MAIN lsf_integral.cpp
   LIBRARIES mfem-common)
 
+add_mfem_miniapp(lsf_split_integral
+  MAIN lsf_split_integral.cpp
+  LIBRARIES mfem-common)
+
 # Serial tests
 if (MFEM_ENABLE_TESTING)
   set(SERIAL_TESTS
     lsf_integral
+    lsf_split_integral
   )
   foreach(test ${SERIAL_TESTS})
     add_test(NAME ${test} COMMAND ${test} -no-vis)

@@ -24,6 +24,32 @@ Discretization improvements
 - Added class VectorQuadratureSpace that represents a vector (multi-component)
   version of the scalar (single-component) class QuadratureSpaceBase.
 
+- Added IntegrationRules::GetSplitRule, which returns integration rules made of
+  standard simplex rules on a symmetric split of segments (2 segments), squares
+  (4 triangles) and cubes (24 tetrahedra). These rules are exact for functions
+  that are polynomial on each sub-simplex.
+
+- Added split linear finite elements on segments, quads and hexes, which are
+  linear on each sub-simplex of the split used by
+  IntegrationRules::GetSplitRule, and their collections H1Split_FECollection
+  (element centers, and in 3D face centers, are DOFs) and
+  H1SplitReduced_FECollection (vertex DOFs only; the values at the centers are
+  vertex averages). They support full
+  assembly on the CPU, in serial and parallel, on meshes with a single element
+  geometry.
+
+- Added class LinearCutIntRules for exact cut-volume and cut-surface
+  integration rules on segments, triangles and tetrahedra cut by a level set
+  that is linear in reference coordinates, e.g. a linear (P1) GridFunction,
+  including on curved high-order meshes. Added a Region switch to
+  CutIntegrationRules that selects the positive part (default), the negative
+  part, or both parts of the element for the volume rule.
+
+- Extended LinearCutIntRules to segments, quads and hexes cut by a level set
+  that is linear on each sub-simplex of the split used by
+  IntegrationRules::GetSplitRule, e.g. a GridFunction in an
+  H1Split_FECollection or H1SplitReduced_FECollection space.
+
 Meshing improvements
 --------------------
 - Fixed the essential DOFs on interior boundaries of 2D non-conforming meshes
@@ -41,6 +67,11 @@ New and updated examples and miniapps
 -------------------------------------
 - Added a new example for solving the biharmonic equation (examples/ex42) based
   on the C0 interior penalty method of Brenner & Sung using H1 elements.
+
+- Added a new serial miniapp, miniapps/shifted/lsf_split_integral, that computes
+  exact volumes and surface areas of domains given by a level set in a split
+  space (H1Split_FECollection or H1SplitReduced_FECollection) on quad and hex
+  meshes, without external libraries.
 
 Miscellaneous
 -------------

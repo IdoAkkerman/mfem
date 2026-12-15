@@ -129,6 +129,7 @@ set(UNIT_TESTS_SRCS
   fem/test_fe_compatibility.cpp
   fem/test_fe_fixed.cpp
   fem/test_fe_pos.cpp
+  fem/test_fe_split.cpp
   fem/test_fe_symmetry.cpp
   fem/test_fe.cpp
   fem/test_get_value.cpp
@@ -139,6 +140,7 @@ set(UNIT_TESTS_SRCS
   fem/test_hp_transfer.cpp
   fem/test_hyperbolic.cpp
   fem/test_intrules.cpp
+  fem/test_intrules_cut.cpp
   fem/test_intruletypes.cpp
   fem/test_inversetransform.cpp
   fem/test_lexicographic_ordering.cpp

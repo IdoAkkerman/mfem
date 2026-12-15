@@ -381,6 +381,7 @@ miniapps/shifted/diffusion.mesh
 miniapps/shifted/diffusion.gf
 miniapps/shifted/ParaViewDiffusion
 miniapps/shifted/lsf_integral
+miniapps/shifted/lsf_split_integral
 
 miniapps/tools/display-basis
 miniapps/tools/load-dc
