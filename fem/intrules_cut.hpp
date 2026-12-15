@@ -813,7 +813,8 @@ public:
 
     Construct an IntegrationRule to integrate in the part of the element given
     by @a Tr selected by the Region switch. An element that is not cut gets the
-    standard rule if it lies in the selected part, and an empty rule otherwise.
+    same rule as from IntegrationRules::GetSplitRule() (the standard rule on
+    simplices) if it lies in the selected part, and an empty rule otherwise.
     With Region::BOTH, the rule has no points on the cut.
 
     @param [in]  Tr     Specifies the IntegrationRule's associated mesh element.
@@ -831,7 +832,9 @@ public:
     reference to physical space: the integral over the cut in physical space is
     the sum of `sir.IntPoint(i).weight * weights(i) * Tr.Weight()`, with @a Tr
     set to the i-th point. The factors are computed with the Jacobian at each
-    point, so curved elements are supported.
+    point, so curved elements are supported. Each point must lie in the
+    element; the level set gradient is taken on a sub-simplex that contains
+    it, and must not be zero there.
 
     @param [in]  Tr      Specifies the IntegrationRule's associated element.
     @param [in]  sir     IntegrationRule defining the IntegrationPoints

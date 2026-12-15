@@ -1875,7 +1875,7 @@ void LinearCutIntRules::SetSplit(Geometry::Type geom)
    switch (geom)
    {
       case Geometry::SEGMENT:
-         add_simplex({0, center, center, 1});
+         add_simplex({0, center, 1, center});
          break;
       case Geometry::SQUARE:
          for (int i = 0; i < 4; i++)
@@ -2264,6 +2264,9 @@ void LinearCutIntRules::GetSurfaceWeights(ElementTransformation &Tr,
       }
       MFEM_VERIFY(best >= 0, "LinearCutIntRules: surface integration point "
                   << i << " is outside the element " << Tr.ElementNo);
+      MFEM_VERIFY(best_norm > 0.0, "LinearCutIntRules: the level set is zero "
+                  "around surface integration point " << i << " of element "
+                  << Tr.ElementNo);
       ref_grads.GetColumnReference(best, g);
       Tr.SetIntPoint(&ip);
       Tr.InverseJacobian().MultTranspose(g, phys_grad);
