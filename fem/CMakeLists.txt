@@ -82,6 +82,7 @@ set(SRCS
   fe/fe_pyramid.cpp
   fe/fe_rt.cpp
   fe/fe_ser.cpp
+  fe/fe_split.cpp
   fe_coll.cpp
   fespace.cpp
   derefmat_op.cpp
@@ -241,6 +242,7 @@ set(HDRS
   fe/fe_pyramid.hpp
   fe/fe_rt.hpp
   fe/fe_ser.hpp
+  fe/fe_split.hpp
   fe_coll.hpp
   fem.hpp
   fespace.hpp
