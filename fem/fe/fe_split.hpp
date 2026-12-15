@@ -17,7 +17,7 @@
 namespace mfem
 {
 
-/** @brief Abstract base class of the split linear elements on segments,
+/** @brief Base class of the split linear elements on segments,
     squares and cubes. */
 /** The reference element is split symmetrically into simplices, and the shape
     functions are the standard linear functions on each sub-simplex:
@@ -53,8 +53,9 @@ namespace mfem
     that BilinearFormIntegrator::SetIntRule() applies one rule to every
     element, and the rule is made for one geometry, so the mesh must have a
     single element geometry. Using a rule for another geometry (e.g. a square
-    rule on a cube) cannot always be detected: in debug builds, only points
-    outside the reference element are reported.
+    rule on a cube) cannot be detected, because all reference elements lie in
+    the unit cube; debug builds only report points outside the reference
+    element.
 
     Space() is FunctionSpace::Qk and the order is 1, so integrators that choose
     their own rule use the orders of the bilinear and trilinear elements. */

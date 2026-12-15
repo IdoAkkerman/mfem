@@ -13,6 +13,8 @@
 #include "unit_tests.hpp"
 #include "make_permuted_mesh.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <random>
 
@@ -164,7 +166,7 @@ void ReferenceMatrices(const FiniteElement &fe, int mass_order,
    }
 }
 
-// Exact solution of the Poisson problem, its gradient and the right hand side.
+// Exact solution of the Poisson problem, its gradient and the right-hand side.
 real_t PoissonSolution(const Vector &x)
 {
    real_t u = 1.0;
@@ -597,11 +599,8 @@ TEST_CASE("Split elements: collections", "[SplitElements]")
    H1Split_FECollection split_fec(dim);
    H1SplitReduced_FECollection reduced_fec;
 
-   for (const FiniteElementCollection *fec :
-        {
-           (FiniteElementCollection *) &split_fec,
-           (FiniteElementCollection *) &reduced_fec
-        })
+   const FiniteElementCollection *fecs[2] = {&split_fec, &reduced_fec};
+   for (const FiniteElementCollection *fec : fecs)
    {
       const std::unique_ptr<FiniteElementCollection> fec_new(
          FiniteElementCollection::New(fec->Name()));

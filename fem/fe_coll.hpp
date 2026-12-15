@@ -116,6 +116,8 @@ public:
    | H1_[DIM]_[ORDER] | H1 | * | 1 | VALUE | H1 nodal elements |
    | H1@[BTYPE]_[DIM]_[ORDER] | H1 | * | * | VALUE | H1 nodal elements |
    | H1Pos_[DIM]_[ORDER] | H1 | * | 2 | VALUE | H1 nodal elements |
+   | H1Split_[DIM]D | H1 | 1 | - | VALUE | Split linear elements on segments, quads and hexes; centers are dofs |
+   | H1SplitReduced | H1 | 1 | - | VALUE | Split linear elements on segments, quads and hexes; vertex dofs only |
    | H1Pos_Trace_[DIM]_[ORDER] | H^{1/2} | * | 2 | VALUE | H^{1/2}-conforming trace elements for H1 defined on the interface between mesh elements (faces,edges,vertices) |
    | H1_Trace_[DIM]_[ORDER] | H^{1/2} | * | 1 | VALUE | H^{1/2}-conforming trace elements for H1 defined on the interface between mesh elements (faces,edges,vertices) |
    | H1_Trace@[BTYPE]_[DIM]_[ORDER] | H^{1/2} | * | * | VALUE | H^{1/2}-conforming trace elements for H1 defined on the interface between mesh elements (faces,edges,vertices) |
@@ -1436,7 +1438,8 @@ public:
 };
 
 /** @brief Continuous split linear finite elements on segment, quad and hex
-    meshes, with the face and element centers as dofs. */
+    meshes, with the added split vertices as dofs: the element centers, and
+    in 3D also the face centers. */
 /** Uses H1Split_SegmentElement (1D meshes only), H1Split_QuadrilateralElement
     and H1Split_HexahedronElement; the edges of quads and hexes use
     H1SplitReduced_SegmentElement. See SplitLinearFiniteElement.
@@ -1452,6 +1455,7 @@ public:
 class H1Split_FECollection : public FiniteElementCollection
 {
 private:
+   /// Mesh dimension: in 1D the segment is the element, with an interior dof.
    const int dim;
    const PointFiniteElement PointFE;
    const H1Split_SegmentElement SegmentFE;
@@ -1460,7 +1464,10 @@ private:
    const H1Split_HexahedronElement HexahedronFE;
 
 public:
-   /// Construct the collection for a mesh of dimension @a dim (1, 2 or 3).
+   /** @brief Construct the collection for a mesh of dimension @a dim (1, 2 or
+       3). */
+   /** @a dim must equal the mesh dimension: the segment has an interior dof
+       only in 1D. */
    explicit H1Split_FECollection(const int dim);
 
    const FiniteElement *

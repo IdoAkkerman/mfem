@@ -23,7 +23,7 @@ namespace
 // 3): the vertices, the face centers (cube only) and the center.
 int NumSplitVertices(int dim)
 {
-   static const int num[3] = {3, 5, 15};
+   static constexpr int num[3] = {3, 5, 15};
    return num[dim - 1];
 }
 
@@ -53,7 +53,7 @@ int SplitVertexAverage(int dim, int i, int verts[8])
 // coordinates b[0], ..., b[dim-1], each 0 or 1.
 int RefVertex(int dim, const int b[3])
 {
-   static const int square_vert[2][2] = {{0, 1}, {3, 2}}; // [y][x]
+   static constexpr int square_vert[2][2] = {{0, 1}, {3, 2}}; // [y][x]
    switch (dim)
    {
       case 1: return b[0];
@@ -66,7 +66,7 @@ int RefVertex(int dim, const int b[3])
 // as in Geometry::Constants<Geometry::CUBE>::FaceVert.
 int CubeFace(int k, int s)
 {
-   static const int face[3][2] = {{4, 2}, {1, 3}, {0, 5}};
+   static constexpr int face[3][2] = {{4, 2}, {1, 3}, {0, 5}};
    return face[k][s];
 }
 
@@ -79,9 +79,9 @@ int CubeFace(int k, int s)
 // 1/2, largest first, with ties broken by the lower index: the first is
 // constant on the face of the element (the vertex of a segment, the edge of a
 // square) that the sub-simplex touches, and for a cube the second is constant
-// on the edge of that face. With 1, 2, 3 the sorted coordinates and d_k =
-// min(x_k, 1 - x_k), the distance of x_k from the nearest side, the barycentric
-// coordinates are:
+// on the edge of that face. Let x_1, x_2, x_3 be the coordinates in this order,
+// and d_k = min(x_k, 1 - x_k) the distance of x_k from the nearest side. The
+// barycentric coordinates are:
 // - segment: center 2 d_1, vertex 1 - 2 d_1;
 // - square: center 2 d_1, vertices 1 - x_2 - d_1 and x_2 - d_1;
 // - cube: center 2 d_1, face center 2 (d_2 - d_1), vertices 1 - x_3 - d_2 and
@@ -163,9 +163,8 @@ void SplitBarycentric(int dim, const IntegrationPoint &ip, int idx[4],
 // element.
 constexpr real_t point_tol = 1e-6;
 constexpr const char *point_msg =
-   "Integration point outside the reference element: the integration rule was "
-   "probably made for another geometry. Use IntRules.GetSplitRule() with this "
-   "element's geometry.";
+   "Point outside the reference element. Use IntRules.GetSplitRule() with "
+   "this element's geometry.";
 
 } // anonymous namespace
 
@@ -188,7 +187,7 @@ SplitLinearFiniteElement::SplitLinearFiniteElement(Geometry::Type G,
    {
       const int nv = SplitVertexAverage(dim, i, verts);
       IntegrationPoint &node = Nodes.IntPoint(i);
-      node.Init(0);
+      node.x = node.y = node.z = 0.0;
       for (int j = 0; j < nv; j++)
       {
          node.x += ref_vert[verts[j]].x / nv;

@@ -1593,7 +1593,7 @@ const int *RefinedLinearFECollection::DofOrderForOrientation(
 }
 
 
-static const char *split_geom_msg =
+static const char *const split_geom_msg =
    "Split elements support only segment, quad and hex meshes; hybrid meshes "
    "are not supported.";
 
@@ -1645,7 +1645,8 @@ const int *H1Split_FECollection::DofOrderForOrientation(
 
 const char *H1Split_FECollection::Name() const
 {
-   static const char *names[3] = {"H1Split_1D", "H1Split_2D", "H1Split_3D"};
+   static const char *const names[3] =
+   {"H1Split_1D", "H1Split_2D", "H1Split_3D"};
    return names[dim - 1];
 }
 

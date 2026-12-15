@@ -32,8 +32,9 @@ Discretization improvements
 - Added split linear finite elements on segments, quads and hexes, which are
   linear on each sub-simplex of the split used by
   IntegrationRules::GetSplitRule, and their collections H1Split_FECollection
-  (face and element centers are DOFs) and H1SplitReduced_FECollection (vertex
-  DOFs only; the values at the centers are vertex averages). They support full
+  (element centers, and in 3D face centers, are DOFs) and
+  H1SplitReduced_FECollection (vertex DOFs only; the values at the centers are
+  vertex averages). They support full
   assembly on the CPU, in serial and parallel, on meshes with a single element
   geometry.
 
