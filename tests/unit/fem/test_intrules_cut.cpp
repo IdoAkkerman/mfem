@@ -600,7 +600,8 @@ Mesh PlaneCutMesh(int dim, bool along_faces, bool split,
 Mesh SplitGeomMesh(int dim, bool mapped)
 {
    Mesh mesh = (dim == 1) ? Mesh::MakeCartesian1D(1) :
-               (dim == 2) ? Mesh::MakeCartesian2D(1, 1, Element::QUADRILATERAL) :
+               (dim == 2) ?
+               Mesh::MakeCartesian2D(1, 1, Element::QUADRILATERAL) :
                Mesh::MakeCartesian3D(1, 1, 1, Element::HEXAHEDRON);
    if (mapped)
    {

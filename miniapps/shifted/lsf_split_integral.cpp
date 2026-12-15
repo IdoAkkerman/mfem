@@ -167,16 +167,21 @@ int main(int argc, char *argv[])
 
       const real_t vol_err = fabs(vol_in - vol_ex);
       const real_t area_err = fabs(area - area_ex);
+      // Print the convergence rate from the errors on two levels
+      auto print_rate = [&](real_t err_old, real_t err)
+      {
+         if (level > 0) { cout << fixed << setw(6) << log2(err_old / err); }
+         else { cout << setw(6) << "-"; }
+         cout << scientific;
+      };
       cout << setw(5) << level << setw(9) << mesh.GetNE()
            << setprecision(6) << setw(15) << vol_in
            << setprecision(2) << setw(11) << vol_err;
-      if (level > 0) { cout << fixed << setw(6) << log2(vol_err_old/vol_err); }
-      else { cout << setw(6) << "-"; }
-      cout << scientific << setprecision(6) << setw(15) << area
+      print_rate(vol_err_old, vol_err);
+      cout << setprecision(6) << setw(15) << area
            << setprecision(2) << setw(11) << area_err;
-      if (level > 0) { cout << fixed << setw(6) << log2(area_err_old/area_err); }
-      else { cout << setw(6) << "-"; }
-      cout << scientific << setw(13) << max_cons_err << endl;
+      print_rate(area_err_old, area_err);
+      cout << setw(13) << max_cons_err << endl;
       if (level == ref_levels)
       {
          cout << "\nOn the finest mesh: inside + outside - domain volume = "

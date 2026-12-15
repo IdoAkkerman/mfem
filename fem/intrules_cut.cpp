@@ -1987,7 +1987,10 @@ void LinearCutIntRules::CutSimplex(const int *sv, int off)
    // is the cut point if the edge is cut, and the midpoint otherwise.
    for (int i = 0; i < nv; i++)
    {
-      for (int d = 0; d < dim; d++) { sub_pts(d, off + i) = split_pts(d, sv[i]); }
+      for (int d = 0; d < dim; d++)
+      {
+         sub_pts(d, off + i) = split_pts(d, sv[i]);
+      }
    }
    int edge_pt[4][4]; // edge_pt[i][j]: index of the point on edge (i,j)
    for (int i = 0, k = nv; i < nv; i++)
