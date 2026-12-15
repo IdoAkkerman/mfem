@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <vector>
 
 using namespace mfem;
@@ -551,22 +552,26 @@ void CutSums(Mesh &mesh, Coefficient &ls, int order, real_t sums[4])
    }
 }
 
-/// Unit segment, square or cube meshed with simplices, a plane level set, and
-/// the exact positive volume and cut measure. With @a along_faces, the plane
-/// x = 0.4 contains mesh vertices, edges and faces, and each part of the cut
-/// must be counted once.
-Mesh PlaneCutMesh(int dim, bool along_faces,
+/// Unit segment, square or cube meshed with simplices (or with squares and
+/// cubes if @a split), a plane level set, and the exact positive volume and
+/// cut measure. With @a along_faces, the plane x = 0.4 contains mesh vertices,
+/// edges and faces, and each part of the cut must be counted once.
+Mesh PlaneCutMesh(int dim, bool along_faces, bool split,
                   std::function<real_t(const Vector &)> &ls_func,
                   real_t &pos_ex, real_t &cut_ex)
 {
+   const Element::Type type2 = split ? Element::QUADRILATERAL :
+                               Element::TRIANGLE;
+   const Element::Type type3 = split ? Element::HEXAHEDRON :
+                               Element::TETRAHEDRON;
    if (along_faces)
    {
       ls_func = [](const Vector &x) { return x(0) - 0.4; };
       pos_ex = 0.6;
       cut_ex = 1.0;
       return (dim == 1) ? Mesh::MakeCartesian1D(5) :
-             (dim == 2) ? Mesh::MakeCartesian2D(5, 5, Element::TRIANGLE) :
-             Mesh::MakeCartesian3D(5, 5, 5, Element::TETRAHEDRON);
+             (dim == 2) ? Mesh::MakeCartesian2D(5, 5, type2) :
+             Mesh::MakeCartesian3D(5, 5, 5, type3);
    }
    if (dim == 1)
    {
@@ -581,13 +586,50 @@ Mesh PlaneCutMesh(int dim, bool along_faces,
       ls_func = [](const Vector &x) { return x(0) + 0.5*x(1) - 0.6; };
       pos_ex = 0.65;
       cut_ex = std::sqrt(1.25);
-      return Mesh::MakeCartesian2D(5, 5, Element::TRIANGLE);
+      return Mesh::MakeCartesian2D(5, 5, type2);
    }
    ls_func = [](const Vector &x)
    { return x(0) + 0.5*x(1) + 0.25*x(2) - 0.8; };
    pos_ex = 0.575;
    cut_ex = std::sqrt(1.3125);
-   return Mesh::MakeCartesian3D(3, 3, 3, Element::TETRAHEDRON);
+   return Mesh::MakeCartesian3D(3, 3, 3, type3);
+}
+
+/// Mesh with one segment, square or cube: the reference element, or an
+/// affine image of it.
+Mesh SplitGeomMesh(int dim, bool mapped)
+{
+   Mesh mesh = (dim == 1) ? Mesh::MakeCartesian1D(1) :
+               (dim == 2) ? Mesh::MakeCartesian2D(1, 1, Element::QUADRILATERAL) :
+               Mesh::MakeCartesian3D(1, 1, 1, Element::HEXAHEDRON);
+   if (mapped)
+   {
+      mesh.Transform([](const Vector &x, Vector &y)
+      {
+         const real_t A[3][3] = {{1.2, 0.3, -0.2}, {0.0, 0.9, 0.4},
+            {0.1, -0.3, 1.1}
+         };
+         y.SetSize(x.Size());
+         for (int i = 0; i < x.Size(); i++)
+         {
+            y(i) = 0.1 * (i + 1);
+            for (int j = 0; j < x.Size(); j++) { y(i) += A[i][j] * x(j); }
+         }
+      });
+   }
+   return mesh;
+}
+
+/// The split collection of dimension @a dim, reduced or not.
+std::unique_ptr<FiniteElementCollection> SplitFEC(int dim, bool reduced)
+{
+   if (reduced)
+   {
+      return std::unique_ptr<FiniteElementCollection>(
+                new H1SplitReduced_FECollection);
+   }
+   return std::unique_ptr<FiniteElementCollection>(
+             new H1Split_FECollection(dim));
 }
 
 } // namespace intrules_cut
@@ -605,7 +647,8 @@ TEST_CASE("LinearCutIntRules mesh conservation",
       CAPTURE(along_faces);
       std::function<real_t(const Vector &)> ls_func;
       real_t pos_ex, cut_ex;
-      Mesh mesh = PlaneCutMesh(dim, along_faces, ls_func, pos_ex, cut_ex);
+      Mesh mesh = PlaneCutMesh(dim, along_faces, false, ls_func, pos_ex,
+                               cut_ex);
       FunctionCoefficient ls(ls_func);
       real_t sums[4];
       CutSums(mesh, ls, order, sums);
@@ -648,6 +691,281 @@ TEST_CASE("LinearCutIntRules mesh conservation",
    }
 }
 
+namespace intrules_cut
+{
+
+/// Exact integrals of a monomial (reference coordinates) over the positive
+/// and negative parts of the element and over the cut, in physical space.
+using ExactFunc = std::function<void(const int alpha[3], real_t &pos,
+                                     real_t &neg, real_t &cut)>;
+
+/// Check the rules of the given order for the level set @a ls on the element
+/// @a Tr against the exact integrals of all monomials up to @a degree.
+void CheckExact(ElementTransformation &Tr, Coefficient &ls, int order,
+                int degree, const ExactFunc &exact)
+{
+   LinearCutIntRules cut_rules(order, ls);
+   IntegrationRule ir_pos, ir_neg, ir_both, ir_cut;
+   cut_rules.GetVolumeIntegrationRule(Tr, ir_pos);
+   cut_rules.SetRegion(Region::NEGATIVE);
+   cut_rules.GetVolumeIntegrationRule(Tr, ir_neg);
+   cut_rules.SetRegion(Region::BOTH);
+   cut_rules.GetVolumeIntegrationRule(Tr, ir_both);
+   cut_rules.GetSurfaceIntegrationRule(Tr, ir_cut);
+   Vector sw;
+   cut_rules.GetSurfaceWeights(Tr, ir_cut, sw);
+
+   REQUIRE(ir_both.GetNPoints() == ir_pos.GetNPoints() + ir_neg.GetNPoints());
+   const Vector w_pos = PhysWeights(Tr, ir_pos);
+   const Vector w_neg = PhysWeights(Tr, ir_neg);
+   const Vector w_both = PhysWeights(Tr, ir_both);
+   const Vector w_cut = PhysWeights(Tr, ir_cut, &sw);
+   for (const auto &alpha : Exponents(Tr.GetDimension(), degree))
+   {
+      CAPTURE(alpha[0], alpha[1], alpha[2]);
+      real_t pos, neg, cut;
+      exact(alpha.data(), pos, neg, cut);
+      const real_t I_pos = Integrate(ir_pos, w_pos, alpha.data());
+      const real_t I_neg = Integrate(ir_neg, w_neg, alpha.data());
+      const real_t I_both = Integrate(ir_both, w_both, alpha.data());
+      const real_t I_cut = Integrate(ir_cut, w_cut, alpha.data());
+      REQUIRE(I_pos == MFEM_Approx(pos, tol, tol));
+      REQUIRE(I_neg == MFEM_Approx(neg, tol, tol));
+      REQUIRE(I_both == MFEM_Approx(pos + neg, tol, tol));
+      REQUIRE(I_cut == MFEM_Approx(cut, tol, tol));
+   }
+}
+
+/// Integral of xi^a over [l, u].
+real_t Monomial1D(int a, real_t l, real_t u)
+{
+   return (std::pow(u, a + 1) - std::pow(l, a + 1)) / (a + 1);
+}
+
+} // namespace intrules_cut
+
+TEST_CASE("LinearCutIntRules split elements exactness",
+          "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]")
+{
+   const int dim = GENERATE(1, 2, 3);
+   const bool mapped = GENERATE(false, true);
+   const int order = GENERATE(1, 2, 4);
+   CAPTURE(dim, mapped, order);
+
+   Mesh mesh = SplitGeomMesh(dim, mapped);
+   IsoparametricTransformation Tr;
+   mesh.GetElementTransformation(0, &Tr);
+   const Geometry::Type geom = Tr.GetGeometryType();
+   Tr.SetIntPoint(&Geometries.GetCenter(geom));
+   const real_t detJ = std::abs(Tr.Weight());
+   if (!mapped) { REQUIRE(detJ == MFEM_Approx(1.0)); }
+   // Physical per reference measure of cuts normal to each reference axis
+   real_t axis_ratio[3];
+   for (int d = 0; d < dim; d++)
+   {
+      const real_t g[3] = {real_t(d == 0), real_t(d == 1), real_t(d == 2)};
+      axis_ratio[d] = AffineCutRatio(Tr, dim, g);
+   }
+
+   SECTION("Box cut by a level set in the split space")
+   {
+      // Level set sign at the element vertices and face centers, and
+      // -sign*b at the center. It is zero on the boundary of the box
+      // [1/2 - h, 1/2 + h]^dim, with h = b / (2 (1 + b)).
+      const real_t b = GENERATE(1.0, 0.3, 4.0);
+      const real_t sign = GENERATE(1.0, -1.0);
+      CAPTURE(b, sign);
+      auto fec = SplitFEC(dim, false);
+      FiniteElementSpace fes(&mesh, fec.get());
+      GridFunction ls_gf(&fes);
+      ls_gf = sign;
+      Array<int> dofs;
+      fes.GetElementInteriorDofs(0, dofs);
+      REQUIRE(dofs.Size() == 1);
+      ls_gf(dofs[0]) = -sign * b;
+      GridFunctionCoefficient ls(&ls_gf);
+
+      const real_t h = b / (2.0 * (1.0 + b));
+      const real_t l = 0.5 - h, u = 0.5 + h;
+      CheckExact(Tr, ls, order, order, [&](const int alpha[3], real_t &pos,
+                                           real_t &neg, real_t &cut)
+      {
+         real_t full = 1.0, box = 1.0;
+         cut = 0.0;
+         for (int d = 0; d < dim; d++)
+         {
+            full *= Monomial1D(alpha[d], 0.0, 1.0);
+            box *= Monomial1D(alpha[d], l, u);
+            // The two faces of the box normal to axis d
+            real_t faces = std::pow(l, alpha[d]) + std::pow(u, alpha[d]);
+            for (int e = 0; e < dim; e++)
+            {
+               if (e != d) { faces *= Monomial1D(alpha[e], l, u); }
+            }
+            cut += axis_ratio[d] * faces;
+         }
+         pos = detJ * ((sign > 0) ? full - box : box);
+         neg = detJ * full - pos;
+      });
+   }
+
+   SECTION("Plane cut")
+   {
+      // Level set sign*(xi_0 - c): through the interior, through the split
+      // vertices (c = 0.5), along faces, very close to a face, and no cut.
+      const real_t c = GENERATE(0.3, 0.5, 0.0, 1.0, 1e-9, 1.5);
+      const real_t sign = GENERATE(1.0, -1.0);
+      CAPTURE(c, sign);
+      RefLevelSet ls(1, c, sign);
+      // The cut is reported only if a vertex is negative.
+      const bool has_neg_vertex = (sign > 0) ? (c > 0.0) : (c < 1.0);
+      const real_t c1 = std::min(c, real_t(1.0));
+      CheckExact(Tr, ls, order, order, [&](const int alpha[3], real_t &pos,
+                                           real_t &neg, real_t &cut)
+      {
+         real_t full = 1.0, upper = Monomial1D(alpha[0], c1, 1.0);
+         cut = (c <= 1.0 && has_neg_vertex) ?
+               axis_ratio[0] * std::pow(c, alpha[0]) : 0.0;
+         for (int d = 0; d < dim; d++)
+         {
+            full *= Monomial1D(alpha[d], 0.0, 1.0);
+            if (d > 0)
+            {
+               upper *= Monomial1D(alpha[d], 0.0, 1.0);
+               cut *= Monomial1D(alpha[d], 0.0, 1.0);
+            }
+         }
+         pos = detJ * ((sign > 0) ? upper : full - upper);
+         neg = detJ * full - pos;
+      });
+   }
+
+   SECTION("Saddle in the reduced split space")
+   {
+      // Vertex values +-1 alternating, so the values at the face centers and
+      // at the center are zero: the cut goes through these points, and each
+      // side has half the volume. The cut consists of pieces of the planes
+      // xi_d = 1/2 with reference measure 1 each (in 1D, the center point).
+      auto fec = SplitFEC(dim, true);
+      FiniteElementSpace fes(&mesh, fec.get());
+      GridFunction ls_gf(&fes);
+      Array<int> dofs;
+      fes.GetElementDofs(0, dofs);
+      const IntegrationRule &verts = *Geometries.GetVertices(geom);
+      REQUIRE(dofs.Size() == verts.GetNPoints());
+      for (int i = 0; i < dofs.Size(); i++)
+      {
+         const IntegrationPoint &v = verts.IntPoint(i);
+         ls_gf(dofs[i]) = (2*v.x - 1) * (dim > 1 ? 2*v.y - 1 : 1.0) *
+                          (dim > 2 ? 2*v.z - 1 : 1.0);
+      }
+      GridFunctionCoefficient ls(&ls_gf);
+      real_t cut_ex = 1.0;
+      if (dim > 1)
+      {
+         cut_ex = 0.0;
+         for (int d = 0; d < dim; d++) { cut_ex += axis_ratio[d]; }
+      }
+      // Check the measures only
+      CheckExact(Tr, ls, order, 0, [&](const int *, real_t &pos, real_t &neg,
+                                       real_t &cut)
+      {
+         pos = neg = 0.5 * detJ;
+         cut = cut_ex;
+      });
+   }
+}
+
+TEST_CASE("LinearCutIntRules split mesh conservation",
+          "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]")
+{
+   const int dim = GENERATE(1, 2, 3);
+   const bool reduced = GENERATE(false, true);
+   CAPTURE(dim, reduced);
+   auto fec = SplitFEC(dim, reduced);
+
+   SECTION("Affine mesh, plane level set")
+   {
+      const bool along_faces = GENERATE(false, true);
+      const int order = GENERATE(1, 3);
+      CAPTURE(along_faces, order);
+      std::function<real_t(const Vector &)> ls_func;
+      real_t pos_ex, cut_ex;
+      Mesh mesh = PlaneCutMesh(dim, along_faces, true, ls_func, pos_ex,
+                               cut_ex);
+      FiniteElementSpace fes(&mesh, fec.get());
+      GridFunction ls_gf(&fes);
+      FunctionCoefficient ls_coef(ls_func);
+      ls_gf.ProjectCoefficient(ls_coef);
+      GridFunctionCoefficient ls(&ls_gf);
+      real_t sums[4];
+      CutSums(mesh, ls, order, sums);
+      REQUIRE(sums[2] == MFEM_Approx(1.0, tol, tol));
+      REQUIRE(sums[0] + sums[1] == MFEM_Approx(sums[2], tol, tol));
+      REQUIRE(sums[0] == MFEM_Approx(pos_ex, tol, tol));
+      REQUIRE(sums[3] == MFEM_Approx(cut_ex, tol, tol));
+   }
+
+   SECTION("Affine mesh, circle or sphere level set")
+   {
+      const int n = (dim == 3) ? 4 : 8;
+      Mesh mesh = (dim == 1) ? Mesh::MakeCartesian1D(n) :
+                  (dim == 2) ?
+                  Mesh::MakeCartesian2D(n, n, Element::QUADRILATERAL) :
+                  Mesh::MakeCartesian3D(n, n, n, Element::HEXAHEDRON);
+      FiniteElementSpace fes(&mesh, fec.get());
+      GridFunction ls_gf(&fes);
+      FunctionCoefficient ls_coef([](const Vector &x)
+      {
+         real_t r2 = 0.0;
+         for (int d = 0; d < x.Size(); d++)
+         {
+            r2 += (x(d) - 0.45) * (x(d) - 0.45);
+         }
+         return std::sqrt(r2) - 0.3;
+      });
+      ls_gf.ProjectCoefficient(ls_coef);
+      GridFunctionCoefficient ls(&ls_gf);
+      real_t sums[4];
+      CutSums(mesh, ls, 2, sums);
+      REQUIRE(sums[1] > 0.0);
+      REQUIRE(sums[3] > 0.0);
+      REQUIRE(sums[2] == MFEM_Approx(1.0, tol, tol));
+      REQUIRE(sums[0] + sums[1] == MFEM_Approx(sums[2], tol, tol));
+   }
+
+   SECTION("Curved mesh")
+   {
+      if (dim == 1) { return; }
+      Mesh mesh = (dim == 2) ?
+                  Mesh::MakeCartesian2D(3, 3, Element::QUADRILATERAL) :
+                  Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON);
+      mesh.SetCurvature(2);
+      mesh.Transform([](const Vector &x, Vector &y)
+      {
+         y = x;
+         for (int d = 0; d < x.Size(); d++)
+         {
+            y(d) += 0.05 * std::sin(M_PI * x((d + 1) % x.Size()));
+         }
+      });
+      FiniteElementSpace fes(&mesh, fec.get());
+      GridFunction ls_gf(&fes);
+      FunctionCoefficient ls_coef([](const Vector &x)
+      { return x(0) + 0.5*x(1) - 0.55; });
+      ls_gf.ProjectCoefficient(ls_coef);
+      GridFunctionCoefficient ls(&ls_gf);
+      real_t sums[4];
+      // The rule order is at least the total degree of det(J) for quadratic
+      // elements, 6 in 2D and 15 in 3D, so the volumes are exact.
+      CutSums(mesh, ls, (dim == 2) ? 6 : 15, sums);
+      REQUIRE(sums[0] > 0.0);
+      REQUIRE(sums[1] > 0.0);
+      REQUIRE(sums[3] > 0.0);
+      REQUIRE(sums[0] + sums[1] == MFEM_Approx(sums[2], tol, tol));
+   }
+}
+
 #ifdef MFEM_USE_MPI
 
 TEST_CASE("LinearCutIntRules parallel mesh conservation",
@@ -659,10 +977,40 @@ TEST_CASE("LinearCutIntRules parallel mesh conservation",
    CAPTURE(dim, along_faces);
    std::function<real_t(const Vector &)> ls_func;
    real_t pos_ex, cut_ex;
-   Mesh mesh = PlaneCutMesh(dim, along_faces, ls_func, pos_ex, cut_ex);
+   Mesh mesh = PlaneCutMesh(dim, along_faces, false, ls_func, pos_ex,
+                            cut_ex);
    ParMesh pmesh(MPI_COMM_WORLD, mesh);
    mesh.Clear();
    FunctionCoefficient ls(ls_func);
+   real_t loc[4], glob[4];
+   CutSums(pmesh, ls, 2, loc);
+   MPI_Allreduce(loc, glob, 4, MPITypeMap<real_t>::mpi_type, MPI_SUM,
+                 MPI_COMM_WORLD);
+   REQUIRE(glob[2] == MFEM_Approx(1.0, tol, tol));
+   REQUIRE(glob[0] + glob[1] == MFEM_Approx(glob[2], tol, tol));
+   REQUIRE(glob[0] == MFEM_Approx(pos_ex, tol, tol));
+   REQUIRE(glob[3] == MFEM_Approx(cut_ex, tol, tol));
+}
+
+TEST_CASE("LinearCutIntRules parallel split mesh conservation",
+          "[IntegrationRules][CutIntegrationRules][LinearCutIntRules]"
+          "[Parallel]")
+{
+   const int dim = GENERATE(2, 3);
+   const bool reduced = GENERATE(false, true);
+   const bool along_faces = GENERATE(false, true);
+   CAPTURE(dim, reduced, along_faces);
+   std::function<real_t(const Vector &)> ls_func;
+   real_t pos_ex, cut_ex;
+   Mesh mesh = PlaneCutMesh(dim, along_faces, true, ls_func, pos_ex, cut_ex);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   auto fec = SplitFEC(dim, reduced);
+   ParFiniteElementSpace pfes(&pmesh, fec.get());
+   ParGridFunction ls_gf(&pfes);
+   FunctionCoefficient ls_coef(ls_func);
+   ls_gf.ProjectCoefficient(ls_coef);
+   GridFunctionCoefficient ls(&ls_gf);
    real_t loc[4], glob[4];
    CutSums(pmesh, ls, 2, loc);
    MPI_Allreduce(loc, glob, 4, MPITypeMap<real_t>::mpi_type, MPI_SUM,
