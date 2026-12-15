@@ -45,6 +45,12 @@ Discretization improvements
   CutIntegrationRules that selects the positive part (default), the negative
   part, or both parts of the element for the volume rule.
 
+- Extended LinearCutIntRules to segments, quads and hexes cut by a level set
+  that is linear on each sub-simplex of the split used by
+  IntegrationRules::GetSplitRule, e.g. a GridFunction in an
+  H1Split_FECollection or H1SplitReduced_FECollection space. The new miniapp
+  miniapps/shifted/lsf_split_integral demonstrates it.
+
 Meshing improvements
 --------------------
 - Fixed the essential DOFs on interior boundaries of 2D non-conforming meshes
