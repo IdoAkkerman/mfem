@@ -176,3 +176,35 @@ Manufactured Stokes solution (`mms.c`, as problem 3 of `nurbs_stokes`):
 -l mms.so --weak-bdr 1 -rho0 1e-3 -rho1 1e-3 -mu0 1 -mu1 1 \
 -dt 1 -tf 4 -dtv 100
 ```
+
+---
+## Split linear level set: `rbvms-ls-hdiv-split`
+
+`rbvms-ls-hdiv-split` is `rbvms-ls-hdiv` with the level set in a split
+linear space instead of a NURBS space: each element is split into simplices
+(4 triangles in 2D, 24 tets in 3D) and the level set is linear on each. The
+space is `H1Split` (vertex dofs plus the element centers, and in 3D the face
+centers) by default, or `H1SplitReduced` (vertex dofs only) with
+`--reduced`. It is element based on the NURBS mesh and shares the elements
+and reference coordinates with the NURBS velocity and pressure. All element
+and boundary integrals, and the redistancing and volume integrals, use
+`IntRules.GetSplitRule()`, which is exact for functions that are polynomial
+on each simplex.
+
+Everything else is as in `rbvms-ls-hdiv`: the density and viscosity use the
+smoothed Heaviside of the level set, and the level set is redistanced and its
+volume corrected after each step. The options and the output file are the
+same. The split level set is the first step towards a sharp interface with
+exact cut integration rules (`LinearCutIntRules`).
+
+Dambreak, with the same options as `rbvms-ls-hdiv` above:
+```
+ rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 -nsk0 1
+```
+Lid driven cavity, single fluid, Re = 100:
+```
+ rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+-l ldc.so --weak-bdr 1 -rho0 1 -rho1 1 -mu0 0.01 -mu1 0.01 \
+-dt 0.05 -tf 2 -dtv 1
+```
