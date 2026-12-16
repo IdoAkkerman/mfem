@@ -200,6 +200,14 @@ volume corrected after each step. The options and the output file are the
 same, plus `--reduced`. The split level set is the first step towards a sharp interface with
 exact cut integration rules (`LinearCutIntRules`).
 
+VisIt reads the velocity and pressure from the collection `step`, but not the
+level set: its built-in MFEM does not know the split spaces. The level set is
+therefore also written to a second collection, `step_split` in the same
+directory, as a standard linear field on the mesh of the simplices of the
+split. The values are the same on each simplex; only the geometry is
+approximated on curved meshes, because the simplices are straight-sided. Open
+`step_split_*.mfem_root` in VisIt to plot `phi`.
+
 Dambreak, with the same options as `rbvms-ls-hdiv` above:
 ```
  rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
@@ -238,6 +246,9 @@ after the correction, the shift, the L2 norm of div u, the Newton and FGMRES
 iteration counts, the number of element cut rules built and the time spent on
 them (both since the start, without boundary faces), and the time of the solve
 of this step.
+
+As for `rbvms-ls-hdiv-split`, VisIt cannot read the split level set in the
+collection `step`; plot `phi` from the second collection, `step_split`.
 
 The dambreak needs a smaller time step than `rbvms-ls-hdiv`. With `-dt 0.01`
 Newton diverges when the water hits the wall (t = 0.33 on this mesh). With
