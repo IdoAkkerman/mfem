@@ -117,20 +117,13 @@ int CheckedDimensionProduct(
    const std::vector<KroneckerProductOperator::Factor> &factors,
    const bool use_height)
 {
-   for (const KroneckerProductOperator::Factor &f : factors)
-   {
-      const int dim = use_height ? f.op->Height() : f.op->Width();
-      if (dim == 0)
-      {
-         return 0;
-      }
-   }
-
    const int max_int = std::numeric_limits<int>::max();
    int acc = 1;
    for (const KroneckerProductOperator::Factor &f : factors)
    {
       const int dim = use_height ? f.op->Height() : f.op->Width();
+      MFEM_VERIFY(dim > 0,
+                  "dim must to be > 0.");
       MFEM_VERIFY(acc <= max_int / dim,
                   "Integer overflow when calculating Kronecker dimension.");
       acc *= dim;
@@ -271,66 +264,63 @@ void KroneckerProductOperator::Init()
    {
       MFEM_VERIFY(f.op != nullptr,
                   "KroneckerProductOperator received a null factor.");
-      MFEM_VERIFY(f.op->Height() >= 0 && f.op->Width() >= 0,
-                  "Kronecker factor dimensions must be non-negative.");
+      MFEM_VERIFY(f.op->Height() > 0 && f.op->Width() > 0,
+                  "Kronecker factor dimensions must be greater than zero.");
    }
 
    height = CheckedDimensionProduct(factors, true);
    width = CheckedDimensionProduct(factors, false);
 
-   // Build optimal contraction plans only when all factor dimensions are > 0.
+   // Build optimal contraction plans.
    fwd_plan.clear();
    trans_plan.clear();
-   if (height > 0 && width > 0)
+   auto build_plan = [&](const bool transpose, std::vector<ModeStep> &plan)
    {
-      auto build_plan = [&](const bool transpose, std::vector<ModeStep> &plan)
+      std::vector<size_t> order(num_factors);
+      std::vector<double> scores(num_factors);
+      std::vector<int> cur_dim(num_factors);
+
+      for (size_t k = 0; k < num_factors; ++k)
       {
-         std::vector<size_t> order(num_factors);
-         std::vector<double> scores(num_factors);
-         std::vector<int> cur_dim(num_factors);
+         const int in_dim = transpose ? factors[k].op->Height()
+                            : factors[k].op->Width();
+         const int out_dim = transpose ? factors[k].op->Width()
+                             : factors[k].op->Height();
+         order[k] = k;
+         cur_dim[k] = in_dim;
+         // Smith's rule: contract shrinking modes first, expanding last,
+         // keeping intermediate tensor sizes bounded by max(height, width).
+         scores[k] = (static_cast<double>(in_dim) -
+                      static_cast<double>(out_dim)) /
+                     FactorApplyCost(factors[k]);
+      }
 
-         for (size_t k = 0; k < num_factors; ++k)
+      std::stable_sort(order.begin(), order.end(),
+                       [&](const size_t a, const size_t b)
+      {
+         return scores[a] > scores[b];
+      });
+
+      plan.resize(num_factors);
+      for (size_t s = 0; s < num_factors; ++s)
+      {
+         const size_t m = order[s];
+         int outer = 1;
+         for (size_t k = 0; k < m; ++k) { outer *= cur_dim[k]; }
+         int inner = 1;
+         for (size_t k = m + 1; k < num_factors; ++k)
          {
-            const int in_dim = transpose ? factors[k].op->Height()
-                               : factors[k].op->Width();
-            const int out_dim = transpose ? factors[k].op->Width()
-                                : factors[k].op->Height();
-            order[k] = k;
-            cur_dim[k] = in_dim;
-            // Smith's rule: contract shrinking modes first, expanding last,
-            // keeping intermediate tensor sizes bounded by max(height, width).
-            scores[k] = (static_cast<double>(in_dim) -
-                         static_cast<double>(out_dim)) /
-                        FactorApplyCost(factors[k]);
+            inner *= cur_dim[k];
          }
 
-         std::stable_sort(order.begin(), order.end(),
-                          [&](const size_t a, const size_t b)
-         {
-            return scores[a] > scores[b];
-         });
+         plan[s] = ModeStep{m, outer, inner};
+         cur_dim[m] = transpose ? factors[m].op->Width()
+                      : factors[m].op->Height();
+      }
+   };
 
-         plan.resize(num_factors);
-         for (size_t s = 0; s < num_factors; ++s)
-         {
-            const size_t m = order[s];
-            int outer = 1;
-            for (size_t k = 0; k < m; ++k) { outer *= cur_dim[k]; }
-            int inner = 1;
-            for (size_t k = m + 1; k < num_factors; ++k)
-            {
-               inner *= cur_dim[k];
-            }
-
-            plan[s] = ModeStep{m, outer, inner};
-            cur_dim[m] = transpose ? factors[m].op->Width()
-                         : factors[m].op->Height();
-         }
-      };
-
-      build_plan(false, fwd_plan);
-      build_plan(true, trans_plan);
-   }
+   build_plan(false, fwd_plan);
+   build_plan(true, trans_plan);
 
 #ifndef MFEM_THREAD_SAFE
    InitScratch();
@@ -342,8 +332,7 @@ void KroneckerProductOperator::InitScratch()
 {
    // Because shrinking modes run before expanding modes, every intermediate
    // tensor fits within max(height, width).
-   const int scratch_size = (height == 0 || width == 0) ? 0
-                            : std::max(height, width);
+   const int scratch_size = std::max(height, width);
    X.resize(static_cast<size_t>(scratch_size));
    Out.resize(static_cast<size_t>(scratch_size));
 }
