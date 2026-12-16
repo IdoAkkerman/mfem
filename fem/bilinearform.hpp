@@ -216,10 +216,6 @@ public:
    /// Returns the assembly level
    AssemblyLevel GetAssemblyLevel() const { return assembly; }
 
-   /// Return a non-owning pointer to the underlying BilinearFormExtension,
-   /// or nullptr if none is set (e.g. AssemblyLevel::LEGACY).
-   BilinearFormExtension *GetExtension() { return ext.get(); }
-
    /// Return a non-owning const pointer to the underlying
    /// BilinearFormExtension, or nullptr if none is set
    /// (e.g. AssemblyLevel::LEGACY).

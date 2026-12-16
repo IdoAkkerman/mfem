@@ -25,10 +25,16 @@
 #include "geom.hpp"
 #include "gridfunc.hpp"
 #include "intrules.hpp"
+#ifdef MFEM_USE_MPI
+#include "pfespace.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#ifdef MFEM_THREAD_SAFE
+#include <memory>
+#endif
 #include <typeinfo>
 #include <vector>
 
@@ -314,12 +320,15 @@ void ExtractH1Layout(const Mesh &mesh,
       {
          if (used_vert[v])
          {
-            vals.Append(mesh.GetVertex(v)[d]);
+            const real_t coord = mesh.GetVertex(v)[d];
+            MFEM_VERIFY(std::isfinite(coord),
+                        "Non-finite vertex coordinate in Kronecker assembly.");
+            vals.Append(coord);
          }
       }
       vals.Sort();
       const real_t span = vals.Last() - vals[0];
-      MFEM_VERIFY(span > real_t(0),
+      MFEM_VERIFY(std::isfinite(span) && span > real_t(0),
                   "Degenerate zero-span Cartesian axis in Kronecker assembly.");
       const real_t coord_scale =
          std::max(span, std::max(std::abs(vals[0]), std::abs(vals.Last())));
@@ -377,6 +386,9 @@ void ExtractH1Layout(const Mesh &mesh,
             emin[d] = std::min(emin[d], c);
             emax[d] = std::max(emax[d], c);
          }
+         MFEM_VERIFY(emax[d] - emin[d] > tol[d],
+                     "Degenerate zero-thickness element in Kronecker "
+                     "assembly.");
       }
 
       for (int j = 0; j < nv_elem; ++j)
@@ -420,7 +432,8 @@ void VerifyConstantPositiveWeights(const NURBSExtension &next)
    MFEM_VERIFY(nw > 0, "NURBSExtension has empty weight vector.");
    const real_t *w = weights.HostRead();
    const real_t w0 = w[0];
-   MFEM_VERIFY(w0 > real_t(0), "NURBS weights must be strictly positive.");
+   MFEM_VERIFY(std::isfinite(w0) && w0 > real_t(0),
+               "NURBS weights must be finite and strictly positive.");
    const real_t tol = BaseTol() * w0;
    for (int i = 1; i < nw; ++i)
    {
@@ -583,13 +596,16 @@ void ValidateNURBSGeometry(const Mesh &mesh)
          const int lex_idx = id * stride[d];
          const int vdof = nodes_fes->DofToVDof(geo_perm[lex_idx], d);
          const real_t val = node_data[vdof];
+         MFEM_VERIFY(std::isfinite(val),
+                     "Non-finite NURBS control coordinate in Kronecker "
+                     "assembly.");
          p_ref[id] = val;
          p_min = std::min(p_min, val);
          p_max = std::max(p_max, val);
       }
 
       const real_t span = p_max - p_min;
-      MFEM_VERIFY(span > real_t(0),
+      MFEM_VERIFY(std::isfinite(span) && span > real_t(0),
                   "Degenerate zero-span NURBS coordinate axis.");
       const real_t mono_tol = base_tol * span;
       const real_t coord_scale =
@@ -800,6 +816,10 @@ void KroneckerBilinearFormExtension::Assemble()
                "(vdim == 1) only.");
    MFEM_VERIFY(!fes->Nonconforming(),
                "KroneckerBilinearFormExtension requires conforming spaces.");
+#ifdef MFEM_USE_MPI
+   MFEM_VERIFY(dynamic_cast<const ParFiniteElementSpace *>(fes) == nullptr,
+               "Parallel FE spaces are not supported in Kronecker assembly.");
+#endif
    MFEM_VERIFY(fes->GetProlongationMatrix() == nullptr &&
                fes->GetConformingProlongation() == nullptr &&
                fes->GetConformingRestriction() == nullptr,
@@ -842,19 +862,16 @@ void KroneckerBilinearFormExtension::Assemble()
       if (typeid(*bfi) == typeid(DiffusionIntegrator))
       {
          const auto *di = static_cast<const DiffusionIntegrator *>(bfi);
-         MFEM_VERIFY(di->GetVectorCoefficient() == nullptr &&
-                     di->GetMatrixCoefficient() == nullptr,
-                     "KroneckerBilinearFormExtension requires a scalar "
-                     "coefficient in DiffusionIntegrator.");
-         const Coefficient *q = di->GetScalarCoefficient();
-         if (q == nullptr)
+         const CoefficientBase *cb = di->GetCoefficientBase();
+         if (cb == nullptr)
          {
             diff_coeff += real_t(1);
          }
          else
          {
-            const auto *cq = dynamic_cast<const ConstantCoefficient *>(q);
-            MFEM_VERIFY(cq != nullptr,
+            const auto *cq = dynamic_cast<const ConstantCoefficient *>(cb);
+            MFEM_VERIFY(cq != nullptr &&
+                        typeid(*cb) == typeid(ConstantCoefficient),
                         "KroneckerBilinearFormExtension requires a constant "
                         "scalar coefficient in DiffusionIntegrator.");
             diff_coeff += cq->constant;
@@ -871,7 +888,8 @@ void KroneckerBilinearFormExtension::Assemble()
          else
          {
             const auto *cq = dynamic_cast<const ConstantCoefficient *>(q);
-            MFEM_VERIFY(cq != nullptr,
+            MFEM_VERIFY(cq != nullptr &&
+                        typeid(*q) == typeid(ConstantCoefficient),
                         "KroneckerBilinearFormExtension requires a constant "
                         "scalar coefficient in MassIntegrator.");
             mass_coeff += cq->constant;
@@ -939,7 +957,7 @@ void KroneckerBilinearFormExtension::Assemble()
       }
       else
       {
-         K0_shifted.SetSize(0, 0);
+         K0_shifted.Clear();
          outer_scale = diff_coeff;
          other_term_scale = real_t(1);
       }
@@ -968,7 +986,7 @@ void KroneckerBilinearFormExtension::Assemble()
    }
    else if (mass_coeff != real_t(0))
    {
-      K0_shifted.SetSize(0, 0);
+      K0_shifted.Clear();
       outer_scale = mass_coeff;
       other_term_scale = real_t(0);
       Array<KroneckerProductOperator::Factor> term_factors(dim);
@@ -982,7 +1000,7 @@ void KroneckerBilinearFormExtension::Assemble()
    }
    else
    {
-      K0_shifted.SetSize(0, 0);
+      K0_shifted.Clear();
       outer_scale = real_t(0);
       other_term_scale = real_t(0);
    }
@@ -1096,10 +1114,14 @@ void KroneckerBilinearFormExtension::FormSystemMatrix(
    MFEM_VERIFY(assembled,
                "KroneckerBilinearFormExtension::Assemble() must be called "
                "before FormSystemMatrix().");
-   const Operator::DiagonalPolicy dp = a->GetDiagonalPolicy();
+   Operator::DiagonalPolicy dp = a->GetDiagonalPolicy();
+   if (dp == Operator::DIAG_KEEP)
+   {
+      dp = Operator::DIAG_ONE;
+   }
    MFEM_VERIFY(dp == Operator::DIAG_ONE || dp == Operator::DIAG_ZERO,
                "KroneckerBilinearFormExtension::FormSystemMatrix() supports "
-               "DiagonalPolicy::DIAG_ONE and DiagonalPolicy::DIAG_ZERO only.");
+               "DiagonalPolicy::DIAG_KEEP, DIAG_ONE, and DIAG_ZERO only.");
    if (ess_tdof_list.Size() > 0)
    {
       ConstrainedOperator *cop = nullptr;
@@ -1124,9 +1146,10 @@ void KroneckerBilinearFormExtension::FormLinearSystem(
    MFEM_VERIFY(assembled,
                "KroneckerBilinearFormExtension::Assemble() must be called "
                "before FormLinearSystem().");
-   MFEM_VERIFY(a->GetDiagonalPolicy() == Operator::DIAG_ONE,
+   const Operator::DiagonalPolicy dp = a->GetDiagonalPolicy();
+   MFEM_VERIFY(dp == Operator::DIAG_KEEP || dp == Operator::DIAG_ONE,
                "KroneckerBilinearFormExtension::FormLinearSystem() supports "
-               "DiagonalPolicy::DIAG_ONE only.");
+               "DiagonalPolicy::DIAG_KEEP and DIAG_ONE only.");
    Operator *oper = nullptr;
    Operator::FormLinearSystem(ess_tdof_list, x, b, oper, X, B, copy_interior);
    A.Reset(oper, oper != this);
@@ -1156,22 +1179,28 @@ void KroneckerBilinearFormExtension::MultImpl(const Vector &x,
    }
 
    const std::size_t n = static_cast<std::size_t>(height);
+   real_t *x_buf_ptr = nullptr;
+   real_t *y_buf_ptr = nullptr;
 #ifdef MFEM_THREAD_SAFE
-   std::vector<real_t> x_lex_buf;
+   std::unique_ptr<real_t[]> x_lex_local(identity_perm ? nullptr
+                                         : new real_t[n]);
+   std::unique_ptr<real_t[]> y_lex_local(new real_t[n]);
+   x_buf_ptr = x_lex_local.get();
+   y_buf_ptr = y_lex_local.get();
+#else
    if (!identity_perm)
    {
-      x_lex_buf.resize(n);
-   }
-   std::vector<real_t> y_lex_buf(n);
-#else
-   if (!identity_perm && x_lex_buf.size() != n)
-   {
-      x_lex_buf.resize(n);
+      if (x_lex_buf.size() != n)
+      {
+         x_lex_buf.resize(n);
+      }
+      x_buf_ptr = x_lex_buf.data();
    }
    if (y_lex_buf.size() != n)
    {
       y_lex_buf.resize(n);
    }
+   y_buf_ptr = y_lex_buf.data();
 #endif
 
    // Always synchronize x to host before entering host Kronecker kernels,
@@ -1185,16 +1214,16 @@ void KroneckerBilinearFormExtension::MultImpl(const Vector &x,
       perm = lex_to_mfem.HostRead();
       for (int i = 0; i < height; ++i)
       {
-         x_lex_buf[static_cast<std::size_t>(i)] = x_ptr[perm[i]];
+         x_buf_ptr[i] = x_ptr[perm[i]];
       }
-      x_lex_view.SetDataAndSize(x_lex_buf.data(), height);
+      x_lex_view.SetDataAndSize(x_buf_ptr, height);
       x_in = &x_lex_view;
    }
 
-   // Accumulate all terms into y_lex_buf before touching y so x and y may
+   // Accumulate all terms into y_buf_ptr before touching y so x and y may
    // freely alias or overlap without relying on KroneckerProductOperator
    // scratch behavior.
-   Vector y_lex(y_lex_buf.data(), height);
+   Vector y_lex(y_buf_ptr, height);
    if (transpose)
    {
       kron_ops[0].MultTranspose(*x_in, y_lex);
@@ -1300,7 +1329,7 @@ void KroneckerBilinearFormExtension::Update()
    kron_ops.clear();
    M_1d.clear();
    K_1d.clear();
-   K0_shifted.SetSize(0, 0);
+   K0_shifted.Clear();
    lex_to_mfem.DeleteAll();
 #ifndef MFEM_THREAD_SAFE
    x_lex_buf.clear();

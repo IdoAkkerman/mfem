@@ -28,12 +28,11 @@ namespace mfem
 ///
 /// Typical usage is through BilinearForm::SetAssemblyLevel() with
 /// AssemblyLevel::KRONECKER; assembled 1D factors and DOF mappings can be
-/// inspected via BilinearForm::GetExtension(). Calling
-/// SetAssemblyLevel(AssemblyLevel::KRONECKER) promotes the default
-/// DiagonalPolicy::DIAG_KEEP to DiagonalPolicy::DIAG_ONE while preserving a
-/// pre-configured DiagonalPolicy::DIAG_ZERO. FormSystemMatrix() supports
-/// DiagonalPolicy::DIAG_ONE and DiagonalPolicy::DIAG_ZERO; FormLinearSystem()
-/// requires DiagonalPolicy::DIAG_ONE.
+/// inspected via BilinearForm::GetExtension(). FormSystemMatrix() treats the
+/// default DiagonalPolicy::DIAG_KEEP as DiagonalPolicy::DIAG_ONE, honors
+/// DiagonalPolicy::DIAG_ONE and DiagonalPolicy::DIAG_ZERO, and rejects other
+/// policies. FormLinearSystem() treats DiagonalPolicy::DIAG_KEEP as
+/// DiagonalPolicy::DIAG_ONE and accepts DIAG_KEEP or DIAG_ONE only.
 ///
 /// Supported finite element spaces (1D/2D/3D, serial, scalar, conforming):
 /// - TensorBasisElement-backed H1_FECollection (uniform order, non-serendipity)
@@ -51,10 +50,14 @@ namespace mfem
 /// the mass term is folded into axis 0 so only @a dim Kronecker products are
 /// evaluated per Mult().
 ///
+/// Each 1D mass and stiffness factor is stored as a DenseMatrix of size
+/// @f$ n_d \times n_d @f$, so factor memory scales as @f$ O(\sum_d n_d^2) @f$
+/// with the 1D DOF counts @f$ n_d @f$.
+///
 /// Input and output vectors may reside on host or device and are synchronized
 /// through MFEM's memory manager; factor products execute on the host. Under
-/// MFEM_THREAD_SAFE, x_lex_buf and y_lex_buf are allocated as local host
-/// buffers rather than mutable members. Concurrent calls to Mult(),
+/// MFEM_THREAD_SAFE, local host scratch buffers are allocated per call instead
+/// of reusing mutable member scratch. Concurrent calls to Mult(),
 /// MultTranspose(), AddMult(), AddMultTranspose(), and AssembleDiagonal() on
 /// the same instance are only safe under host-only execution
 /// (!Device::IsEnabled()) when KroneckerProductOperator executes without

@@ -25,9 +25,22 @@ namespace
 
 Mesh MakeBoxNURBS(const int dim, const real_t len[3], const int order)
 {
+   MFEM_VERIFY(dim >= 1 && dim <= 3, "dim must be 1, 2, or 3.");
    std::ostringstream oss;
    oss << "MFEM NURBS mesh v1.0\n\ndimension\n" << dim << "\n\n";
-   if (dim == 2)
+   if (dim == 1)
+   {
+      oss << "elements\n1\n1 1 0 1\n\n"
+          << "boundary\n2\n1 0 0\n2 0 1\n\n"
+          << "edges\n1\n0 0 1\n\n"
+          << "vertices\n2\n\nknotvectors\n1\n"
+          << "1 2 0 0 1 1\n\n"
+          << "weights\n2.5 2.5\n\n"
+          << "FiniteElementSpace\nFiniteElementCollection: NURBS1\n"
+          << "VDim: 1\nOrdering: 1\n\n"
+          << "0\n" << len[0] << "\n";
+   }
+   else if (dim == 2)
    {
       oss << "elements\n1\n1 3 0 1 2 3\n\n"
           << "boundary\n4\n1 1 0 1\n2 1 1 2\n3 1 2 3\n4 1 3 0\n\n"
@@ -69,7 +82,7 @@ Mesh MakeBoxNURBS(const int dim, const real_t len[3], const int order)
 // Strictly monotonic separable 1D stretch preserving [0, len[d]] endpoints.
 void StretchMesh(Mesh &mesh, const real_t len[3])
 {
-   const real_t pi = real_t(3.14159265358979323846);
+   const real_t pi = real_t(M_PI);
    auto stretch = [&](const real_t c, const int d, const real_t amp)
    {
       return c + (amp * len[d] / pi) * std::sin(pi * c / len[d]);
@@ -271,12 +284,13 @@ TEST_CASE("Kronecker BilinearForm API, modes, and lifecycle",
       Vector v(n), y_leg(n), y_kron(n);
       FillSignedRandom(v, 11);
 
-      // Default DIAG_KEEP -> DIAG_ONE; explicit DIAG_ZERO is preserved.
+      // SetAssemblyLevel(KRONECKER) preserves default DIAG_KEEP and explicit
+      // DIAG_ZERO; DIAG_KEEP maps to DIAG_ONE in FormSystemMatrix/LinearSystem.
       BilinearForm a_kron(&fes);
       a_kron.SetAssemblyLevel(AssemblyLevel::KRONECKER);
-      REQUIRE(a_kron.GetDiagonalPolicy() == Operator::DIAG_ONE);
-      auto *kext = dynamic_cast<KroneckerBilinearFormExtension *>(
-                      a_kron.GetExtension());
+      REQUIRE(a_kron.GetDiagonalPolicy() == Operator::DIAG_KEEP);
+      const auto *kext = dynamic_cast<const KroneckerBilinearFormExtension *>(
+                            a_kron.GetExtension());
       REQUIRE(kext != nullptr);
       REQUIRE_FALSE(kext->IsAssembled());
 
@@ -292,10 +306,29 @@ TEST_CASE("Kronecker BilinearForm API, modes, and lifecycle",
       Az_kron->Mult(v, y_kron);
       REQUIRE(L2Diff(y_kron, y_leg) <= op_tol * y_leg.Norml2());
 
-      // alpha == 0 must leave y untouched.
+      // Assemble default-DIAG_KEEP form and verify FormSystemMatrix parity
+      // against legacy DIAG_ONE and explicit Kronecker DIAG_ONE.
       a_kron.AddDomainIntegrator(new DiffusionIntegrator(cd));
       a_kron.AddDomainIntegrator(new MassIntegrator(cm));
       a_kron.Assemble();
+      REQUIRE(kext->IsAssembled());
+
+      BilinearForm a_leg_one(&fes), a_kron_one(&fes);
+      AssembleHelmholtz(a_leg_one, cd, cm, false, Operator::DIAG_ONE);
+      AssembleHelmholtz(a_kron_one, cd, cm, true, Operator::DIAG_ONE);
+      REQUIRE(a_kron_one.GetDiagonalPolicy() == Operator::DIAG_ONE);
+
+      OperatorHandle A_leg_one, A_kron_keep, A_kron_one;
+      a_leg_one.FormSystemMatrix(ess_tdofs, A_leg_one);
+      a_kron.FormSystemMatrix(ess_tdofs, A_kron_keep);
+      a_kron_one.FormSystemMatrix(ess_tdofs, A_kron_one);
+      A_leg_one->Mult(v, y_leg);
+      A_kron_keep->Mult(v, y_kron);
+      REQUIRE(L2Diff(y_kron, y_leg) <= op_tol * y_leg.Norml2());
+      A_kron_one->Mult(v, y_kron);
+      REQUIRE(L2Diff(y_kron, y_leg) <= op_tol * y_leg.Norml2());
+
+      // alpha == 0 must leave y untouched.
       Vector y0(n), y_zero(n);
       FillSignedRandom(y0, 22);
       y_zero = y0;
@@ -303,7 +336,8 @@ TEST_CASE("Kronecker BilinearForm API, modes, and lifecycle",
       a_kron.AddMultTranspose(v, y_zero, real_t(0));
       REQUIRE(L2Diff(y_zero, y0) == real_t(0));
 
-      // FormLinearSystem + RecoverFEMSolution (copy_interior = 0, 1).
+      // FormLinearSystem + RecoverFEMSolution (copy_interior = 0, 1) under
+      // default DIAG_KEEP (matching legacy DIAG_ONE).
       Vector x_init(n), b_init(n), X_rec(n);
       FillSignedRandom(x_init, 33);
       FillSignedRandom(b_init, 44);
@@ -488,8 +522,14 @@ TEST_CASE("Kronecker BilinearForm 1D/3D and NURBS parity",
 {
    const real_t eps = std::numeric_limits<real_t>::epsilon();
    const real_t op_tol = real_t(1e3) * eps;
+#ifdef MFEM_USE_SINGLE
+   const real_t cg_rtol = real_t(5e-5);
+   const real_t sol_tol = real_t(5e-3);
+#else
    const real_t cg_rtol = real_t(1e2) * eps;
    const real_t sol_tol = real_t(2e4) * eps;
+#endif
+   const real_t len[3] = {real_t(1.3), real_t(0.8), real_t(1.1)};
 
    auto run_parity = [&](const int dim, const int order, const bool is_nurbs,
                          const bool sfc, const bool stretch)
@@ -507,6 +547,10 @@ TEST_CASE("Kronecker BilinearForm 1D/3D and NURBS parity",
    {
       run_parity(1, 3, false, false, true);
    }
+   SECTION("1D single-patch NURBS p=2 (non-unit weights)")
+   {
+      run_parity(1, 2, true, false, false);
+   }
    SECTION("3D H1 p=2 SFC stretched")
    {
       run_parity(3, 2, false, true, true);
@@ -514,6 +558,108 @@ TEST_CASE("Kronecker BilinearForm 1D/3D and NURBS parity",
    SECTION("3D single-patch NURBS p=2 (non-unit weights)")
    {
       run_parity(3, 2, true, false, false);
+   }
+   SECTION("Anisotropic 2D NURBS orders (px=2, py=3)")
+   {
+      Mesh mesh = MakeBoxNURBS(2, len, 1);
+      Array<int> aniso_order(2);
+      aniso_order[0] = 2;
+      aniso_order[1] = 3;
+      NURBSFECollection fec;
+      // FiniteElementSpace takes ownership of aniso_ext (own_ext = 1).
+      auto *aniso_ext = new NURBSExtension(mesh.NURBSExt(), aniso_order);
+      FiniteElementSpace fes(&mesh, aniso_ext, &fec);
+      REQUIRE(fes.GetNURBSext() == aniso_ext);
+      REQUIRE(fes.GetNURBSext() != mesh.NURBSExt());
+      REQUIRE(aniso_ext->GetKnotVector(0)->GetOrder() == 2);
+      REQUIRE(aniso_ext->GetKnotVector(1)->GetOrder() == 3);
+
+      ConstantCoefficient cd(real_t(1.75)), cm(real_t(0.5));
+      BilinearForm a_leg(&fes), a_kron(&fes);
+      AssembleHelmholtz(a_leg, cd, cm, false);
+      AssembleHelmholtz(a_kron, cd, cm, true);
+
+      const auto *kext = dynamic_cast<const KroneckerBilinearFormExtension *>(
+                            a_kron.GetExtension());
+      REQUIRE(kext != nullptr);
+      const int nx = aniso_ext->GetKnotVector(0)->GetNCP();
+      const int ny = aniso_ext->GetKnotVector(1)->GetNCP();
+      REQUIRE(nx != ny);
+      REQUIRE(kext->GetMass1D(0).Height() == nx);
+      REQUIRE(kext->GetMass1D(1).Height() == ny);
+      REQUIRE(kext->GetStiffness1D(0).Height() == nx);
+      REQUIRE(kext->GetStiffness1D(1).Height() == ny);
+      REQUIRE(nx * ny == fes.GetVSize());
+
+      CheckOpParity(a_leg, a_kron, op_tol);
+   }
+   SECTION("2D NURBS with repeated interior knot (C0 multiplicity)")
+   {
+      Mesh mesh = MakeBoxNURBS(2, len, 2);
+      Vector k0(1), k1(0);
+      k0[0] = real_t(0.5);
+      Array<Vector *> knots(2);
+      knots[0] = &k0;
+      knots[1] = &k1;
+      mesh.KnotInsert(knots);
+
+      REQUIRE(mesh.NURBSExt()->GetKnotVector(0)->GetNCP() == 5);
+      REQUIRE(mesh.NURBSExt()->GetKnotVector(0)->GetNE() == 2);
+      REQUIRE(mesh.NURBSExt()->GetKnotVector(1)->GetNCP() == 4);
+
+      NURBSFECollection fec;
+      FiniteElementSpace fes(&mesh, &fec);
+      ConstantCoefficient cd(real_t(1.75)), cm(real_t(0.5));
+      BilinearForm a_leg(&fes), a_kron(&fes);
+      AssembleHelmholtz(a_leg, cd, cm, false);
+      AssembleHelmholtz(a_kron, cd, cm, true);
+
+      const auto *kext = dynamic_cast<const KroneckerBilinearFormExtension *>(
+                            a_kron.GetExtension());
+      REQUIRE(kext != nullptr);
+      REQUIRE(kext->GetMass1D(0).Height() == 5);
+      REQUIRE(kext->GetMass1D(1).Height() == 4);
+
+      CheckOpParity(a_leg, a_kron, op_tol);
+   }
+   SECTION("Distinct FE and geometric NURBS orders")
+   {
+      const int fe_order = GENERATE(-1, 3);
+      CAPTURE(fe_order);
+
+      Mesh mesh = MakeBoxNURBS(2, len, 2);
+      NURBSFECollection fec;
+      // FiniteElementSpace takes ownership of a non-null NURBSExtension.
+      NURBSExtension *fe_ext =
+         (fe_order < 0) ? nullptr
+         : new NURBSExtension(mesh.NURBSExt(), fe_order);
+      FiniteElementSpace fes(&mesh, fe_ext, &fec);
+      REQUIRE((fes.GetNURBSext() == mesh.NURBSExt()) == (fe_order < 0));
+      const int expected_order = (fe_order < 0) ? 2 : fe_order;
+      REQUIRE(fes.GetNURBSext()->GetKnotVector(0)->GetOrder() ==
+              expected_order);
+      REQUIRE(fes.GetNURBSext()->GetKnotVector(1)->GetOrder() ==
+              expected_order);
+
+      ConstantCoefficient cd(real_t(1.75)), cm(real_t(0.5));
+      BilinearForm a_leg(&fes), a_kron(&fes);
+      AssembleHelmholtz(a_leg, cd, cm, false);
+      AssembleHelmholtz(a_kron, cd, cm, true);
+      CheckOpParity(a_leg, a_kron, op_tol);
+   }
+   SECTION("Non-GLL H1 basis (Bernstein / BasisType::Positive)")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(3, 2, Element::QUADRILATERAL, false,
+                                        len[0], len[1], true);
+      StretchMesh(mesh, len);
+      H1_FECollection fec(2, 2, BasisType::Positive);
+      FiniteElementSpace fes(&mesh, &fec);
+
+      ConstantCoefficient cd(real_t(1.75)), cm(real_t(0.5));
+      BilinearForm a_leg(&fes), a_kron(&fes);
+      AssembleHelmholtz(a_leg, cd, cm, false);
+      AssembleHelmholtz(a_kron, cd, cm, true);
+      CheckOpParity(a_leg, a_kron, op_tol);
    }
    SECTION("Graded non-affine 2D NURBS exactness and harmonic patch test")
    {
@@ -575,8 +721,13 @@ TEST_CASE("Kronecker BilinearForm aliasing and host-device sync",
 {
    const real_t eps = std::numeric_limits<real_t>::epsilon();
    const real_t op_tol = real_t(1e3) * eps;
+#ifdef MFEM_USE_SINGLE
+   const real_t cg_rtol = real_t(5e-5);
+   const real_t sol_tol = real_t(5e-3);
+#else
    const real_t cg_rtol = real_t(1e2) * eps;
    const real_t sol_tol = real_t(2e4) * eps;
+#endif
 
    const bool sfc = GENERATE(false, true);
    const int order = sfc ? 2 : 1;
@@ -598,7 +749,7 @@ TEST_CASE("Kronecker BilinearForm aliasing and host-device sync",
    REQUIRE(IsIdentityPerm(kext->GetLexToMFEM()) == expect_identity);
 
    // Host reference results.
-   Vector x_h(n), y0_h(n), y_ref(n), wt_ref(n), ya_ref(n), d_ref(n);
+   Vector x_h(n), y0_h(n), y_ref(n), wt_ref(n), ya_ref(n), wa_ref(n), d_ref(n);
    FillSignedRandom(x_h, 404 + order);
    FillSignedRandom(y0_h, 505 + order);
    const real_t alpha = real_t(-1.5);
@@ -607,11 +758,12 @@ TEST_CASE("Kronecker BilinearForm aliasing and host-device sync",
    a_leg.MultTranspose(x_h, wt_ref);
    ya_ref = y0_h;
    a_leg.AddMult(x_h, ya_ref, alpha);
+   wa_ref = y0_h;
+   a_leg.AddMultTranspose(x_h, wa_ref, alpha);
    a_leg.AssembleDiagonal(d_ref);
 
    // Out-of-place device-resident calls (host poisoned under -d debug).
    Vector x_d(n), y_d(n);
-   y_d.UseDevice(true);
 
    CopyToDevice(x_h, x_d);
    y_d = real_t(9.0);
@@ -628,21 +780,35 @@ TEST_CASE("Kronecker BilinearForm aliasing and host-device sync",
    a_kron.AddMult(x_d, y_d, alpha);
    REQUIRE(L2Diff(y_d, ya_ref) <= op_tol * ya_ref.Norml2());
 
+   CopyToDevice(x_h, x_d);
+   CopyToDevice(y0_h, y_d);
+   a_kron.AddMultTranspose(x_d, y_d, alpha);
+   REQUIRE(L2Diff(y_d, wa_ref) <= op_tol * wa_ref.Norml2());
+
    y_d = real_t(5.0);
    a_kron.AssembleDiagonal(y_d);
    REQUIRE(L2Diff(y_d, d_ref) <= op_tol * d_ref.Norml2());
 
    // In-place aliasing on device-resident vectors.
-   Vector v_d(n), alias_add_ref(x_h);
+   Vector v_d(n), alias_add_ref(x_h), alias_addt_ref(x_h);
    a_leg.AddMult(x_h, alias_add_ref, alpha);
+   a_leg.AddMultTranspose(x_h, alias_addt_ref, alpha);
 
    CopyToDevice(x_h, v_d);
    a_kron.Mult(v_d, v_d);
    REQUIRE(L2Diff(v_d, y_ref) <= op_tol * y_ref.Norml2());
 
    CopyToDevice(x_h, v_d);
+   a_kron.MultTranspose(v_d, v_d);
+   REQUIRE(L2Diff(v_d, wt_ref) <= op_tol * wt_ref.Norml2());
+
+   CopyToDevice(x_h, v_d);
    a_kron.AddMult(v_d, v_d, alpha);
    REQUIRE(L2Diff(v_d, alias_add_ref) <= op_tol * alias_add_ref.Norml2());
+
+   CopyToDevice(x_h, v_d);
+   a_kron.AddMultTranspose(v_d, v_d, alpha);
+   REQUIRE(L2Diff(v_d, alias_addt_ref) <= op_tol * alias_addt_ref.Norml2());
 
    // End-to-end FormLinearSystem -> CG -> RecoverFEMSolution with device inputs.
    if (sfc)
@@ -665,3 +831,162 @@ TEST_CASE("Kronecker BilinearForm aliasing and host-device sync",
       REQUIRE(L2Diff(x_dev, x_leg) <= sol_tol * x_leg.Norml2());
    }
 }
+
+#ifdef MFEM_USE_EXCEPTIONS
+TEST_CASE("Kronecker BilinearForm error handling", "[FEM][Kronecker]")
+{
+   struct DerivedConstCoeff : public ConstantCoefficient
+   {
+      using ConstantCoefficient::Eval;
+      DerivedConstCoeff() : ConstantCoefficient(real_t(1.0)) {}
+      real_t Eval(ElementTransformation &T,
+                  const IntegrationPoint &ip) override
+      {
+         Vector x;
+         T.Transform(ip, x);
+         return constant + x(0);
+      }
+   };
+
+   const real_t len[3] = {real_t(1.0), real_t(1.0), real_t(1.0)};
+
+   SECTION("Non-constant NURBS weights")
+   {
+      Mesh mesh = MakeBoxNURBS(2, len, 2);
+      mesh.NURBSExt()->GetWeights().HostReadWrite()[0] = real_t(3.0);
+      NURBSFECollection fec(2);
+      FiniteElementSpace fes(&mesh, &fec);
+      BilinearForm a(&fes);
+      a.SetAssemblyLevel(AssemblyLevel::KRONECKER);
+      a.AddDomainIntegrator(new DiffusionIntegrator);
+      REQUIRE_THROWS_AS(a.Assemble(), mfem::ErrorException);
+   }
+
+   SECTION("Sheared and curved H1 meshes")
+   {
+      Mesh sheared = Mesh::MakeCartesian2D(2, 2, Element::QUADRILATERAL, false,
+                                           real_t(1.0), real_t(1.0));
+      sheared.GetVertex(sheared.GetNV() - 1)[0] += real_t(0.15);
+      H1_FECollection fec1(1, 2);
+      FiniteElementSpace fes1(&sheared, &fec1);
+      BilinearForm a1(&fes1);
+      a1.SetAssemblyLevel(AssemblyLevel::KRONECKER);
+      a1.AddDomainIntegrator(new DiffusionIntegrator);
+      REQUIRE_THROWS_AS(a1.Assemble(), mfem::ErrorException);
+
+      Mesh curved = Mesh::MakeCartesian2D(2, 2, Element::QUADRILATERAL, false,
+                                          real_t(1.0), real_t(1.0));
+      curved.SetCurvature(2);
+      H1_FECollection fec2(2, 2);
+      FiniteElementSpace fes2(&curved, &fec2);
+      BilinearForm a2(&fes2);
+      a2.SetAssemblyLevel(AssemblyLevel::KRONECKER);
+      a2.AddDomainIntegrator(new DiffusionIntegrator);
+      REQUIRE_THROWS_AS(a2.Assemble(), mfem::ErrorException);
+   }
+
+   SECTION("Unsupported coefficients, integrators, markers, and spaces")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(2, 2, Element::QUADRILATERAL, false,
+                                        real_t(1.0), real_t(1.0));
+      H1_FECollection fec(1, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+
+      FunctionCoefficient fc([](const Vector &x)
+      {
+         return real_t(1.0) + x(0);
+      });
+      DerivedConstCoeff dc;
+      Vector vval(2);
+      vval = real_t(1.0);
+      VectorConstantCoefficient vc(vval);
+      DenseMatrix mval(2, 2);
+      mval = real_t(0.0);
+      mval(0, 0) = real_t(1.0);
+      mval(1, 1) = real_t(2.0);
+      MatrixConstantCoefficient mc(mval);
+
+      auto expect_assemble_throw = [&](auto configure)
+      {
+         BilinearForm a(&fes);
+         a.SetAssemblyLevel(AssemblyLevel::KRONECKER);
+         configure(a);
+         REQUIRE_THROWS_AS(a.Assemble(), mfem::ErrorException);
+      };
+
+      expect_assemble_throw([](BilinearForm &) {});
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new DiffusionIntegrator(fc));
+      });
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new MassIntegrator(fc));
+      });
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new DiffusionIntegrator(dc));
+      });
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new MassIntegrator(dc));
+      });
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new DiffusionIntegrator(vc));
+      });
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new DiffusionIntegrator(mc));
+      });
+      expect_assemble_throw([](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new DiffusionIntegrator);
+         a.AddBoundaryIntegrator(new BoundaryMassIntegrator);
+      });
+
+      Array<int> attr_marker(1);
+      attr_marker = 1;
+      expect_assemble_throw([&](BilinearForm &a)
+      {
+         a.AddDomainIntegrator(new DiffusionIntegrator, attr_marker);
+      });
+
+      FiniteElementSpace vfes(&mesh, &fec, 2);
+      BilinearForm a_vec(&vfes);
+      a_vec.SetAssemblyLevel(AssemblyLevel::KRONECKER);
+      a_vec.AddDomainIntegrator(new DiffusionIntegrator);
+      REQUIRE_THROWS_AS(a_vec.Assemble(), mfem::ErrorException);
+   }
+
+   SECTION("Lifecycle guards and DIAG_ZERO in FormLinearSystem")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(2, 2, Element::QUADRILATERAL, false,
+                                        real_t(1.0), real_t(1.0));
+      H1_FECollection fec(1, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      const int n = fes.GetTrueVSize();
+      const Array<int> ess_tdofs = GetAllBdrTrueDofs(mesh, fes);
+
+      BilinearForm a(&fes);
+      a.SetAssemblyLevel(AssemblyLevel::KRONECKER);
+      a.SetDiagonalPolicy(Operator::DIAG_ZERO);
+      a.AddDomainIntegrator(new DiffusionIntegrator);
+
+      Vector x(n), b(n);
+      x = real_t(0.0);
+      b = real_t(1.0);
+      REQUIRE_THROWS_AS(a.Mult(x, b), mfem::ErrorException);
+
+      a.Assemble();
+      OperatorHandle A;
+      Vector X, B;
+      REQUIRE_THROWS_AS(a.FormLinearSystem(ess_tdofs, x, b, A, X, B),
+                        mfem::ErrorException);
+
+      a.Update();
+      REQUIRE_THROWS_AS(a.Mult(x, b), mfem::ErrorException);
+   }
+}
+#endif
+

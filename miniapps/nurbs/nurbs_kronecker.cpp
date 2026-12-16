@@ -8,11 +8,25 @@
 // MFEM is free software; you can redistribute it and/or modify it under the
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
+//
+//               MFEM Kronecker-Product BilinearForm Miniapp
+//
+// Compile with: make nurbs_kronecker
+//
+// Sample runs:  nurbs_kronecker
+//               nurbs_kronecker -d 3 -n 8 -o 2
+//               nurbs_kronecker -m ../../data/square-nurbs.mesh -r 3
+//               nurbs_kronecker -m ../../data/cube-nurbs.mesh -r 2 -o 2
+//
+// Description:  This miniapp solves the scalar Poisson problem -Delta u = 1
+//               with homogeneous Dirichlet boundary conditions on an
+//               axis-aligned Cartesian or single-patch NURBS mesh using
+//               AssemblyLevel::KRONECKER and Conjugate Gradients.
 
-#include "fem/bilinearform.hpp"
-#include "fem/kronecker_bilinearform.hpp"
 #include "mfem.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <memory>
 
 using namespace mfem;
@@ -22,7 +36,7 @@ int main(int argc, char *argv[])
    const char *mesh_file = "";
    int dim = 2;
    int n = 16;
-   int order = 2;
+   int order = -1;
    int ref_levels = 0;
 
    OptionsParser args(argc, argv);
@@ -33,7 +47,8 @@ int main(int argc, char *argv[])
    args.AddOption(&n, "-n", "--nx",
                   "Elements per axis for the generated Cartesian grid.");
    args.AddOption(&order, "-o", "--order",
-                  "H1 polynomial order (for Cartesian grids).");
+                  "Finite element order (-1: mesh order for NURBS, "
+                  "2 for H1).");
    args.AddOption(&ref_levels, "-r", "--ref-levels",
                   "Number of uniform refinement levels.");
    args.Parse();
@@ -43,6 +58,11 @@ int main(int argc, char *argv[])
       return 1;
    }
    args.PrintOptions(mfem::out);
+
+   MFEM_VERIFY(order == -1 || order >= 1,
+               "Finite element order must be -1 (default) or >= 1.");
+   MFEM_VERIFY(ref_levels >= 0,
+               "Number of refinement levels must be >= 0.");
 
    // 1. Build a straight Cartesian grid (or load an axis-aligned mesh file).
    Mesh mesh;
@@ -56,17 +76,17 @@ int main(int argc, char *argv[])
       MFEM_VERIFY(n >= 1, "Elements per axis must be >= 1.");
       if (dim == 1)
       {
-         mesh = Mesh::MakeCartesian1D(n, 1.0);
+         mesh = Mesh::MakeCartesian1D(n, real_t(1.0));
       }
       else if (dim == 2)
       {
          mesh = Mesh::MakeCartesian2D(n, n, Element::QUADRILATERAL,
-                                      false, 1.0, 1.0);
+                                      false, real_t(1.0), real_t(1.0));
       }
       else
       {
          mesh = Mesh::MakeCartesian3D(n, n, n, Element::HEXAHEDRON,
-                                      1.0, 1.0, 1.0);
+                                      real_t(1.0), real_t(1.0), real_t(1.0));
       }
    }
 
@@ -79,27 +99,38 @@ int main(int argc, char *argv[])
    std::unique_ptr<FiniteElementCollection> fec;
    if (mesh.NURBSExt() != nullptr)
    {
-      fec = std::make_unique<NURBSFECollection>();
+      if (order >= 1)
+      {
+         fec = std::make_unique<NURBSFECollection>(order);
+      }
+      else
+      {
+         fec = std::make_unique<NURBSFECollection>();
+      }
    }
    else
    {
-      fec = std::make_unique<H1_FECollection>(order, mesh.Dimension());
+      const int h1_order = (order >= 1) ? order : 2;
+      fec = std::make_unique<H1_FECollection>(h1_order, mesh.Dimension());
    }
    FiniteElementSpace fespace(&mesh, fec.get());
 
-   Array<int> ess_bdr(mesh.bdr_attributes.Max());
-   ess_bdr = 1;
    Array<int> ess_tdof_list;
-   fespace.GetEssentialTrueDofs(ess_bdr, ess_tdof_list);
+   if (mesh.bdr_attributes.Size())
+   {
+      Array<int> ess_bdr(mesh.bdr_attributes.Max());
+      ess_bdr = 1;
+      fespace.GetEssentialTrueDofs(ess_bdr, ess_tdof_list);
+   }
 
    // 3. Assemble RHS (-Delta u = 1) and Kronecker bilinear form.
-   ConstantCoefficient one(1.0);
+   ConstantCoefficient one(real_t(1.0));
    LinearForm b(&fespace);
    b.AddDomainIntegrator(new DomainLFIntegrator(one));
    b.Assemble();
 
    GridFunction x(&fespace);
-   x = 0.0;
+   x = real_t(0.0);
 
    BilinearForm a(&fespace);
    a.SetAssemblyLevel(AssemblyLevel::KRONECKER);
@@ -111,8 +142,11 @@ int main(int argc, char *argv[])
    a.FormLinearSystem(ess_tdof_list, x, b, A, X, B);
 
    // 4. Solve with unpreconditioned CG and recover the grid function.
+   const real_t cg_rtol = std::max(real_t(1e-10),
+                                   real_t(5e2) *
+                                   std::numeric_limits<real_t>::epsilon());
    CGSolver cg;
-   cg.SetRelTol(1e-10);
+   cg.SetRelTol(cg_rtol);
    cg.SetMaxIter(2000);
    cg.SetPrintLevel(1);
    cg.SetOperator(*A);

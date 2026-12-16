@@ -290,7 +290,14 @@ if (MFEM_ENABLE_TESTING)
   add_test(NAME nurbs_stokes_hybrid_ser
     COMMAND $<TARGET_FILE:nurbs_stokes> -no-vis
         -r 1 --boundary-conditions 1)
-        
+
+  add_test(NAME nurbs_kronecker_cart_2d_ser
+    COMMAND $<TARGET_FILE:nurbs_kronecker> -d 2 -n 8 -o 2)
+
+  add_test(NAME nurbs_kronecker_square_nurbs_ser
+    COMMAND $<TARGET_FILE:nurbs_kronecker> -m ../../data/square-nurbs.mesh
+    -r 2 -o 2)
+
 endif()
 
 if (MFEM_USE_MPI)
