@@ -42,6 +42,7 @@
 
 #include "dist_solver.hpp"
 #include "integrator_hdiv.hpp"
+#include "split_output.hpp"
 
 #include "tudship-util.hpp"
 
@@ -427,6 +428,11 @@ int main(int argc, char *argv[])
    vdc.RegisterField("p", &x_p);
    vdc.RegisterField("phi", &x_phi);
 
+   // VisIt cannot read the split space of phi: write phi also as a standard
+   // linear field, on the mesh of the simplices of the split
+   SplitVisItOutput split_vdc(MPI_COMM_WORLD, "step_split", pmesh, vis_dir);
+   split_vdc.RegisterField("phi", x_phi);
+
    // Define initial condition from file
    real_t t = 0.0;
    int si = 0, vi = 1;
@@ -455,6 +461,7 @@ int main(int argc, char *argv[])
       vdc.SetCycle(0);
       vdc.SetTime(0.0);
       vdc.Save();
+      split_vdc.Save(0, 0.0);
    }
 
    // Define the physical parameters
@@ -642,6 +649,7 @@ int main(int argc, char *argv[])
          vdc.SetCycle(vi);
          vdc.SetTime(dt_vis*vi);
          vdc.Save();
+         split_vdc.Save(vi, dt_vis*vi);
          vi++;
       }
    }
