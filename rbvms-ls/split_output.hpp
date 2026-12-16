@@ -58,7 +58,7 @@ private:
    VisItDataCollection vdc;
 
    /// Set the linear field from the split field
-   void MapField(const Field &field) const;
+   void MapField(Field &field);
 
 public:
    /** Serial output of fields on @a mesh_, in the collection @a name in the
@@ -80,7 +80,9 @@ public:
    SplitVisItOutput &operator=(const SplitVisItOutput &) = delete;
 
    /** Add the scalar split field @a gf to the output. It must outlive this
-       object; its values are read in Save(). */
+       object; its values are read in Save(). Only fields in a split space are
+       written exactly: any other field is interpolated at the vertices of the
+       simplices. */
    void RegisterField(const std::string &name, const GridFunction &gf);
 
    /// Write the current values of all registered fields

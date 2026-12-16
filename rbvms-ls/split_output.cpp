@@ -160,7 +160,7 @@ void SplitVisItOutput::RegisterField(const std::string &name,
    vdc.RegisterField(name, fields.back().linear.get());
 }
 
-void SplitVisItOutput::MapField(const Field &field) const
+void SplitVisItOutput::MapField(Field &field)
 {
    // The dofs of the linear field are its values at the vertices
    const IntegrationRule points = GetSplitPoints(mesh.Dimension());
@@ -177,7 +177,7 @@ void SplitVisItOutput::MapField(const Field &field) const
 
 void SplitVisItOutput::Save(int cycle, real_t time)
 {
-   for (const Field &field : fields) { MapField(field); }
+   for (Field &field : fields) { MapField(field); }
    vdc.SetCycle(cycle);
    vdc.SetTime(time);
    vdc.Save();

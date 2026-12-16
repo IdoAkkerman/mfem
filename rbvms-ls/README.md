@@ -204,9 +204,10 @@ VisIt reads the velocity and pressure from the collection `step`, but not the
 level set: its built-in MFEM does not know the split spaces. The level set is
 therefore also written to a second collection, `step_split` in the same
 directory, as a standard linear field on the mesh of the simplices of the
-split. The values are the same on each simplex; only the geometry is
-approximated on curved meshes, because the simplices are straight-sided. Open
-`step_split_*.mfem_root` in VisIt to plot `phi`.
+split. The values are the same on each simplex, up to the output precision;
+only the geometry is approximated on curved meshes, because the simplices are
+straight-sided. Open `step_split_*.mfem_root` in VisIt to plot `phi`, and
+`step_0*.mfem_root` (without the `step_split` files) to plot `u` and `p`.
 
 Dambreak, with the same options as `rbvms-ls-hdiv` above:
 ```
