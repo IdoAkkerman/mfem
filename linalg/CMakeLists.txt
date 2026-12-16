@@ -24,6 +24,7 @@ list(APPEND SRCS
   constraints.cpp
   densemat.cpp
   bandmatrix.cpp
+  fastdiag.cpp
   filteredsolver.cpp
   handle.cpp
   matrix.cpp
@@ -58,6 +59,7 @@ list(APPEND HDRS
   dinvariants.hpp
   dtensor.hpp
   dual.hpp
+  fastdiag.hpp
   filteredsolver.hpp
   handle.hpp
   invariants.hpp
