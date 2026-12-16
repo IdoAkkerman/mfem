@@ -22,6 +22,7 @@
 #include "fe/fe_nurbs.hpp"
 #include "fe_coll.hpp"
 #include "fespace.hpp"
+#include "general/error.hpp"
 #include "geom.hpp"
 #include "gridfunc.hpp"
 #include "intrules.hpp"
@@ -59,23 +60,14 @@ real_t BaseTol()
    return real_t(64) * std::numeric_limits<real_t>::epsilon();
 }
 
-// Compute the product of non-negative integers with overflow checking.
+// Compute the product of >0 integers with overflow checking.
 int CheckedIntProduct(const Array<int> &dims)
 {
-   for (int i = 0; i < dims.Size(); ++i)
-   {
-      MFEM_VERIFY(dims[i] >= 0,
-                  "Negative tensor dimension in Kronecker assembly.");
-      if (dims[i] == 0)
-      {
-         return 0;
-      }
-   }
-
    const int max_int = std::numeric_limits<int>::max();
    int acc = 1;
    for (int i = 0; i < dims.Size(); ++i)
    {
+      MFEM_VERIFY(dims[i] > 0, "dims[i] must be > 0.")
       MFEM_VERIFY(acc <= max_int / dims[i],
                   "Integer overflow in Kronecker tensor dimension product.");
       acc *= dims[i];
