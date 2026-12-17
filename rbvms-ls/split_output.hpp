@@ -61,19 +61,12 @@ private:
    void MapField(Field &field);
 
 public:
-   /** Serial output of fields on @a mesh_, in the collection @a name in the
-       directory @a prefix_path. The mesh must outlive this object and not
-       change. */
-   SplitVisItOutput(const std::string &name, const Mesh &mesh_,
-                    const std::string &prefix_path);
-
-#ifdef MFEM_USE_MPI
-   /** Parallel output: each rank of @a comm writes the fields on its own local
-       mesh @a mesh_, e.g. a ParMesh. Vertices shared between ranks are written
-       by each of them. */
+   /** Output in the collection @a name in the directory @a prefix_path. Each rank
+       of @a comm writes the fields on its own local mesh @a mesh_, e.g. a
+       ParMesh. Vertices shared between ranks are written by each of them. The
+       mesh must outlive this object and not change. */
    SplitVisItOutput(MPI_Comm comm, const std::string &name, const Mesh &mesh_,
                     const std::string &prefix_path);
-#endif
 
    // The members point to each other
    SplitVisItOutput(const SplitVisItOutput &) = delete;

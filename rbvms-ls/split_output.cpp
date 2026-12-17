@@ -128,16 +128,6 @@ Mesh mfem::MakeSplitSimplexMesh(const Mesh &mesh)
    return simplex_mesh;
 }
 
-SplitVisItOutput::SplitVisItOutput(const std::string &name, const Mesh &mesh_,
-                                   const std::string &prefix_path)
-   : mesh(mesh_), simplex_mesh(MakeSplitSimplexMesh(mesh_)),
-     fec(1, mesh_.Dimension()), fes(&simplex_mesh, &fec),
-     vdc(name, &simplex_mesh)
-{
-   vdc.SetPrefixPath(prefix_path);
-}
-
-#ifdef MFEM_USE_MPI
 SplitVisItOutput::SplitVisItOutput(MPI_Comm comm, const std::string &name,
                                    const Mesh &mesh_,
                                    const std::string &prefix_path)
@@ -147,7 +137,6 @@ SplitVisItOutput::SplitVisItOutput(MPI_Comm comm, const std::string &name,
 {
    vdc.SetPrefixPath(prefix_path);
 }
-#endif
 
 void SplitVisItOutput::RegisterField(const std::string &name,
                                      const GridFunction &gf)
