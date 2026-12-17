@@ -13,6 +13,7 @@
 #include "unit_tests.hpp"
 #include "linalg/dtensor.hpp"
 
+#include <cmath>
 
 using namespace mfem;
 
@@ -194,3 +195,108 @@ TEST_CASE("Approximate inverse of BandMatrix", "[BandMatrix]")
       }
    }
 }
+
+#ifdef MFEM_USE_LAPACK
+
+/// Build the symmetric tridiagonal 1D Laplacian of size n (bandwidth 1).
+/// Analytic eigenvalues: 2 - 2*cos(k*pi/(n+1)), k = 1..n.
+static void BuildLaplacian1D(int n, DenseMatrix &K)
+{
+   K.SetSize(n, n);
+   K = 0.0;
+   for (int i = 0; i < n; i++)
+   {
+      K(i, i) = 2.0;
+      if (i > 0)     { K(i, i-1) = -1.0; }
+      if (i < n - 1) { K(i, i+1) = -1.0; }
+   }
+}
+
+TEST_CASE("DenseMatrixGenEigensystem", "[BandMatrix]")
+{
+   int n = GENERATE(4, 6, 8);
+
+   DenseMatrix K(n), M(n);
+   BuildLaplacian1D(n, K);
+   M = DenseMatrix::Identity(n);
+
+   DenseMatrixGenEigensystem eig(K, M);
+   eig.Eval();
+
+   const Vector    &lambda = eig.Eigenvalues();
+   const DenseMatrix &U    = eig.Eigenvectors();
+
+   SECTION("Eigenvalues match analytic values")
+   {
+      for (int k = 0; k < n; k++)
+      {
+         real_t analytic = 2.0 - 2.0 * cos((k + 1) * M_PI / (n + 1));
+         REQUIRE(lambda[k] == MFEM_Approx(analytic));
+      }
+   }
+
+   SECTION("M-orthonormality: U^T M U = I")
+   {
+      DenseMatrix UtU(n);
+      MultAtB(U, U, UtU);
+      UtU -= DenseMatrix::Identity(n);
+      REQUIRE(UtU.FNorm() == MFEM_Approx(0.0, 1e-10, 1e-10));
+   }
+
+   SECTION("Reconstruction: U^T K U = diag(lambda)")
+   {
+      DenseMatrix KU(n), UtKU(n);
+      Mult(K, U, KU);
+      MultAtB(U, KU, UtKU);
+      for (int k = 0; k < n; k++) { UtKU(k, k) -= lambda[k]; }
+      REQUIRE(UtKU.FNorm() == MFEM_Approx(0.0, 1e-10, 1e-10));
+   }
+}
+
+TEST_CASE("BandMatrixGenEigensystem", "[BandMatrix]")
+{
+   int n = GENERATE(4, 6, 8);
+
+   DenseMatrix K_dense(n), M_dense(n);
+   BuildLaplacian1D(n, K_dense);
+   M_dense = DenseMatrix::Identity(n);
+
+   BandMatrix K(K_dense, 1);
+   BandMatrix M(M_dense, 0);
+
+   BandMatrixGenEigensystem beig(K, M);
+   beig.Eval();
+
+   const Vector    &lambda = beig.Eigenvalues();
+   const DenseMatrix &U    = beig.Eigenvectors();
+
+   SECTION("Eigenvalues match analytic values")
+   {
+      for (int k = 0; k < n; k++)
+      {
+         real_t analytic = 2.0 - 2.0 * cos((k + 1) * M_PI / (n + 1));
+         REQUIRE(lambda[k] == MFEM_Approx(analytic));
+      }
+   }
+
+   SECTION("M-orthonormality: U^T M U = I")
+   {
+      DenseMatrix UtU(n);
+      MultAtB(U, U, UtU);
+      UtU -= DenseMatrix::Identity(n);
+      REQUIRE(UtU.FNorm() == MFEM_Approx(0.0, 1e-10, 1e-10));
+   }
+
+   SECTION("Eigenvalues match DenseMatrixGenEigensystem")
+   {
+      DenseMatrixGenEigensystem deig(K_dense, M_dense);
+      deig.Eval();
+      const Vector &dlambda = deig.Eigenvalues();
+      for (int k = 0; k < n; k++)
+      {
+         REQUIRE(lambda[k] == MFEM_Approx(dlambda[k]));
+      }
+   }
+}
+
+#endif // MFEM_USE_LAPACK
