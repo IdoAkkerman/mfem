@@ -61,8 +61,8 @@ private:
    void MapField(Field &field);
 
 public:
-   /** Output in the collection @a name in the directory @a prefix_path. Each rank
-       of @a comm writes the fields on its own local mesh @a mesh_, e.g. a
+   /** Output in the collection @a name in the directory @a prefix_path. Each
+       rank of @a comm writes the fields on its own local mesh @a mesh_, e.g. a
        ParMesh. Vertices shared between ranks are written by each of them. The
        mesh must outlive this object and not change. */
    SplitVisItOutput(MPI_Comm comm, const std::string &name, const Mesh &mesh_,

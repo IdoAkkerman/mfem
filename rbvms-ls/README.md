@@ -124,9 +124,12 @@ equation has no PSPG terms.
 
 This solver and the two versions of it below (`rbvms-ls-hdiv-split` and
 `rbvms-ls-hdiv-sharp`) run in parallel. Parallel NURBS H(div) spaces come from
-[mfem#5098](https://github.com/mfem/mfem/pull/5098). The results do not depend
-on the number of ranks, up to the solver tolerances; the iteration counts can
-differ, because the ILU preconditioners are local to each rank. Limitations:
+[mfem#5098](https://github.com/mfem/mfem/pull/5098). As long as the solvers
+converge, the results do not depend on the number of ranks, up to the solver
+tolerances. The iteration counts do, because the preconditioners depend on the
+partition.
+
+Limitations:
 
 - Single-patch NURBS meshes only (`NURBSExtension::GetDivExtension`).
 - The velocity gradient uses `CalcPhysDVShape`, exact for affine elements.
