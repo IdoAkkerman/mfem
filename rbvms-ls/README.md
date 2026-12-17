@@ -120,11 +120,15 @@ prbvms -m von-karman-nurbs.mesh -r 4 -o 2 \
 NURBS space and the pressure in the compatible NURBS space (as in
 `miniapps/nurbs/nurbs_stokes.cpp`), so that div(V_h) = Q_h and the discrete
 velocity is divergence free up to the solver tolerances. The continuity
-equation has no PSPG terms. Limitations:
+equation has no PSPG terms.
+
+This solver and the two versions of it below (`rbvms-ls-hdiv-split` and
+`rbvms-ls-hdiv-sharp`) run in parallel. Parallel NURBS H(div) spaces come from
+[mfem#5098](https://github.com/mfem/mfem/pull/5098). The results do not depend
+on the number of ranks, up to the solver tolerances; the iteration counts can
+differ, because the ILU preconditioners are local to each rank. Limitations:
 
 - Single-patch NURBS meshes only (`NURBSExtension::GetDivExtension`).
-- Serial only, run on one MPI rank: `ParFiniteElementSpace` does not support
-  NURBS H(div) spaces (`ConstructTrueNURBSDofs` uses the scalar dof groups).
 - The velocity gradient uses `CalcPhysDVShape`, exact for affine elements.
 - The normal velocity is imposed strongly on all boundaries and keeps its
   initial value. The tangential velocity is free (`--slip-bdr`) or imposed
@@ -149,7 +153,7 @@ Compile the case library first, e.g. `gcc -shared -fPIC -o ldc.so ldc.c`.
 
 Lid driven cavity, single fluid, Re = 100:
 ```
- rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l ldc.so --weak-bdr 1 -rho0 1 -rho1 1 -mu0 0.01 -mu1 0.01 \
 -dt 0.05 -tf 2 -dtv 1
 ```
@@ -160,19 +164,19 @@ and Newton stalls. Without any discontinuity capturing the run diverges when
 the water hits the wall (t = 0.34 on this mesh); the inconsistent one
 (`-nsk0 1`) keeps it stable:
 ```
- rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 -nsk0 1
 ```
 and for comparison `rbvms-ls` on the same mesh, with the same options:
 ```
- mpirun -np 1 rbvms-ls -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l dambreak.so --normal-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 \
 -nsk0 1 -nsk1 0 -lt 1e-6
 ```
 
 Manufactured Stokes solution (`mms.c`, as problem 3 of `nurbs_stokes`):
 ```
- rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l mms.so --weak-bdr 1 -rho0 1e-3 -rho1 1e-3 -mu0 1 -mu1 1 \
 -dt 1 -tf 4 -dtv 100
 ```
@@ -211,12 +215,12 @@ straight-sided. Open `step_split_*.mfem_root` in VisIt to plot `phi`, and
 
 Dambreak, with the same options as `rbvms-ls-hdiv` above:
 ```
- rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l dambreak.so --slip-bdr 1 -s 45 -dt 0.01 -tf 0.5 -dtv 0.1 -nsk0 1
 ```
 Lid driven cavity, single fluid, Re = 100:
 ```
- rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls-hdiv-split -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l ldc.so --weak-bdr 1 -rho0 1 -rho1 1 -mu0 0.01 -mu1 0.01 \
 -dt 0.05 -tf 2 -dtv 1
 ```
@@ -246,7 +250,8 @@ Each step writes to `output_000000.dat` the volume after the flow update and
 after the correction, the shift, the L2 norm of div u, the Newton and FGMRES
 iteration counts, the number of element cut rules built and the time spent on
 them (both since the start, without boundary faces), and the time of the solve
-of this step.
+of this step. The number of rules is the sum over all ranks; the times are
+those of the slowest rank.
 
 As for `rbvms-ls-hdiv-split`, VisIt cannot read the split level set in the
 collection `step`; plot `phi` from the second collection, `step_split`.
@@ -258,6 +263,6 @@ iteration limit; with `--reduced` it still diverges there.
 
 Dambreak:
 ```
- rbvms-ls-hdiv-sharp -m ../../data/square-nurbs.mesh -r 4 -o 1 \
+mpirun -np 4 rbvms-ls-hdiv-sharp -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -l dambreak.so --slip-bdr 1 -s 45 -dt 0.005 -tf 0.4 -dtv 0.1 -nsk0 1
 ```
