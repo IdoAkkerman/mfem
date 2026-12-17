@@ -2659,7 +2659,8 @@ void FiniteElementSpace::OwnNURBSext(NURBSExtension *ext)
    own_ext = 1;
 }
 
-void FiniteElementSpace::UpdateNURBS()
+
+void FiniteElementSpace::UpdateNURBS(bool build_new_VNURBSext)
 {
    MFEM_VERIFY(NURBSext, "NURBSExt not defined.");
 
@@ -2675,28 +2676,31 @@ void FiniteElementSpace::UpdateNURBS()
 
    // Depending on the element type create the appropriate extensions
    // for the individual components.
-   dynamic_cast<const NURBSFECollection *>(fec)->Reset();
-
-   if (dynamic_cast<const NURBS_HDivFECollection *>(fec))
+   if (build_new_VNURBSext)
    {
-      bool H1 = dynamic_cast<const NURBS_HDivH1FECollection *>(fec);
-      VNURBSext.SetSize(mesh->Dimension());
-      for (int d = 0; d < mesh->Dimension(); d++)
+      dynamic_cast<const NURBSFECollection *>(fec)->Reset();
+
+      if (dynamic_cast<const NURBS_HDivFECollection *>(fec))
       {
-         VNURBSext[d] = NURBSext->GetDivExtension(d, H1);
+         VNURBSext.SetSize(mesh->Dimension());
+         for (int d = 0; d < mesh->Dimension(); d++)
+         {
+            VNURBSext[d] = NURBSext->GetDivExtension(d);
+         }
+      }
+
+      if (dynamic_cast<const NURBS_HCurlFECollection *>(fec))
+      {
+         if (dynamic_cast<const NURBS_HCurlFECollection *>(fec))
+         {
+            VNURBSext.SetSize(mesh->Dimension());
+            for (int d = 0; d < mesh->Dimension(); d++)
+            {
+               VNURBSext[d] = NURBSext->GetCurlExtension(d);
+            }
+         }
       }
    }
-
-   if (dynamic_cast<const NURBS_HCurlFECollection *>(fec))
-   {
-      bool H1 = dynamic_cast<const NURBS_HCurlH1FECollection *>(fec);
-      VNURBSext.SetSize(mesh->Dimension());
-      for (int d = 0; d < mesh->Dimension(); d++)
-      {
-         VNURBSext[d] = NURBSext->GetCurlExtension(d,H1);
-      }
-   }
-
    // If required: concatenate the dof tables of the individual components into
    // one dof table for the vector fespace.
    if (VNURBSext.Size() == 2)
