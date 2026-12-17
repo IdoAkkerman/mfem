@@ -76,7 +76,7 @@ void FastDiagonalizationSolver::Mult(const Vector &b, Vector &x) const
 
    // 5. Transform back: F = Qx Y Qy^T
    mfem::Mult(Qx, Y, T);
-   mfem:MultABt(T, Qy, F);
+   mfem::MultABt(T, Qy, F);
 
    // 6. Scatter
    for (int k = 0; k < nx*ny; k++) { x[lex2glob[k]] = f[k]; }

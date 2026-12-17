@@ -374,20 +374,14 @@ TEST_CASE("KroneckerProductOperator API and Semantics",
       REQUIRE(RelativeDiffL2(view, w_ref) <= RelativeTol(300));
    }
 
+#ifdef MFEM_USE_EXCEPTIONS
    SECTION("Zero-dimension factor")
    {
       const DenseMatrix Z(0, 3);
       const DenseMatrix B = MakeRandomDense(4, 5, 350);
-      const KroneckerProductOperator op({&Z, &B});
-      REQUIRE(op.Height() == 0);
-      REQUIRE(op.Width() == 15);
-#ifdef MFEM_USE_EXCEPTIONS
-      const Vector x = MakeRandomVector(15, 351);
-      Vector y(0), z(0), w(15);
-      REQUIRE_THROWS_AS(op.Mult(x, y), ErrorException);
-      REQUIRE_THROWS_AS(op.MultTranspose(z, w), ErrorException);
-#endif
+      REQUIRE_THROWS_AS(KroneckerProductOperator({&Z, &B}), ErrorException);
    }
+#endif
 
 #if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
    SECTION("Concurrent calls under MFEM_THREAD_SAFE")

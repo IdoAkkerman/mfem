@@ -14,7 +14,7 @@
 
 #include "../config/config.hpp"
 #include "../general/array.hpp"
-#include "fast_diagonalization.hpp"
+#include "fastdiag.hpp"
 #include "operator.hpp"
 
 #include <vector>

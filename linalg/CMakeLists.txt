@@ -28,6 +28,7 @@ list(APPEND SRCS
   densemat_gen_eigensystem.cpp
   filteredsolver.cpp
   handle.cpp
+  kronecker_preconditioner.cpp
   kronecker.cpp
   matrix.cpp
   mma.cpp
@@ -68,6 +69,7 @@ list(APPEND HDRS
   invariants.hpp
   kernels.hpp
   kronecker.hpp
+  kronecker_preconditioner.cpp
   lapack.hpp
   linalg.hpp
   matrix.hpp
