@@ -635,21 +635,6 @@ real_t SchurScaleCoefficient::Eval(ElementTransformation &T,
    return dt/(mu + rho*h2/dt);
 }
 
-// Wrap the SparseMatrix in a HypreParMatrix and set up the hypre solver
-void SerialHypreSolver::SetOperator(const Operator &op)
-{
-   const SparseMatrix *A = dynamic_cast<const SparseMatrix *>(&op);
-   MFEM_VERIFY(A, "SerialHypreSolver needs a SparseMatrix");
-   height = width = A->Height();
-   row_starts[0] = 0;
-   row_starts[1] = A->Height();
-   std::unique_ptr<HypreParMatrix> new_mat(
-      new HypreParMatrix(MPI_COMM_SELF, A->Height(), row_starts,
-                         const_cast<SparseMatrix *>(A)));
-   solver->SetOperator(*new_mat);
-   mat = std::move(new_mat);
-}
-
 // Constructor
 SaddlePointLUPreconditioner::SaddlePointLUPreconditioner(
    const Array<int> &offsets_)
@@ -705,13 +690,13 @@ static Array<int> VelocityPressureOffsets(const Array<int> &offsets)
 JacobianPreconditioner::JacobianPreconditioner(const Array<int> &offsets_,
                                                Solver *mom_pc_,
                                                Solver *ls_pc_,
-                                               FiniteElementSpace &p_space,
+                                               ParFiniteElementSpace &p_space,
                                                Coefficient &schur_scale)
    : Solver(offsets_.Last()),
      offsets(offsets_),
      up_offsets(VelocityPressureOffsets(offsets_)),
      mom_pc(mom_pc_), ls_pc(ls_pc_),
-     schur_form(&p_space),
+     schur_form(&p_space), schur_solver(p_space.GetComm()),
      saddle_pc(up_offsets)
 {
    schur_form.AddDomainIntegrator(new MassIntegrator(schur_scale));
@@ -735,8 +720,8 @@ void JacobianPreconditioner::SetOperator(const Operator &op)
    schur_form.Update();
    schur_form.Assemble();
    schur_form.Finalize();
-   schur_smoother.SetOperator(schur_form.SpMat());
-   schur_solver.SetOperator(schur_form.SpMat());
+   schur_mat.reset(schur_form.ParallelAssemble());
+   schur_solver.SetOperator(*schur_mat); // also sets up schur_smoother
 
    saddle_pc.SetBlock(0, 0, mom_pc.get());
    saddle_pc.SetBlock(0, 1, &J.GetBlock(0,1));

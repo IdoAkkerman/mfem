@@ -314,9 +314,9 @@ void SharpWeakBCIntegrator::AssembleFaceGrad(
 }
 
 // Volume where the level set is positive
-real_t ComputePositiveVolume(const GridFunction &phi)
+real_t ComputePositiveVolume(const ParGridFunction &phi)
 {
-   const FiniteElementSpace &fes = *phi.FESpace();
+   const ParFiniteElementSpace &fes = *phi.ParFESpace();
    GridFunctionCoefficient phi_cf(&phi);
    LinearCutIntRules cut_rules(1, phi_cf);
    IntegrationRule ir;
@@ -334,14 +334,16 @@ real_t ComputePositiveVolume(const GridFunction &phi)
          volume += ip.weight * Tr.Weight();
       }
    }
+   MPI_Allreduce(MPI_IN_PLACE, &volume, 1, MPITypeMap<real_t>::mpi_type,
+                 MPI_SUM, fes.GetComm());
    return volume;
 }
 
 // Shift the level set to the given volume
 real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
-                     GridFunction &phi)
+                     ParGridFunction &phi)
 {
-   GridFunction shifted(phi);
+   ParGridFunction shifted(phi);
    // Volume error for the shift c, an increasing function of c
    auto error = [&](real_t c)
    {
@@ -356,7 +358,9 @@ real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
 
    // Bracket the shift [a,b]. After 11 doublings |b| exceeds the largest level
    // set value, so the volume is zero or the whole domain.
-   real_t step = (fa > 0.0 ? -1e-3 : 1e-3)*phi.Normlinf();
+   const real_t phi_max = GlobalLpNorm(infinity(), phi.Normlinf(),
+                                       phi.ParFESpace()->GetComm());
+   real_t step = (fa > 0.0 ? -1e-3 : 1e-3)*phi_max;
    real_t b = step, fb = error(b);
    int num_doubled = 0;
    while (fa*fb > 0.0 && std::abs(fb) > tol)
@@ -379,7 +383,7 @@ real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
       else { fa *= 0.5; }
       b = c; fb = fc;
    }
-   if (std::abs(fc) > tol)
+   if (std::abs(fc) > tol && Mpi::Root())
    {
       MFEM_WARNING("Volume correction not converged, error " << fc);
    }

@@ -32,9 +32,6 @@
 //    imposed weakly with Nitsche (--weak-bdr).
 //  - Block lower triangular preconditioner with a scaled pressure mass matrix
 //    for the Schur complement (--schur-scaling).
-//  - Serial only: parallel NURBS H(div) spaces are not supported by
-//    ParFiniteElementSpace. The level set is mirrored in a ParGridFunction
-//    on one rank for the redistancing and volume correction (dist_solver).
 //
 // Sample runs: see README.md.
 
@@ -131,9 +128,6 @@ int main(int argc, char *argv[])
    Mpi::Init(argc, argv);
    Hypre::Init();
    printParallelInfo();
-   MFEM_VERIFY(Mpi::WorldSize() == 1,
-               "rbvms-ls-hdiv-split runs on one MPI rank only: parallel NURBS"
-               " H(div) spaces are not supported.");
 
    // Parse command-line options.
    OptionsParser args(argc, argv);
@@ -337,16 +331,19 @@ int main(int argc, char *argv[])
       {
          mesh.UniformRefinement();
       }
-      mesh.PrintInfo();
+      if (Mpi::Root()) { mesh.PrintInfo(); }
    }
 
-   // The parallel mesh (one rank) is needed by the redistancing solver
+   // Partition mesh
    ParMesh pmesh(MPI_COMM_WORLD, mesh);
    mesh.Clear();
 
    // Boundary conditions
-   if (weak_bdr.Size()>0) {cout<<"Weak    = "; weak_bdr.Print();}
-   if (slip_bdr.Size()>0) {cout<<"Slip    = "; slip_bdr.Print();}
+   if (Mpi::Root())
+   {
+      if (weak_bdr.Size()>0) {cout<<"Weak    = "; weak_bdr.Print();}
+      if (slip_bdr.Size()>0) {cout<<"Slip    = "; slip_bdr.Print();}
+   }
 
    Array<bool> bnd_flag(pmesh.bdr_attributes.Max()+1);
    bnd_flag = true;
@@ -374,32 +371,32 @@ int main(int argc, char *argv[])
    if (reduced) { phi_fec.reset(new H1SplitReduced_FECollection()); }
    else { phi_fec.reset(new H1Split_FECollection(dim)); }
 
-   FiniteElementSpace p_space(&pmesh,
-                              new NURBSExtension(pmesh.NURBSExt(), order),
-                              &p_fec);
-   FiniteElementSpace u_space(&pmesh, p_space.StealNURBSext(), &u_fec);
-   FiniteElementSpace phi_space(&pmesh, phi_fec.get());
-
-   // The same level set space as a parallel space on one rank, for dist_solver.
-   // On one rank its true dofs are the dofs of phi_space, in the same order.
-   ParFiniteElementSpace phi_pspace(&pmesh, phi_fec.get());
-   MFEM_VERIFY(phi_pspace.GetTrueVSize() == phi_space.GetTrueVSize(),
-               "Serial and parallel level set spaces do not match.");
+   ParFiniteElementSpace p_space(&pmesh,
+                                 new NURBSExtension(pmesh.NURBSExt(), order),
+                                 &p_fec);
+   ParFiniteElementSpace u_space(&pmesh, p_space.StealNURBSext(), &u_fec);
+   ParFiniteElementSpace phi_space(&pmesh, phi_fec.get());
 
    // Split rule for the redistancing and volume integrals, of the order of
    // the standard rule it replaces. The mesh has one element geometry (one
    // patch).
    const Geometry::Type geom = pmesh.GetTypicalElementGeometry();
    const IntegrationRule &dist_ir =
-      IntRules.GetSplitRule(geom, 2*phi_pspace.GetMaxElementOrder());
+      IntRules.GetSplitRule(geom, 2*phi_space.GetMaxElementOrder());
 
-   Array<FiniteElementSpace *> spaces({&u_space, &p_space, &phi_space});
+   Array<ParFiniteElementSpace *> spaces({&u_space, &p_space, &phi_space});
 
    // Report the degrees of freedom used
-   mfem::out << "Number of finite element unknowns:\n";
-   mfem::out << "\tVelocity  = "<< u_space.GetTrueVSize() << endl;
-   mfem::out << "\tPressure  = "<< p_space.GetTrueVSize() << endl;
-   mfem::out << "\tLevel-set = "<< phi_space.GetTrueVSize() << endl;
+   const HYPRE_BigInt u_size = u_space.GlobalTrueVSize();
+   const HYPRE_BigInt p_size = p_space.GlobalTrueVSize();
+   const HYPRE_BigInt phi_size = phi_space.GlobalTrueVSize();
+   if (Mpi::Root())
+   {
+      mfem::out << "Number of finite element unknowns:\n";
+      mfem::out << "\tVelocity  = "<< u_size << endl;
+      mfem::out << "\tPressure  = "<< p_size << endl;
+      mfem::out << "\tLevel-set = "<< phi_size << endl;
+   }
 
    // Get vector offsets
    Array<int> bOffsets(4);
@@ -415,11 +412,11 @@ int main(int argc, char *argv[])
    BlockVector xpi(bOffsets);
 
    // Define the gridfunctions
-   GridFunction x_u(&u_space);
-   GridFunction x_p(&p_space);
-   ParGridFunction x_phi(&phi_pspace);
-   ParGridFunction x_ref(&phi_pspace);
-   GridFunction x_phi_start(&phi_space);
+   ParGridFunction x_u(&u_space);
+   ParGridFunction x_p(&p_space);
+   ParGridFunction x_phi(&phi_space);
+   ParGridFunction x_ref(&phi_space);
+   ParGridFunction x_phi_start(&phi_space);
 
    // Define the visualisation output
    VisItDataCollection vdc("step", &pmesh);
@@ -451,11 +448,7 @@ int main(int argc, char *argv[])
       x_p.GetTrueDofs(xp.GetBlock(1));
       x_phi.GetTrueDofs(xp.GetBlock(2));
 
-      // Check that the serial and parallel level set dofs have the same order
-      x_phi_start.ProjectCoefficient(sol_phi);
-      x_phi_start -= xp.GetBlock(2);
-      MFEM_VERIFY(x_phi_start.Normlinf() <= 1e-12*xp.GetBlock(2).Normlinf(),
-                  "Serial and parallel level set dofs differ.");
+      x_phi_start = x_phi;
 
       // Visualize initial condition
       vdc.SetCycle(0);
@@ -470,7 +463,7 @@ int main(int argc, char *argv[])
    ConstantCoefficient zero(0.0);
 
    // Define weak form and evolution
-   BlockTimeDepNonlinearForm form(spaces);
+   ParBlockTimeDepNonlinearForm form(spaces);
 
    RBVMS_HDiv::RBVMSIntegrator *interior_int =
       new RBVMS_HDiv::RBVMSIntegrator(force, fluid);
@@ -505,15 +498,15 @@ int main(int argc, char *argv[])
    Solver *pc_mom;
    if (Mom_Prec == 0)
    {
-      pc_mom = new RBVMS_HDiv::SerialHypreSolver(new HypreILU());
+      pc_mom = new HypreILU();
    }
    else
    {
       HypreBoomerAMG *amg = new HypreBoomerAMG();
       amg->SetPrintLevel(0);
-      pc_mom = new RBVMS_HDiv::SerialHypreSolver(amg);
+      pc_mom = amg;
    }
-   Solver *pc_ls = new RBVMS_HDiv::SerialHypreSolver(new HypreILU());
+   Solver *pc_ls = new HypreILU();
 
    using SchurType = RBVMS_HDiv::SchurScaleCoefficient::Type;
    RBVMS_HDiv::SchurScaleCoefficient schur_scale(
@@ -525,7 +518,8 @@ int main(int argc, char *argv[])
    jac_prec.SetSchurTolerance(Schur_RelTol, Schur_MaxIter);
 
    // Set up the Jacobian solver
-   CountingResidualMonitor j_monitor("\t\tFGMRES", 50);
+   const int print_interval = Mpi::Root() ? 50 : -1;
+   CountingResidualMonitor j_monitor("\t\tFGMRES", print_interval);
    FGMRESSolver gmres(MPI_COMM_WORLD);
    gmres.iterative_mode = false;
    gmres.SetRelTol(GMRES_RelTol);
@@ -547,7 +541,7 @@ int main(int argc, char *argv[])
    ode_solver->Init(evo);
 
    // Redistancing and volume correction
-   ConvectionDistanceSolver dist_solver(phi_pspace);
+   ConvectionDistanceSolver dist_solver(phi_space);
    dist_solver.SetPenalty(Redist_Lambda);
    dist_solver.SetInconsistentDC(Redist_kdc0);
    dist_solver.SetConsistentDC(Redist_kdc1);
@@ -563,21 +557,24 @@ int main(int argc, char *argv[])
    dist_solver.SetVolumeConservationJacEps(VolCons_JacEps);
 
    // Open output file
-   OutputData output(true, si);
+   OutputData output(Mpi::Root(), si);
    const real_t vol_init = dist_solver.ComputeVolume(x_phi);
 
    // Loop till final time reached
    while (t < t_final)
    {
       // Print header
-      line(80);
-      cout<<std::defaultfloat<<std::setprecision(4);
-      cout<<" step = " << si << endl;
-      cout<<"   dt = " << dt << endl;
-      cout<<std::defaultfloat<<std::setprecision(6);
-      cout<<" time = [" << t << ", " << t+dt <<"]"<< endl;
-      cout<<std::defaultfloat<<std::setprecision(4);
-      line(80);
+      if (Mpi::Root())
+      {
+         line(80);
+         cout<<std::defaultfloat<<std::setprecision(4);
+         cout<<" step = " << si << endl;
+         cout<<"   dt = " << dt << endl;
+         cout<<std::defaultfloat<<std::setprecision(6);
+         cout<<" time = [" << t << ", " << t+dt <<"]"<< endl;
+         cout<<std::defaultfloat<<std::setprecision(4);
+         line(80);
+      }
 
       // Actual time step
       xp0 = xp;
@@ -611,17 +608,20 @@ int main(int argc, char *argv[])
       // Report to file and screen
       output.Print(si, t, dt, vol_flow, vol_redist, vol_corr, div_u,
                    newton_its, j_monitor.total_its);
-      line(80);
-      cout<<std::scientific<<std::setprecision(6);
-      cout<<" Volume after flow       = "<<vol_flow<<endl;
-      cout<<" Volume after redistance = "<<vol_redist<<endl;
-      cout<<" Volume after correction = "<<vol_corr<<endl;
-      cout<<" Volume drift (V - V0)   = "<<vol_corr - vol_init<<endl;
-      cout<<" ||div u||               = "<<div_u<<endl;
-      cout<<" Newton/FGMRES its       = "<<newton_its<<" / "
-          <<j_monitor.total_its<<endl;
-      cout<<std::defaultfloat;
-      line(80);
+      if (Mpi::Root())
+      {
+         line(80);
+         cout<<std::scientific<<std::setprecision(6);
+         cout<<" Volume after flow       = "<<vol_flow<<endl;
+         cout<<" Volume after redistance = "<<vol_redist<<endl;
+         cout<<" Volume after correction = "<<vol_corr<<endl;
+         cout<<" Volume drift (V - V0)   = "<<vol_corr - vol_init<<endl;
+         cout<<" ||div u||               = "<<div_u<<endl;
+         cout<<" Newton/FGMRES its       = "<<newton_its<<" / "
+             <<j_monitor.total_its<<endl;
+         cout<<std::defaultfloat;
+         line(80);
+      }
 
       // Write visualization files
       while (t >= dt_vis*vi)
@@ -630,10 +630,13 @@ int main(int argc, char *argv[])
          real_t fac = (t-dt_vis*vi)/dt;
 
          // Report to screen
-         line(80);
-         cout << "Visit output: " <<vi << endl;
-         cout << "        Time: " <<t-dt<<" "<<t-fac*dt<<" "<<t<<endl;
-         line(80);
+         if (Mpi::Root())
+         {
+            line(80);
+            cout << "Visit output: " <<vi << endl;
+            cout << "        Time: " <<t-dt<<" "<<t-fac*dt<<" "<<t<<endl;
+            line(80);
+         }
 
          // Copy solution in grid functions
          add (fac, xp0.GetBlock(0), (1.0-fac), xp.GetBlock(0), xpi.GetBlock(0));
@@ -657,8 +660,12 @@ int main(int argc, char *argv[])
    // Velocity error with respect to sol_u, for manufactured solutions
    x_u.SetFromTrueDofs(xp.GetBlock(0));
    sol_u.SetTime(t);
-   cout<<std::scientific<<std::setprecision(6);
-   cout<<" ||u_h - sol_u|| = "<<x_u.ComputeL2Error(sol_u)<<endl;
+   const real_t err_u = x_u.ComputeL2Error(sol_u);
+   if (Mpi::Root())
+   {
+      cout<<std::scientific<<std::setprecision(6);
+      cout<<" ||u_h - sol_u|| = "<<err_u<<endl;
+   }
 
    return 0;
 }

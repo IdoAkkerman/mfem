@@ -331,31 +331,6 @@ public:
    real_t Eval(ElementTransformation &T, const IntegrationPoint &ip) override;
 };
 
-/** Solver that applies a hypre preconditioner to a serial SparseMatrix, by
-    wrapping it in a HypreParMatrix on MPI_COMM_SELF. */
-class SerialHypreSolver : public Solver
-{
-private:
-   /// The hypre preconditioner
-   std::unique_ptr<HypreSolver> solver;
-
-   /// The wrapped matrix and its row partitioning
-   std::unique_ptr<HypreParMatrix> mat;
-   HYPRE_BigInt row_starts[2];
-
-public:
-   /// Constructor, takes ownership of @a solver_
-   explicit SerialHypreSolver(HypreSolver *solver_) : solver(solver_) {}
-
-   /** Set the operator, which must be a finalized SparseMatrix. The wrapper
-       shares the data of the matrix, which must outlive it, and moves the
-       diagonal entry of each row to the front (see HypreParMatrix). */
-   void SetOperator(const Operator &op) override;
-
-   /// Apply the preconditioner
-   void Mult(const Vector &x, Vector &y) const override { solver->Mult(x, y); }
-};
-
 /** Block LU preconditioner of the saddle point problem
     A = [ K   G ]
         [ D   0 ]
@@ -405,8 +380,9 @@ private:
    std::unique_ptr<Solver> mom_pc, ls_pc;
 
    /// Schur complement approximation: scaled pressure mass matrix
-   BilinearForm schur_form;
-   GSSmoother schur_smoother;
+   ParBilinearForm schur_form;
+   std::unique_ptr<HypreParMatrix> schur_mat;
+   HypreSmoother schur_smoother;
    CGSolver schur_solver;
 
    /// Preconditioner of the velocity-pressure blocks
@@ -424,7 +400,7 @@ public:
        pressure mass matrix, which is reassembled in each SetOperator(). */
    JacobianPreconditioner(const Array<int> &offsets_,
                           Solver *mom_pc_, Solver *ls_pc_,
-                          FiniteElementSpace &p_space,
+                          ParFiniteElementSpace &p_space,
                           Coefficient &schur_scale);
 
    /// Set the tolerance and the maximum iterations of the Schur solver
@@ -434,7 +410,7 @@ public:
       schur_solver.SetMaxIter(max_iter);
    }
 
-   /// Set the Jacobian, a BlockOperator of SparseMatrix blocks
+   /// Set the Jacobian, a BlockOperator of HypreParMatrix blocks
    void SetOperator(const Operator &op) override;
 
    /// Apply the preconditioner

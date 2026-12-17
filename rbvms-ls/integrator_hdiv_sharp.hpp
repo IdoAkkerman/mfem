@@ -69,10 +69,10 @@ public:
    /// Reuse the rules while the level set is unchanged (default), or not
    void UseCache(bool use) { use_cache = use; }
 
-   /// Number of rules built so far
+   /// Number of rules built so far on this rank
    int GetNumBuilt() const { return num_built; }
 
-   /// Time spent in this class so far, in seconds
+   /// Time spent in this class so far on this rank, in seconds
    real_t GetTime() { return timer.RealTime(); }
 
 private:
@@ -214,17 +214,17 @@ public:
                          const Array2D<DenseMatrix *> &elmats) override;
 };
 
-/** Volume where the level set @a phi, in a split space, is positive. It is
-    exact for affinely mapped elements. Serial only. */
-real_t ComputePositiveVolume(const GridFunction &phi);
+/** Volume where the level set @a phi, in a split space, is positive, summed over
+    all ranks. It is exact for affinely mapped elements. */
+real_t ComputePositiveVolume(const ParGridFunction &phi);
 
-/** Shift @a phi by a constant, so that the volume where it is positive equals
-    @a volume up to the relative tolerance @a rtol. The shift is found with a
+/** Shift @a phi by a constant, the same on all ranks, so that the volume where
+    it is positive equals @a volume up to the relative tolerance @a rtol. The shift is found with a
     bracketed secant (Illinois) iteration. If it does not converge in
     @a max_iter iterations, e.g. because @a phi is constant on a part of the
     domain, it gives a warning and uses the last shift. Returns the shift. */
 real_t ShiftToVolume(real_t volume, real_t rtol, int max_iter,
-                     GridFunction &phi);
+                     ParGridFunction &phi);
 
 } // namespace RBVMS_HDiv
 
