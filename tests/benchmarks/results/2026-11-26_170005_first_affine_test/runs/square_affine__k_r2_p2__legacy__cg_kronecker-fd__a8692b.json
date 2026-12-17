@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "run_id": "square_affine__k_r2_p2__legacy__cg_kronecker-fd__a8692b",
+  "status": "ok",
+  "config": {
+    "mesh_name": "square_affine",
+    "mesh": "../../../data/square-nurbs.mesh",
+    "problem": "const-1",
+    "ref_strategy": "k",
+    "requested_order": 2,
+    "order": 2,
+    "ref_levels": 2,
+    "assembly": "legacy",
+    "solver": "cg",
+    "prec": "kronecker-fd",
+    "rtol": 1e-10,
+    "atol": 0,
+    "max_iter": 5000,
+    "gmres_restart": 50,
+    "repeats": 1,
+    "verify": true,
+    "record_residuals": true,
+    "sweep_name": "first_affine_run"
+  },
+  "problem_stats": {
+    "dim": 2,
+    "base_order": 1,
+    "order": 2,
+    "num_elements": 16,
+    "num_tdofs": 36,
+    "num_free_dofs": 16,
+    "num_ess_dofs": 20,
+    "full_sizes_1d": [
+      6,
+      6
+    ],
+    "free_sizes_1d": [
+      4,
+      4
+    ],
+    "matrix_nnz": 576
+  },
+  "timings_sec": {
+    "mesh_load": 0.037231427,
+    "refinement": 0.001063795,
+    "fespace_setup": 0.000481054,
+    "operator_assembly": 0.005605449,
+    "rhs_assembly": 0.00730716,
+    "prec_setup_total": 0.005603108,
+    "prec_univariate_assembly": 0.004819045,
+    "prec_eigendecomp": 0.000780663,
+    "prec_fd_construct": 3.4e-06,
+    "solve": 1.3329e-05,
+    "solve_repeats": [
+      1.3329e-05
+    ],
+    "solve_per_iter": 1.3329e-05,
+    "total": 0.057305322
+  },
+  "convergence": {
+    "converged": true,
+    "iterations": 1,
+    "initial_norm": 0.18738117011757688,
+    "final_norm": 2.441035063338489e-16,
+    "avg_reduction_factor": 1.3027109724028311e-15,
+    "residual_history": [
+      0.03511170291463228,
+      5.958652180447941e-32,
+      2.441035063338489e-16
+    ]
+  },
+  "verification": {
+    "enabled": true,
+    "prec_sym_err": 1.7763568394002505e-15,
+    "prec_stale_y_err": 0
+  },
+  "system": {
+    "peak_rss_kb": 23692
+  }
+}

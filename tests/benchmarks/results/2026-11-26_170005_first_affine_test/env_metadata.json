@@ -1,0 +1,15 @@
+{
+  "timestamp_utc": "2026-11-26T16:00:08.935193+00:00",
+  "hostname": "LaptopvanJob",
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+  "python_version": "3.14.4",
+  "cpu_model": "170",
+  "cpu_count": 18,
+  "git_commit": "e32664a8b08e8e1a78f345cdb0b70f353cb340ad",
+  "git_dirty": true,
+  "git_branch": "wip-kronecker-simulations",
+  "openblas_threads": 1,
+  "omp_threads": 1,
+  "executable": "/mnt/c/Users/Jobva/Documents/finalpartB/mfem/build/miniapps/nurbs/nurbs_kronecker",
+  "working_dir": "/mnt/c/Users/Jobva/Documents/finalpartB/mfem/build/miniapps/nurbs"
+}

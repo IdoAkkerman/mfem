@@ -1,0 +1,31 @@
+[experiment]
+name = "first_affine_test"
+executable = "build/miniapps/nurbs/nurbs_kronecker"
+working_dir = "build/miniapps/nurbs"
+output_root = "tests/benchmarks/results"
+timeout_sec = 180
+openblas_threads = 1
+omp_threads = 1
+
+[meshes]
+square_affine = "../../../data/square-nurbs.mesh"
+
+[defaults]
+problem = "const-1"
+assembly = "legacy"
+rtol = 1e-10
+atol = 0.0
+max_iter = 5000
+gmres_restart = 50
+repeats = 1
+verify = true
+record_residuals = true
+
+[[sweeps]]
+name = "first_affine_run"
+mesh = ["square_affine"]
+ref_strategy = ["k"]
+order = [2]
+ref_levels = [2]
+solver = ["cg"]
+prec = ["kronecker-fd"]
