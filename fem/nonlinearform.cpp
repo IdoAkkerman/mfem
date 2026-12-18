@@ -1632,19 +1632,6 @@ BlockNonlinearForm::~BlockNonlinearForm()
 
 }
 
-/*const Vector &TimeDepNonlinearForm::Prolongate2(const Vector &dx) const
-{
-   MFEM_VERIFY(dx.Size() == Width(), "invalid input Vector size");
-   if (P)
-   {
-      aux3.SetSize(P->Height());
-      P->Mult(dx, aux3);
-      return aux3;
-   }
-   return dx;
-}*/
-
-
 void TimeDepNonlinearForm::SetTime(const real_t &t_)
 {
    t = t_;
@@ -2341,6 +2328,30 @@ void BlockTimeDepNonlinearForm::SetTimeStep(const real_t &dt_)
    }
 }
 
+const BlockVector &BlockTimeDepNonlinearForm::ProlongateRate(
+   const BlockVector &bdx) const
+{
+   MFEM_VERIFY(bdx.Size() == Width(), "invalid input BlockVector size");
+
+   if (needs_prolongation)
+   {
+      aux3.Update(block_offsets);
+      for (int s = 0; s < fes.Size(); s++)
+      {
+         if (P[s])
+         {
+            P[s]->Mult(bdx.GetBlock(s), aux3.GetBlock(s));
+         }
+         else
+         {
+            aux3.GetBlock(s) = bdx.GetBlock(s);
+         }
+      }
+      return aux3;
+   }
+   return bdx;
+}
+
 void BlockTimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
 {
    x0 = x0_;
@@ -2770,7 +2781,7 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    BlockVector by(y, block_trueOffsets);
 
    const BlockVector &pbx = Prolongate(bx);
-   const BlockVector &pbdx = bdx;// ??Prolongate2(bdx);
+   const BlockVector &pbdx = ProlongateRate(bdx);
    if (needs_prolongation)
    {
       aux2.Update(block_offsets);
@@ -3236,7 +3247,7 @@ Operator &BlockTimeDepNonlinearForm::GetGradient(const Vector &dx) const
    BlockVector bx(const_cast<Vector&>(x), block_trueOffsets);
    BlockVector bdx(const_cast<Vector&>(dx), block_trueOffsets);
    const BlockVector &pbx = Prolongate(bx);
-   const BlockVector &pbdx = bdx;// ??Prolongate2(bdx);
+   const BlockVector &pbdx = ProlongateRate(bdx);
    ComputeGradientBlocked(pbx,pbdx);
 
    Array2D<SparseMatrix *> mGrads(fes.Size(), fes.Size());

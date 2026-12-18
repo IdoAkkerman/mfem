@@ -588,6 +588,12 @@ protected:
 
    mutable BlockVector dxs;
 
+   /// Prolongated rate, kept separate from aux1, which holds the state.
+   mutable BlockVector aux3;
+
+   /// Prolongate the true-dof rate @a bdx into aux3, see Prolongate().
+   const BlockVector &ProlongateRate(const BlockVector &bdx) const;
+
    Vector x0;
    real_t dt, t;
 
