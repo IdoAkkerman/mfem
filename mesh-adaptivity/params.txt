@@ -1,0 +1,29 @@
+
+# --- problem ---
+mesh             = ../data/l-shape.mesh
+refinements      = 3
+solution_order   = 2
+source           = 1.0
+dirichlet        = 0.0
+diffusivity      = 1.0
+
+# --- elasticity ---
+young            = 1
+poisson_ratio    = 0.3
+lambda           = 12.5
+mu               = 1.0
+
+# --- mesh motion ---
+adapt_strength   = 2
+adapt_power      = 2
+max_iterations   = 100
+relaxation       = 0.5
+step_tol         = 1e-3
+min_det_ratio    = 0.05
+max_backtracks   = 10
+
+# --- output ---
+output_prefix    = lshape
+output_directory = ./output
+visit_frequency  = 1
+precision        = 10
