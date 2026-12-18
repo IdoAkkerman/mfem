@@ -13,6 +13,7 @@
 #include "unit_tests.hpp"
 #include "linalg/dtensor.hpp"
 
+#include <cmath>
 
 using namespace mfem;
 
@@ -194,3 +195,99 @@ TEST_CASE("Approximate inverse of BandMatrix", "[BandMatrix]")
       }
    }
 }
+
+#ifdef MFEM_USE_LAPACK
+
+/// Build the symmetric tridiagonal 1D Laplacian of size n (bandwidth 1).
+/// Analytic eigenvalues: 2 - 2*cos(k*pi/(n+1)), k = 1..n.
+static void BuildLaplacian1D(int n, DenseMatrix &K)
+{
+   K.SetSize(n, n);
+   K = 0.0;
+   for (int i = 0; i < n; i++)
+   {
+      K(i, i) = 2.0;
+      if (i > 0)     { K(i, i-1) = -1.0; }
+      if (i < n - 1) { K(i, i+1) = -1.0; }
+   }
+}
+
+TEST_CASE("BandMatrix Eigensystem analytic", "[BandMatrix]")
+{
+   int n = GENERATE(4, 6, 8);
+
+   DenseMatrix K_dense;
+   BuildLaplacian1D(n, K_dense);
+   BandMatrix K(K_dense, 1);
+   BandMatrix M(DenseMatrix::Identity(n), 0);
+
+   Vector ev;
+   K.Eigenvalues(M, ev);
+   REQUIRE(ev.Size() == n);
+   for (int k = 0; k < n; k++)
+   {
+      REQUIRE(ev[k] == MFEM_Approx(2.0 - 2.0*cos((k + 1)*M_PI/(n + 1))));
+   }
+}
+
+TEST_CASE("BandMatrix Eigensystem", "[BandMatrix]")
+{
+   int n = GENERATE(4, 6, 8);
+   // Includes a case where M has a larger bandwidth than K
+   auto bw = GENERATE(std::make_pair(1,0), std::make_pair(1,1),
+                      std::make_pair(2,1), std::make_pair(1,2));
+   CAPTURE(n, bw.first, bw.second);
+
+   // Symmetric K, and diagonally dominant (hence SPD) M. The diagonals vary to
+   // avoid repeated eigenvalues.
+   DenseMatrix K_dense(n), M_dense(n);
+   K_dense = 0.0;
+   M_dense = 0.0;
+   for (int i = 0; i < n; i++)
+   {
+      for (int j = 0; j < n; j++)
+      {
+         const int d = std::abs(i - j);
+         if (d <= bw.first) { K_dense(i,j) = d ? -1.0/d : 2.0 + i; }
+         if (d <= bw.second) { M_dense(i,j) = d ? 0.5/d : 3.0 + 0.1*i; }
+      }
+   }
+   BandMatrix K(K_dense, bw.first);
+   BandMatrix M(M_dense, bw.second);
+
+   Vector ev;
+   DenseMatrix U;
+   K.Eigensystem(M, ev, U);
+
+   SECTION("M-orthonormality: U^T M U = I")
+   {
+      DenseMatrix MU(n), UtMU(n);
+      Mult(M_dense, U, MU);
+      MultAtB(U, MU, UtMU);
+      UtMU -= DenseMatrix::Identity(n);
+      REQUIRE(UtMU.FNorm() == MFEM_Approx(0.0));
+   }
+
+   SECTION("Diagonalization: U^T K U = diag(ev)")
+   {
+      DenseMatrix KU(n), UtKU(n);
+      Mult(K_dense, U, KU);
+      MultAtB(U, KU, UtKU);
+      for (int k = 0; k < n; k++) { UtKU(k,k) -= ev[k]; }
+      REQUIRE(UtKU.FNorm() == MFEM_Approx(0.0));
+   }
+
+   SECTION("Eigenvalues match DenseMatrix and Eigenvalues()")
+   {
+      Vector ev_dense, ev_only;
+      K_dense.Eigenvalues(M_dense, ev_dense);
+      K.Eigenvalues(M, ev_only);
+      for (int k = 0; k < n; k++)
+      {
+         REQUIRE(ev[k] == MFEM_Approx(ev_dense[k]));
+         REQUIRE(ev[k] == MFEM_Approx(ev_only[k]));
+      }
+   }
+}
+
+#endif // MFEM_USE_LAPACK

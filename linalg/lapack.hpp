@@ -65,6 +65,11 @@ MFEM_LAPACK_PREFIX(sygv_) (int *ITYPE, char *JOBZ, char *UPLO, int * N,
                            real_t *A, int *LDA, real_t *B, int *LDB, real_t *W,
                            real_t *WORK, int *LWORK, int *INFO);
 extern "C" void
+MFEM_LAPACK_PREFIX(sbgv_)(char *JOBZ, char *UPLO, int *N, int *KA, int *KB,
+                          real_t *AB, int *LDAB, real_t *BB, int *LDBB,
+                          real_t *W, real_t *Z, int *LDZ, real_t *WORK,
+                          int *INFO);
+extern "C" void
 MFEM_LAPACK_PREFIX(gesvd_)(char *JOBU, char *JOBVT, int *M, int *N, real_t *A,
                            int *LDA, real_t *S, real_t *U, int *LDU, real_t *VT,
                            int *LDVT, real_t *WORK, int *LWORK, int *INFO);
