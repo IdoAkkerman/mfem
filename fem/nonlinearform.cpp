@@ -1850,7 +1850,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
             attr_marker = 1;
             break;
          }
-         Array<int> &marker = *dnfi_marker[k];
+         Array<int> &marker = *tdnfi_marker[k];
          MFEM_ASSERT(marker.Size() == attr_marker.Size(),
                      "invalid marker for domain integrator #"
                      << k << ", counting from zero");
@@ -1899,7 +1899,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
             bdr_attr_marker = 1;
             break;
          }
-         Array<int> &bdr_marker = *bnfi_marker[k];
+         Array<int> &bdr_marker = *tbnfi_marker[k];
          MFEM_ASSERT(bdr_marker.Size() == bdr_attr_marker.Size(),
                      "invalid boundary marker for boundary integrator #"
                      << k << ", counting from zero");

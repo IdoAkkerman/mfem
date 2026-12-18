@@ -49,7 +49,7 @@ public:
                               const Vector &elfun, const Vector &elrate,
                               Vector &elvect) override
    {
-      const int nd = el.GetDof(), dim = el.GetDim();
+      const int nd = el.GetDof(), dim = Tr.GetSpaceDim();
       shape.SetSize(nd);
       dshape.SetSize(nd, dim);
       gradu.SetSize(dim);
@@ -77,7 +77,7 @@ public:
                             const Vector &elfun, const Vector &elrate,
                             DenseMatrix &elmat) override
    {
-      const int nd = el.GetDof(), dim = el.GetDim();
+      const int nd = el.GetDof(), dim = Tr.GetSpaceDim();
       shape.SetSize(nd);
       dshape.SetSize(nd, dim);
       elmat.SetSize(nd);
@@ -123,7 +123,7 @@ public:
                               const Array<Vector *> &elvec) override
    {
       const int ndu = el[0]->GetDof(), ndv = el[1]->GetDof();
-      const int dim = el[0]->GetDim();
+      const int dim = Tr.GetSpaceDim();
       shape_u.SetSize(ndu); dshape_u.SetSize(ndu, dim); grad_u.SetSize(dim);
       shape_v.SetSize(ndv); dshape_v.SetSize(ndv, dim); grad_v.SetSize(dim);
       elvec[0]->SetSize(ndu); *elvec[0] = 0.0;
@@ -158,7 +158,7 @@ public:
                             const Array2D<DenseMatrix *> &elmats) override
    {
       const int ndu = el[0]->GetDof(), ndv = el[1]->GetDof();
-      const int dim = el[0]->GetDim();
+      const int dim = Tr.GetSpaceDim();
       shape_u.SetSize(ndu); dshape_u.SetSize(ndu, dim);
       shape_v.SetSize(ndv); dshape_v.SetSize(ndv, dim);
       elmats(0,0)->SetSize(ndu, ndu); *elmats(0,0) = 0.0;
@@ -321,6 +321,48 @@ void SerialConvention(FiniteElementSpace &fes)
    REQUIRE(ref.Normlinf() == MFEM_Approx(0.0));
 }
 
+/** Unit square with domain attribute 2 for x > 1/2 (area 1/2). The four
+    sides have boundary attributes 1 to 4 (length 1 each). */
+Mesh MakeTwoAttributeMesh(int n)
+{
+   Mesh mesh = Mesh::MakeCartesian2D(n, n, Element::QUADRILATERAL);
+   Vector center;
+   for (int i = 0; i < mesh.GetNE(); i++)
+   {
+      mesh.GetElementCenter(i, center);
+      if (center(0) > 0.5) { mesh.SetAttribute(i, 2); }
+   }
+   mesh.SetAttributes();
+   return mesh;
+}
+
+/** For a constant state u and rate k, RateNonlinearIntegrator gives
+    R_i = g (phi_i, 1) with g = (1 + u^2) k + k^3. */
+real_t RateDensity(real_t u, real_t k) { return (1.0 + u*u)*k + k*k*k; }
+
+/** RateNonlinearIntegrator as a domain integrator restricted to attribute 2
+    (area 1/2) and as a boundary integrator restricted to boundary attribute 2
+    (length 1). With constant state and rate, the residual sums to 1.5 g.
+    @a sum reduces a true-dof vector (globally in parallel). */
+template <typename FormT, typename FesT, typename SumT>
+void CheckMarkers(FesT &fes, SumT sum)
+{
+   Array<int> dom_marker({0, 1}), bdr_marker({0, 1, 0, 0});
+   FormT form(&fes);
+   form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator, dom_marker);
+   form.AddTimeDepBoundaryIntegrator(new RateNonlinearIntegrator, bdr_marker);
+
+   const int n = fes.GetTrueVSize();
+   const real_t c0 = 0.3, k0 = -0.7;
+   Vector x0(n), k(n), r(n);
+   x0 = c0;
+   k = k0;
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+   form.Mult(k, r);
+   REQUIRE(sum(r) == MFEM_Approx(1.5*RateDensity(c0 + dt*k0, k0)));
+}
+
 } // namespace timedep_nonlinearform
 
 using namespace timedep_nonlinearform;
@@ -402,10 +444,28 @@ TEST_CASE("TimeDepNonlinearForm state/rate convention", "[TimeDepNLForm]")
    }
 }
 
+TEST_CASE("TimeDepNonlinearForm attribute markers", "[TimeDepNLForm]")
+{
+   Mesh mesh = MakeTwoAttributeMesh(4);
+   H1_FECollection fec(2, 2);
+   FiniteElementSpace fes(&mesh, &fec);
+   CheckMarkers<TimeDepNonlinearForm>(fes, [](const Vector &r)
+   { return r.Sum(); });
+}
+
 #ifdef MFEM_USE_MPI
 
 namespace timedep_nonlinearform
 {
+
+/// Global sum of the entries of a distributed vector.
+real_t ParSum(const Vector &r)
+{
+   real_t loc = r.Sum(), glob;
+   MPI_Allreduce(&loc, &glob, 1, MPITypeMap<real_t>::mpi_type, MPI_SUM,
+                 MPI_COMM_WORLD);
+   return glob;
+}
 
 real_t ParNorm(const ParFiniteElementSpace &pfes, const Vector &x)
 {
@@ -556,6 +616,17 @@ TEST_CASE("ParTimeDepNonlinearForm state/rate convention",
    ref -= y;
    REQUIRE(GlobalLpNorm(infinity(), ref.Normlinf(), MPI_COMM_WORLD)
            == MFEM_Approx(0.0));
+}
+
+TEST_CASE("ParTimeDepNonlinearForm attribute markers",
+          "[TimeDepNLForm][Parallel]")
+{
+   Mesh mesh = MakeTwoAttributeMesh(8);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   H1_FECollection fec(2, 2);
+   ParFiniteElementSpace pfes(&pmesh, &fec);
+   CheckMarkers<ParTimeDepNonlinearForm>(pfes, ParSum);
 }
 
 #endif // MFEM_USE_MPI
