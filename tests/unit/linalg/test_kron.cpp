@@ -72,6 +72,15 @@ SparseMatrix RandomSparse(int h, int w, int seed)
 
 DenseMatrix ToDense(const Matrix &A)
 {
+   // Elem() reads the data on the host, which may be on the device.
+   if (auto *Ad = dynamic_cast<const DenseMatrix *>(&A)) { Ad->HostRead(); }
+   if (auto *Ab = dynamic_cast<const BandMatrix *>(&A)) { Ab->HostRead(); }
+   if (auto *As = dynamic_cast<const SparseMatrix *>(&A))
+   {
+      As->HostReadI();
+      As->HostReadJ();
+      As->HostReadData();
+   }
    DenseMatrix D(A.Height(), A.Width());
    for (int i = 0; i < A.Height(); i++)
    {
@@ -83,6 +92,8 @@ DenseMatrix ToDense(const Matrix &A)
 // Reference Kronecker product A (x) B.
 DenseMatrix DenseKron(const DenseMatrix &A, const DenseMatrix &B)
 {
+   A.HostRead();
+   B.HostRead();
    const int hb = B.Height(), wb = B.Width();
    DenseMatrix C(A.Height()*hb, A.Width()*wb);
    for (int ia = 0; ia < A.Height(); ia++)
@@ -179,7 +190,7 @@ struct CountedDenseMatrix : public DenseMatrix
 
 } // namespace
 
-TEST_CASE("Matrix::TensorMult", "[KroneckerProductOperator]")
+TEST_CASE("Matrix::TensorMult", "[KroneckerProductOperator][GPU]")
 {
    const int sizes[][2] = {{1, 1}, {1, 7}, {4, 1}, {3, 5}};
 
@@ -216,7 +227,8 @@ TEST_CASE("Matrix::TensorMult", "[KroneckerProductOperator]")
    }
 }
 
-TEST_CASE("KroneckerProductOperator ordering", "[KroneckerProductOperator]")
+TEST_CASE("KroneckerProductOperator ordering",
+          "[KroneckerProductOperator][GPU]")
 {
    // Factor 0 varies fastest: the operator {A, B} is the matrix B (x) A.
    DenseMatrix A(2, 2), B(3, 2);
@@ -234,6 +246,7 @@ TEST_CASE("KroneckerProductOperator ordering", "[KroneckerProductOperator]")
    x(3) = 1.0;
    Vector y(6);
    op.Mult(x, y);
+   y.HostReadWrite();
 
    // y(i_A, i_B) = sum B(i_B, 1) * A(i_A, :) * (1, 1).
    const real_t expected[6] = {0.0, 0.0, 30.0, 70.0, 0.0, 0.0};
@@ -242,7 +255,8 @@ TEST_CASE("KroneckerProductOperator ordering", "[KroneckerProductOperator]")
    CheckAgainstReference(op, DenseKron(B, A), 1);
 }
 
-TEST_CASE("KroneckerProductOperator products", "[KroneckerProductOperator]")
+TEST_CASE("KroneckerProductOperator products",
+          "[KroneckerProductOperator][GPU]")
 {
    SECTION("Single factor")
    {
@@ -281,7 +295,8 @@ TEST_CASE("KroneckerProductOperator products", "[KroneckerProductOperator]")
    }
 }
 
-TEST_CASE("KroneckerProductOperator in place", "[KroneckerProductOperator]")
+TEST_CASE("KroneckerProductOperator in place",
+          "[KroneckerProductOperator][GPU]")
 {
    const DenseMatrix A = RandomDense(3, 3, 1);
    const BandMatrix B = RandomBand(4, 4, 1, 2);
@@ -307,7 +322,8 @@ TEST_CASE("KroneckerProductOperator in place", "[KroneckerProductOperator]")
    }
 }
 
-TEST_CASE("KroneckerProductOperator diagonal", "[KroneckerProductOperator]")
+TEST_CASE("KroneckerProductOperator diagonal",
+          "[KroneckerProductOperator][GPU]")
 {
    const DenseMatrix A = RandomDense(3, 3, 1);
    const BandMatrix B = RandomBand(4, 4, 2, 2);
@@ -323,7 +339,8 @@ TEST_CASE("KroneckerProductOperator diagonal", "[KroneckerProductOperator]")
    }
 }
 
-TEST_CASE("KroneckerProductOperator constructors", "[KroneckerProductOperator]")
+TEST_CASE("KroneckerProductOperator constructors",
+          "[KroneckerProductOperator][GPU]")
 {
    DenseMatrix A = RandomDense(3, 2, 1);
    DenseMatrix B = RandomDense(2, 4, 2);
@@ -369,7 +386,8 @@ TEST_CASE("KroneckerProductOperator ownership", "[KroneckerProductOperator]")
    {
       auto *owned = new CountedDenseMatrix(A, deleted);
       CountedDenseMatrix not_owned(A, deleted);
-      KroneckerProductOperator op({owned, &not_owned}, Array<bool>({true, false}));
+      const Array<bool> own({true, false});
+      KroneckerProductOperator op({owned, &not_owned}, own);
       REQUIRE(deleted == 0);
    }
    // The owned factor is deleted by the operator, the other one goes out of
@@ -395,8 +413,12 @@ TEST_CASE("KroneckerProductOperator errors", "[KroneckerProductOperator]")
                      ErrorException);
 
    KroneckerProductOperator op({&A, &A});
-   Vector x(op.Width() + 1), y(op.Height());
-   REQUIRE_THROWS_AS(op.Mult(x, y), ErrorException);
+   Vector y(op.Height());
    REQUIRE_THROWS_AS(op.AssembleDiagonal(y), ErrorException);
+#ifdef MFEM_DEBUG
+   // The vector sizes are only checked in debug builds.
+   Vector x(op.Width() + 1);
+   REQUIRE_THROWS_AS(op.Mult(x, y), ErrorException);
+#endif
 }
 #endif

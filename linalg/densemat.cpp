@@ -184,74 +184,65 @@ void DenseMatrix::MultTranspose(const Vector &x, Vector &y) const
    MultTranspose(x.HostRead(), y.HostWrite());
 }
 
-// Compute DenseMatrix::TensorMult (or TensorMultTranspose) with BLAS: cuBLAS or
-// hipBLAS when a CUDA or HIP device is in use, LAPACK's BLAS on the host. With
-// op(A) = A (or A^T) of size P x Q:
-//  - I == 1: Y (P x O) = op(A) X, with X of size Q x O, a single product.
-//  - I > 1:  Y_o (I x P) = X_o op(A)^T, with X_o of size I x Q, for each o.
-// Returns false if no BLAS is available for the current device.
-static bool BlasTensorMult(const DenseMatrix &A, bool transpose, int I, int O,
-                           const Vector &x, Vector &y)
-{
-   const int M = A.Height(), N = A.Width();
-   const int P = transpose ? N : M, Q = transpose ? M : N;
-
-   // Arguments of the gemm calls C_b = op(L) op(R), b = 0, ..., batch - 1.
-   const bool one = (I == 1);
-   const bool trans_L = one ? transpose : false;
-   const bool trans_R = one ? false : !transpose;
-   const int m = one ? P : I, n = one ? O : P, k = Q;
-   const int ld_L = one ? M : I, ld_R = one ? Q : M, ld_C = one ? P : I;
-   const long long stride_L = one ? 0 : (long long)I*Q;
-   const long long stride_C = one ? 0 : (long long)I*P;
-   const int batch = one ? 1 : O;
-
-#ifdef MFEM_USE_CUDA_OR_HIP
-   if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK))
-   {
-      const real_t *a = A.Read(), *xp = x.Read();
-      real_t *yp = y.Write();
-      // I == 1: L = A, R = X. I > 1: L = X_o, R = A (the same for every o).
-      const real_t *L = one ? a : xp, *R = one ? xp : a;
-      GPUBlasGemmStridedBatched(trans_L, trans_R, m, n, k, 1.0, L, ld_L,
-                                stride_L, R, ld_R, 0, 0.0, yp, ld_C, stride_C,
-                                batch);
-      return true;
-   }
-#endif
-
 #ifdef MFEM_USE_LAPACK
-   if (!Device::Allows(Backend::DEVICE_MASK))
-   {
-      const real_t *a = A.HostRead(), *xp = x.HostRead();
-      real_t *yp = y.HostWrite();
-      char tL = trans_L ? 'T' : 'N', tR = trans_R ? 'T' : 'N';
-      int m_ = m, n_ = n, k_ = k, ld_L_ = ld_L, ld_R_ = ld_R, ld_C_ = ld_C;
-      real_t alpha = 1.0, beta = 0.0;
-      for (int b = 0; b < batch; b++)
-      {
-         const real_t *L = one ? a : xp + b*stride_L;
-         const real_t *R = one ? xp : a;
-         MFEM_LAPACK_PREFIX(gemm_)(&tL, &tR, &m_, &n_, &k_, &alpha,
-                                   const_cast<real_t *>(L), &ld_L_,
-                                   const_cast<real_t *>(R), &ld_R_, &beta,
-                                   yp + b*stride_C, &ld_C_);
-      }
-      return true;
-   }
-#endif
-
-   return false;
+// C (m x n) = op(A) op(B) with BLAS on the host, where op(A) is m x k, op(B) is
+// k x n, and ta, tb are 'N' or 'T'. All matrices are column-major.
+static void HostGemm(char ta, char tb, int m, int n, int k,
+                     const real_t *A, int lda, const real_t *B, int ldb,
+                     real_t *C, int ldc)
+{
+   real_t alpha = 1.0, beta = 0.0;
+   MFEM_LAPACK_PREFIX(gemm_)(&ta, &tb, &m, &n, &k, &alpha,
+                             const_cast<real_t *>(A), &lda,
+                             const_cast<real_t *>(B), &ldb, &beta, C, &ldc);
 }
+#endif
 
 void DenseMatrix::TensorMult(int I, int O, const Vector &x, Vector &y) const
 {
    const int M = height, N = width;
-   MFEM_VERIFY(x.Size() == I*N*O, "Input vector has the wrong size.");
-   MFEM_VERIFY(y.Size() == I*M*O, "Output vector has the wrong size.");
+   MFEM_ASSERT(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*M*O, "Output vector has the wrong size.");
 
-   if (BlasTensorMult(*this, false, I, O, x, y)) { return; }
+#ifdef MFEM_USE_CUDA_OR_HIP
+   if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK))
+   {
+      const real_t *a = Read(), *X = x.Read();
+      real_t *Y = y.Write();
+      if (I == 1) // Y (M x O) = A X, with X of size N x O
+      {
+         GPUBlasGemmStridedBatched(false, false, M, O, N, 1.0, a, M, 0, X, N, 0,
+                                   0.0, Y, M, 0, 1);
+      }
+      else // Y_o (I x M) = X_o A^T, with X_o of size I x N, for each o
+      {
+         GPUBlasGemmStridedBatched(false, true, I, M, N, 1.0, X, I, I*N, a, M,
+                                   0, 0.0, Y, I, I*M, O);
+      }
+      return;
+   }
+#endif
+#ifdef MFEM_USE_LAPACK
+   if (!Device::Allows(Backend::DEVICE_MASK))
+   {
+      const real_t *a = HostRead(), *X = x.HostRead();
+      real_t *Y = y.HostWrite();
+      if (I == 1) // Y (M x O) = A X, with X of size N x O
+      {
+         HostGemm('N', 'N', M, O, N, a, M, X, N, Y, M);
+      }
+      else // Y_o (I x M) = X_o A^T, with X_o of size I x N, for each o
+      {
+         for (int o = 0; o < O; o++)
+         {
+            HostGemm('N', 'T', I, M, N, X + o*I*N, I, a, M, Y + o*I*M, I);
+         }
+      }
+      return;
+   }
+#endif
 
+   // Without BLAS: one thread per entry of Y.
    const auto A = Reshape(Read(), M, N);
    const auto X = Reshape(x.Read(), I, N, O);
    auto Y = Reshape(y.Write(), I, M, O);
@@ -267,11 +258,48 @@ void DenseMatrix::TensorMultTranspose(int I, int O, const Vector &x,
                                       Vector &y) const
 {
    const int M = height, N = width;
-   MFEM_VERIFY(x.Size() == I*M*O, "Input vector has the wrong size.");
-   MFEM_VERIFY(y.Size() == I*N*O, "Output vector has the wrong size.");
+   MFEM_ASSERT(x.Size() == I*M*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*N*O, "Output vector has the wrong size.");
 
-   if (BlasTensorMult(*this, true, I, O, x, y)) { return; }
+#ifdef MFEM_USE_CUDA_OR_HIP
+   if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK))
+   {
+      const real_t *a = Read(), *X = x.Read();
+      real_t *Y = y.Write();
+      if (I == 1) // Y (N x O) = A^T X, with X of size M x O
+      {
+         GPUBlasGemmStridedBatched(true, false, N, O, M, 1.0, a, M, 0, X, M, 0,
+                                   0.0, Y, N, 0, 1);
+      }
+      else // Y_o (I x N) = X_o A, with X_o of size I x M, for each o
+      {
+         GPUBlasGemmStridedBatched(false, false, I, N, M, 1.0, X, I, I*M, a, M,
+                                   0, 0.0, Y, I, I*N, O);
+      }
+      return;
+   }
+#endif
+#ifdef MFEM_USE_LAPACK
+   if (!Device::Allows(Backend::DEVICE_MASK))
+   {
+      const real_t *a = HostRead(), *X = x.HostRead();
+      real_t *Y = y.HostWrite();
+      if (I == 1) // Y (N x O) = A^T X, with X of size M x O
+      {
+         HostGemm('T', 'N', N, O, M, a, M, X, M, Y, N);
+      }
+      else // Y_o (I x N) = X_o A, with X_o of size I x M, for each o
+      {
+         for (int o = 0; o < O; o++)
+         {
+            HostGemm('N', 'N', I, N, M, X + o*I*M, I, a, M, Y + o*I*N, I);
+         }
+      }
+      return;
+   }
+#endif
 
+   // Without BLAS: one thread per entry of Y.
    const auto A = Reshape(Read(), M, N);
    const auto X = Reshape(x.Read(), I, M, O);
    auto Y = Reshape(y.Write(), I, N, O);

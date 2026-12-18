@@ -25,8 +25,8 @@ static void TensorMultDefault(const Matrix &A, bool transpose, int I, int O,
 {
    const int N = transpose ? A.Height() : A.Width();
    const int M = transpose ? A.Width() : A.Height();
-   MFEM_VERIFY(x.Size() == I*N*O, "Input vector has the wrong size.");
-   MFEM_VERIFY(y.Size() == I*M*O, "Output vector has the wrong size.");
+   MFEM_ASSERT(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*M*O, "Output vector has the wrong size.");
 
    const real_t *xp = x.HostRead();
    Vector x_fiber(N), y_fiber(M);

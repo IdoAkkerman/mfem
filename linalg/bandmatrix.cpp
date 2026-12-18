@@ -180,11 +180,27 @@ BandMatrix &BandMatrix::operator*=(real_t c)
 // Entry A(m,n) of a band matrix is stored at data[(n - m + bw) + m*stride],
 // for |n - m| <= bw.
 
+// Dot product of row p of B with x, for a row near the top or bottom of B,
+// where only the entries with column index 0 <= p - bw + j < Q exist. Entry
+// B(p, p-bw+j) is stored at A[b0 + p*stride + j*bj].
+static real_t BandEdgeRowDot(const real_t *A, int bw, int stride, int b0,
+                             int bj, int p, int Q, const real_t *x)
+{
+   const int j_begin = std::max(bw - p, 0);
+   const int j_end = std::min(2*bw, Q - 1 - p + bw);
+   real_t sum = 0.0;
+   for (int j = j_begin; j <= j_end; j++)
+   {
+      sum += A[b0 + p*stride + j*bj] * x[p - bw + j];
+   }
+   return sum;
+}
+
 // Band matrix-vector products y_o = B x_o for o = 0, ..., O-1, on the host,
 // where B = A (or A^T if transpose) has size P x Q and the vectors x_o and y_o
 // are stored one after the other. BW > 0 is the bandwidth known at compile
-// time; BW == 0 means that bw_ is used. Interior rows use the full band, so
-// their inner loop has a fixed length, which the compiler can unroll
+// time; BW == 0 means that bw_ is used. The interior rows use the full band,
+// so their inner loop has a fixed length, which the compiler can unroll
 // completely when BW > 0.
 template <int BW>
 static void BandRowDots(const real_t *A, int bw_, int stride_, bool transpose,
@@ -193,44 +209,48 @@ static void BandRowDots(const real_t *A, int bw_, int stride_, bool transpose,
    const int bw = BW > 0 ? BW : bw_;
    const int stride = BW > 0 ? 2*BW + 1 : stride_;
 
-   const int p_begin = bw, p_end = std::min(P, Q - bw); // interior rows
+   // Entry B(p, p-bw+j) is A(p, p-bw+j), stored at A[p*stride + j], or for
+   // the transpose A(p-bw+j, p), stored at A[b0 + p*stride + j*(stride-1)].
+   const int b0 = transpose ? 2*bw - bw*stride : 0;
+   const int bj = transpose ? stride - 1 : 1;
 
-   // B(p, p-bw+j) is stored at A[b0 + p*stride + j*bj]. The loop is called
-   // with a literal bj for each direction, so that bj is a constant too.
-   auto rows = [&](const int b0, const int bj)
+   // Rows p_begin <= p < p_end have the full band.
+   const int p_begin = std::min(bw, P);
+   const int p_end = std::max(std::min(P, Q - bw), p_begin);
+
+   for (int o = 0; o < O; o++)
    {
-      // Rows near the edges: only the entries with column index
-      // 0 <= p - bw + j < Q.
-      auto edge_row = [&](const real_t *x, real_t *y, int p)
+      const real_t *x = xp + Q*o;
+      real_t *y = yp + P*o;
+      for (int p = 0; p < p_begin; p++)
       {
-         const int j_begin = std::max(bw - p, 0);
-         const int j_end = std::min(2*bw, Q - 1 - p + bw);
-         real_t sum = 0.0;
-         for (int j = j_begin; j <= j_end; j++)
-         {
-            sum += A[b0 + p*stride + j*bj] * x[p - bw + j];
-         }
-         y[p] = sum;
-      };
-
-      for (int o = 0; o < O; o++)
+         y[p] = BandEdgeRowDot(A, bw, stride, b0, bj, p, Q, x);
+      }
+      if (!transpose)
       {
-         const real_t *x = xp + Q*o;
-         real_t *y = yp + P*o;
-         for (int p = 0; p < std::min(p_begin, P); p++) { edge_row(x, y, p); }
          for (int p = p_begin; p < p_end; p++)
          {
-            const real_t *a = A + b0 + p*stride;
-            const real_t *xr = x + p - bw;
+            const real_t *a = A + p*stride, *xr = x + p - bw;
             real_t sum = 0.0;
-            for (int j = 0; j <= 2*bw; j++) { sum += a[j*bj] * xr[j]; }
+            for (int j = 0; j <= 2*bw; j++) { sum += a[j] * xr[j]; }
             y[p] = sum;
          }
-         for (int p = std::max(p_end, p_begin); p < P; p++) { edge_row(x, y, p); }
       }
-   };
-   if (transpose) { rows(2*bw - bw*stride, stride - 1); }
-   else { rows(0, 1); }
+      else
+      {
+         for (int p = p_begin; p < p_end; p++)
+         {
+            const real_t *a = A + b0 + p*stride, *xr = x + p - bw;
+            real_t sum = 0.0;
+            for (int j = 0; j <= 2*bw; j++) { sum += a[j*(stride-1)] * xr[j]; }
+            y[p] = sum;
+         }
+      }
+      for (int p = p_end; p < P; p++)
+      {
+         y[p] = BandEdgeRowDot(A, bw, stride, b0, bj, p, Q, x);
+      }
+   }
 }
 
 // Call BandRowDots with the bandwidth as a compile-time constant for the
@@ -284,12 +304,6 @@ static void BandTensorMultHost(const real_t *A, int bw, int stride,
                                bool transpose, int I, int O,
                                const real_t *xp, real_t *yp, int P, int Q)
 {
-   // Index of B(p,q) in the band storage of A.
-   auto index = [=](int p, int q)
-   {
-      return transpose ? (p - q + bw) + q*stride : (q - p + bw) + p*stride;
-   };
-
    if (I == 1)
    {
       BandRowDots(A, bw, stride, transpose, O, xp, yp, P, Q);
@@ -309,7 +323,9 @@ static void BandTensorMultHost(const real_t *A, int bw, int stride,
             const int q_end = std::min(p + bw, Q - 1);
             for (int q = std::max(p - bw, 0); q <= q_end; q++)
             {
-               const real_t a = A[index(p, q)];
+               // B(p,q) is A(p,q), or A(q,p) for the transpose.
+               const real_t a = transpose ? A[(p - q + bw) + q*stride] :
+                                A[(q - p + bw) + p*stride];
                const real_t *x = xp + i0 + I*(q + Q*o);
                for (int i = 0; i < len; i++) { y[i] += a * x[i]; }
             }
@@ -321,8 +337,8 @@ static void BandTensorMultHost(const real_t *A, int bw, int stride,
 void BandMatrix::TensorMult(int I, int O, const Vector &x, Vector &y) const
 {
    const int M = height, N = width, bw = bandwidth, s = stride;
-   MFEM_VERIFY(x.Size() == I*N*O, "Input vector has the wrong size.");
-   MFEM_VERIFY(y.Size() == I*M*O, "Output vector has the wrong size.");
+   MFEM_ASSERT(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*M*O, "Output vector has the wrong size.");
 
    if (!Device::Allows(Backend::DEVICE_MASK))
    {
@@ -351,8 +367,8 @@ void BandMatrix::TensorMultTranspose(int I, int O, const Vector &x,
                                      Vector &y) const
 {
    const int M = height, N = width, bw = bandwidth, s = stride;
-   MFEM_VERIFY(x.Size() == I*M*O, "Input vector has the wrong size.");
-   MFEM_VERIFY(y.Size() == I*N*O, "Output vector has the wrong size.");
+   MFEM_ASSERT(x.Size() == I*M*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*N*O, "Output vector has the wrong size.");
 
    if (!Device::Allows(Backend::DEVICE_MASK))
    {

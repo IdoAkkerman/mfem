@@ -20,7 +20,6 @@
 #include "vector.hpp"
 
 #include <initializer_list>
-#include <type_traits>
 
 namespace mfem
 {
@@ -68,9 +67,10 @@ public:
    KroneckerProductOperator(const Array<const Matrix *> &factors,
                             const Array<bool> &own = Array<bool>());
 
-   /// Construct the Kronecker product of an array of a type derived from Matrix.
-   /** For example Array<DenseMatrix *> or Array<const BandMatrix *>. See the
-       constructor from an initializer list for @a own. */
+   /// Construct the Kronecker product of an array of a Matrix type.
+   /** For example Array<DenseMatrix *> or Array<const BandMatrix *>. The type
+       M must be derived from Matrix. See the constructor from an initializer
+       list for @a own. */
    template <class M>
    KroneckerProductOperator(const Array<M *> &factors,
                             const Array<bool> &own = Array<bool>())
@@ -109,33 +109,50 @@ public:
    SparseMatrix *ToSparseMatrix() const;
 
 private:
-   /// One step of Mult() or MultTranspose(): apply factor k to a tensor of
-   /// size I x n_k x O.
+   /// One step of Mult() or MultTranspose().
    struct Step
    {
-      int k, I, O;
+      int k; ///< Index of the factor that is applied in this step.
+      int I; ///< Product of the current sizes in the directions before k.
+      int O; ///< Product of the current sizes in the directions after k.
    };
 
+   /// The factors, not owned unless the corresponding entry of #own is true.
    Array<const Matrix *> factors;
+   /// For each factor, whether it is deleted by the destructor.
    Array<bool> own;
-   Array<Step> mult_steps, mult_transpose_steps;
+   /// The steps of Mult(), in the order in which they are applied.
+   Array<Step> mult_steps;
+   /// The steps of MultTranspose(), in the order in which they are applied.
+   Array<Step> mult_transpose_steps;
 
 #ifndef MFEM_THREAD_SAFE
+   /// Work vectors of size max(Height(), Width()) for the intermediate
+   /// tensors. Without MFEM_THREAD_SAFE they are reused between calls.
    mutable Vector work1, work2;
 #endif
 
+   /// Convert an array of pointers to a Matrix type to Array<const Matrix *>.
    template <class M>
    static Array<const Matrix *> ToMatrixArray(const Array<M *> &factors)
    {
-      static_assert(std::is_base_of_v<Matrix, std::remove_const_t<M>>,
-                    "The factors must be derived from Matrix.");
       Array<const Matrix *> result(factors.Size());
       for (int k = 0; k < factors.Size(); k++) { result[k] = factors[k]; }
       return result;
    }
 
+   /// Check the factors, set the ownership flags @a own_ (see the
+   /// constructors), compute the size and the steps, and allocate the work
+   /// vectors.
    void Init(const Array<bool> &own_);
+
+   /// Compute the @a steps of Mult() (or of MultTranspose() if @a transpose).
+   /** Factors that shrink the vector are applied first and factors that
+       expand it last, so the intermediate tensors are never larger than
+       max(Height(), Width()). */
    void BuildSteps(bool transpose, Array<Step> &steps) const;
+
+   /// Implementation of Mult() and (if @a transpose) MultTranspose().
    void Apply(bool transpose, const Vector &x, Vector &y) const;
 };
 

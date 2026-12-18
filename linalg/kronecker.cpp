@@ -10,6 +10,8 @@
 // CONTRIBUTING.md for details.
 
 #include "kronecker.hpp"
+#include "bandmatrix.hpp"
+#include "densemat.hpp"
 #include "../general/device.hpp"
 
 #include <algorithm>
@@ -128,8 +130,8 @@ void KroneckerProductOperator::Apply(bool transpose, const Vector &x,
 {
    const int in_size = transpose ? height : width;
    const int out_size = transpose ? width : height;
-   MFEM_VERIFY(x.Size() == in_size, "Input vector has the wrong size.");
-   MFEM_VERIFY(y.Size() == out_size, "Output vector has the wrong size.");
+   MFEM_ASSERT(x.Size() == in_size, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == out_size, "Output vector has the wrong size.");
 
 #ifdef MFEM_THREAD_SAFE
    const int work_size = std::max(height, width);
@@ -196,10 +198,24 @@ void KroneckerProductOperator::MultTranspose(const Vector &x, Vector &y) const
    Apply(true, x, y);
 }
 
+// Make the host data of A valid, so that it can be read with Matrix::Elem().
+// Only DenseMatrix, BandMatrix and SparseMatrix keep their data on the device.
+static void HostReadMatrix(const Matrix &A)
+{
+   if (auto *D = dynamic_cast<const DenseMatrix *>(&A)) { D->HostRead(); }
+   else if (auto *B = dynamic_cast<const BandMatrix *>(&A)) { B->HostRead(); }
+   else if (auto *S = dynamic_cast<const SparseMatrix *>(&A))
+   {
+      S->HostReadI();
+      S->HostReadJ();
+      S->HostReadData();
+   }
+}
+
 void KroneckerProductOperator::AssembleDiagonal(Vector &diag) const
 {
    MFEM_VERIFY(height == width, "The operator is not square.");
-   MFEM_VERIFY(diag.Size() == height, "The diagonal has the wrong size.");
+   MFEM_ASSERT(diag.Size() == height, "The diagonal has the wrong size.");
 
    // Build diag = diag(A_{d-1}) (x) ... (x) diag(A_0), starting with the
    // slowest direction.
@@ -210,6 +226,7 @@ void KroneckerProductOperator::AssembleDiagonal(Vector &diag) const
    {
       const Matrix &A = *factors[k];
       MFEM_VERIFY(A.Height() == A.Width(), "Factor " << k << " is not square.");
+      HostReadMatrix(A);
       const int n = A.Height();
       // Go backwards, so that dp[j] is read before it is overwritten.
       for (int j = size - 1; j >= 0; j--)
@@ -229,6 +246,7 @@ MemoryClass KroneckerProductOperator::GetMemoryClass() const
 // Copy the nonzero entries of A into a new SparseMatrix.
 static SparseMatrix *ToSparse(const Matrix &A)
 {
+   HostReadMatrix(A);
    SparseMatrix *S = new SparseMatrix(A.Height(), A.Width());
    for (int i = 0; i < A.Height(); i++)
    {
@@ -242,31 +260,6 @@ static SparseMatrix *ToSparse(const Matrix &A)
    return S;
 }
 
-// Return the Kronecker product A (x) B. Both matrices must be finalized.
-static SparseMatrix *Kron(const SparseMatrix &A, const SparseMatrix &B)
-{
-   const int hb = B.Height(), wb = B.Width();
-   SparseMatrix *C = new SparseMatrix(A.Height()*hb, A.Width()*wb);
-   const int *Ai = A.HostReadI(), *Aj = A.HostReadJ();
-   const int *Bi = B.HostReadI(), *Bj = B.HostReadJ();
-   const real_t *Av = A.HostReadData(), *Bv = B.HostReadData();
-   for (int ia = 0; ia < A.Height(); ia++)
-   {
-      for (int ib = 0; ib < hb; ib++)
-      {
-         for (int pa = Ai[ia]; pa < Ai[ia+1]; pa++)
-         {
-            for (int pb = Bi[ib]; pb < Bi[ib+1]; pb++)
-            {
-               C->Set(ia*hb + ib, Aj[pa]*wb + Bj[pb], Av[pa]*Bv[pb]);
-            }
-         }
-      }
-   }
-   C->Finalize();
-   return C;
-}
-
 SparseMatrix *KroneckerProductOperator::ToSparseMatrix() const
 {
    // Factor 0 is the fastest index: A = A_{d-1} (x) ... (x) A_0.
@@ -274,7 +267,7 @@ SparseMatrix *KroneckerProductOperator::ToSparseMatrix() const
    for (int k = 1; k < factors.Size(); k++)
    {
       SparseMatrix *Ak = ToSparse(*factors[k]);
-      SparseMatrix *next = Kron(*Ak, *result);
+      SparseMatrix *next = OuterProduct(*Ak, *result); // Ak (x) result
       delete Ak;
       delete result;
       result = next;

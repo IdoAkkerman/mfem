@@ -74,9 +74,9 @@ public:
     pointers. */
 void GPUBlasGemmStridedBatched(bool trans_A, bool trans_B, int m, int n, int k,
                                real_t alpha, const real_t *A, int ld_A,
-                               long long stride_A, const real_t *B, int ld_B,
-                               long long stride_B, real_t beta, real_t *C,
-                               int ld_C, long long stride_C, int batch);
+                               int stride_A, const real_t *B, int ld_B,
+                               int stride_B, real_t beta, real_t *C,
+                               int ld_C, int stride_C, int batch);
 
 #endif // MFEM_USE_CUDA_OR_HIP
 
