@@ -198,6 +198,16 @@ public:
    /// Multiply a vector with the absolute-value transpose matrix.
    void AbsMultTranspose(const Vector &x, Vector &y) const override;
 
+   /// Apply the matrix along the middle index of a 3-index tensor.
+   /** See Matrix::TensorMult(). Runs on the device when it is enabled. */
+   void TensorMult(int I, int O, const Vector &x, Vector &y) const override;
+
+   /// Apply the transposed matrix along the middle index of a 3-index tensor.
+   /** See Matrix::TensorMultTranspose(). Runs on the device when it is
+       enabled. */
+   void TensorMultTranspose(int I, int O, const Vector &x,
+                            Vector &y) const override;
+
    using Operator::Mult;
    using Operator::MultTranspose;
 

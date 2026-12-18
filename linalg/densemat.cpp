@@ -19,6 +19,7 @@
 #include "densemat.hpp"
 #include "lapack.hpp"
 #include "batched/batched.hpp"
+#include "dtensor.hpp"
 #include "../general/forall.hpp"
 #include "../general/table.hpp"
 #include "../general/globals.hpp"
@@ -180,6 +181,41 @@ void DenseMatrix::MultTranspose(const Vector &x, Vector &y) const
                "incompatible dimensions");
 
    MultTranspose(x.HostRead(), y.HostWrite());
+}
+
+void DenseMatrix::TensorMult(int I, int O, const Vector &x, Vector &y) const
+{
+   const int M = height, N = width;
+   MFEM_VERIFY(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_VERIFY(y.Size() == I*M*O, "Output vector has the wrong size.");
+
+   const auto A = Reshape(Read(), M, N);
+   const auto X = Reshape(x.Read(), I, N, O);
+   auto Y = Reshape(y.Write(), I, M, O);
+   mfem::forall(I, M, O, [=] MFEM_HOST_DEVICE (int i, int m, int o)
+   {
+      real_t sum = 0.0;
+      for (int n = 0; n < N; n++) { sum += A(m, n) * X(i, n, o); }
+      Y(i, m, o) = sum;
+   });
+}
+
+void DenseMatrix::TensorMultTranspose(int I, int O, const Vector &x,
+                                      Vector &y) const
+{
+   const int M = height, N = width;
+   MFEM_VERIFY(x.Size() == I*M*O, "Input vector has the wrong size.");
+   MFEM_VERIFY(y.Size() == I*N*O, "Output vector has the wrong size.");
+
+   const auto A = Reshape(Read(), M, N);
+   const auto X = Reshape(x.Read(), I, M, O);
+   auto Y = Reshape(y.Write(), I, N, O);
+   mfem::forall(I, N, O, [=] MFEM_HOST_DEVICE (int i, int n, int o)
+   {
+      real_t sum = 0.0;
+      for (int m = 0; m < M; m++) { sum += A(m, n) * X(i, m, o); }
+      Y(i, n, o) = sum;
+   });
 }
 
 void DenseMatrix::AbsMultTranspose(const Vector &x, Vector &y) const

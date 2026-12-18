@@ -19,6 +19,47 @@
 namespace mfem
 {
 
+// Apply op (or its transpose) to every fiber X(i,:,o) of the tensor x.
+static void TensorMultDefault(const Matrix &A, bool transpose, int I, int O,
+                              const Vector &x, Vector &y)
+{
+   const int N = transpose ? A.Height() : A.Width();
+   const int M = transpose ? A.Width() : A.Height();
+   MFEM_VERIFY(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_VERIFY(y.Size() == I*M*O, "Output vector has the wrong size.");
+
+   const real_t *xp = x.HostRead();
+   Vector x_fiber(N), y_fiber(M);
+   Vector y_tmp(y.Size());
+   real_t *yp = y_tmp.HostWrite();
+   for (int o = 0; o < O; o++)
+   {
+      for (int i = 0; i < I; i++)
+      {
+         real_t *xf = x_fiber.HostWrite();
+         for (int n = 0; n < N; n++) { xf[n] = xp[i + I*(n + N*o)]; }
+
+         if (transpose) { A.MultTranspose(x_fiber, y_fiber); }
+         else { A.Mult(x_fiber, y_fiber); }
+
+         const real_t *yf = y_fiber.HostRead();
+         for (int m = 0; m < M; m++) { yp[i + I*(m + M*o)] = yf[m]; }
+      }
+   }
+   y = y_tmp;
+}
+
+void Matrix::TensorMult(int I, int O, const Vector &x, Vector &y) const
+{
+   TensorMultDefault(*this, false, I, O, x, y);
+}
+
+void Matrix::TensorMultTranspose(int I, int O, const Vector &x,
+                                 Vector &y) const
+{
+   TensorMultDefault(*this, true, I, O, x, y);
+}
+
 void Matrix::Print (std::ostream & os, int width_) const
 {
    using namespace std;

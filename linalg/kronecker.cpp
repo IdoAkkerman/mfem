@@ -10,372 +10,276 @@
 // CONTRIBUTING.md for details.
 
 #include "kronecker.hpp"
-#include "bandmatrix.hpp"
-#include "densemat.hpp"
+#include "../general/device.hpp"
 
 #include <algorithm>
-#include <cstddef>
-#include <limits>
-#include <utility>
+#include <climits>
 
 namespace mfem
 {
 
-namespace
+KroneckerProductOperator::KroneckerProductOperator(
+   std::initializer_list<const Matrix *> factors_, const Array<bool> &own_)
+   : factors(static_cast<int>(factors_.size()))
 {
+   int k = 0;
+   for (const Matrix *A : factors_) { factors[k++] = A; }
+   Init(own_);
+}
 
-// Apply a single-mode contraction with D (or D^T if transpose is true) to a
-// column-major 3D tensor X_data of shape (inner_size, in_dim, outer_size),
-// writing the (inner_size, out_dim, outer_size) result into Out_data.
-template <typename T>
-void TensorModeProduct(const real_t *X_data,
-                       const T &D,
-                       real_t *Out_data,
-                       const int outer_size,
-                       const int inner_size,
-                       const bool transpose)
+KroneckerProductOperator::KroneckerProductOperator(
+   const Array<const Matrix *> &factors_, const Array<bool> &own_)
 {
-   const int mode_height = D.Height();
-   const int mode_width = D.Width();
-   const int out_dim = transpose ? mode_width : mode_height;
-   const int in_dim = transpose ? mode_height : mode_width;
-   MFEM_VERIFY(outer_size > 0 && inner_size > 0 && in_dim > 0 &&
-               out_dim > 0, "outer_size, inner_size, in_dim and out_dim have to be >0.");
+   factors_.Copy(factors);
+   Init(own_);
+}
 
-   if (inner_size == 1)
+KroneckerProductOperator::~KroneckerProductOperator()
+{
+   for (int k = 0; k < factors.Size(); k++)
    {
-      // Out(out_dim x outer_size) = op(D)(out_dim x in_dim)
-      //                           * X(in_dim x outer_size)
-      const DenseMatrix X_mat(const_cast<real_t *>(X_data),
-                              in_dim, outer_size);
-      DenseMatrix Out_mat(Out_data, out_dim, outer_size);
-      if (transpose) { MultAtB(D, X_mat, Out_mat); }
-      else { Mult(D, X_mat, Out_mat); }
+      if (own[k]) { delete factors[k]; }
+   }
+}
+
+void KroneckerProductOperator::Init(const Array<bool> &own_)
+{
+   const int d = factors.Size();
+   MFEM_VERIFY(d > 0, "At least one factor is required.");
+   MFEM_VERIFY(own_.Size() == 0 || own_.Size() == d,
+               "The ownership array must be empty or have one entry per "
+               "factor.");
+   if (own_.Size() == 0)
+   {
+      own.SetSize(d);
+      own = false;
    }
    else
    {
-      // For each outer slice l:
-      // Out_l(inner_size x out_dim) = X_l(inner_size x in_dim)
-      //                             * op(D)(out_dim x in_dim)^T
-      const size_t in_stride =
-         static_cast<size_t>(inner_size) * static_cast<size_t>(in_dim);
-      const size_t out_stride =
-         static_cast<size_t>(inner_size) * static_cast<size_t>(out_dim);
-      for (int l = 0; l < outer_size; ++l)
-      {
-         const DenseMatrix X_slice(
-            const_cast<real_t *>(X_data + static_cast<size_t>(l) * in_stride),
-            inner_size, in_dim);
-         DenseMatrix Out_slice(
-            Out_data + static_cast<size_t>(l) * out_stride,
-            inner_size, out_dim);
-         if (transpose) { Mult(X_slice, D, Out_slice); }
-         else { MultABt(X_slice, D, Out_slice); }
-      }
+      own_.Copy(own);
    }
-}
 
-// Dispatch TensorModeProduct to the concrete matrix type of factor.
-void ApplyModeProduct(const KroneckerProductOperator::Factor &factor,
-                      const real_t *X_data,
-                      real_t *Out_data,
-                      const int outer_size,
-                      const int inner_size,
-                      const bool transpose)
-{
-   switch (factor.kind)
+   height = width = 1;
+   for (int k = 0; k < d; k++)
    {
-      case KroneckerProductOperator::Factor::Kind::Dense:
-      {
-         const DenseMatrix &D = *static_cast<const DenseMatrix *>(factor.op);
-         D.HostRead();
-         TensorModeProduct(X_data, D, Out_data,
-                           outer_size, inner_size, transpose);
-         return;
-      }
-      case KroneckerProductOperator::Factor::Kind::Band:
-      {
-         const BandMatrix &B = *static_cast<const BandMatrix *>(factor.op);
-         B.HostRead();
-         TensorModeProduct(X_data, B, Out_data,
-                           outer_size, inner_size, transpose);
-         return;
-      }
+      MFEM_VERIFY(factors[k] != nullptr, "Factor " << k << " is null.");
+      const int h = factors[k]->Height(), w = factors[k]->Width();
+      MFEM_VERIFY(h > 0 && w > 0, "Factor " << k << " is empty.");
+      MFEM_VERIFY(height <= INT_MAX / h && width <= INT_MAX / w,
+                  "The size of the Kronecker product overflows int.");
+      height *= h;
+      width *= w;
    }
-   MFEM_ABORT("Unsupported Kronecker factor kind.");
-}
 
-// Estimate single-vector application cost for contraction ordering.
-double FactorApplyCost(const KroneckerProductOperator::Factor &factor)
-{
-   return static_cast<double>(factor.op->Height()) *
-          static_cast<double>(factor.op->Width());
-}
+   BuildSteps(false, mult_steps);
+   BuildSteps(true, mult_transpose_steps);
 
-// Compute the product of factor heights or widths with overflow checking.
-int CheckedDimensionProduct(
-   const std::vector<KroneckerProductOperator::Factor> &factors,
-   const bool use_height)
-{
-   const int max_int = std::numeric_limits<int>::max();
-   int acc = 1;
-   for (const KroneckerProductOperator::Factor &f : factors)
-   {
-      const int dim = use_height ? f.op->Height() : f.op->Width();
-      MFEM_VERIFY(dim > 0,
-                  "dim must to be > 0.");
-      MFEM_VERIFY(acc <= max_int / dim,
-                  "Integer overflow when calculating Kronecker dimension.");
-      acc *= dim;
-   }
-   return acc;
-}
-
-} // namespace
-
-KroneckerProductOperator::Factor::Factor(const DenseMatrix *A)
-   : op(A), kind(Kind::Dense)
-{
-   MFEM_VERIFY(A != nullptr, "Kronecker factor DenseMatrix must be non-null.");
-}
-
-KroneckerProductOperator::Factor::Factor(const BandMatrix *A)
-   : op(A), kind(Kind::Band)
-{
-   MFEM_VERIFY(A != nullptr, "Kronecker factor BandMatrix must be non-null.");
-}
-
-KroneckerProductOperator::KroneckerProductOperator(
-   std::initializer_list<Factor> factor_list)
-   : factors(factor_list.begin(), factor_list.end())
-{
-   Init();
-}
-
-KroneckerProductOperator::KroneckerProductOperator(
-   const Array<Factor> &factor_list)
-{
-   const int n = factor_list.Size();
-   factors.reserve(static_cast<size_t>(n));
-   for (int i = 0; i < n; ++i)
-   {
-      factors.push_back(factor_list[i]);
-   }
-   Init();
-}
-
-KroneckerProductOperator::KroneckerProductOperator(
-   const Array<const DenseMatrix *> &matrices)
-{
-   const int n = matrices.Size();
-   factors.reserve(static_cast<size_t>(n));
-   for (int i = 0; i < n; ++i)
-   {
-      factors.emplace_back(matrices[i]);
-   }
-   Init();
-}
-
-KroneckerProductOperator::KroneckerProductOperator(
-   const Array<const BandMatrix *> &matrices)
-{
-   const int n = matrices.Size();
-   factors.reserve(static_cast<size_t>(n));
-   for (int i = 0; i < n; ++i)
-   {
-      factors.emplace_back(matrices[i]);
-   }
-   Init();
-}
-
-KroneckerProductOperator::KroneckerProductOperator(
-   const KroneckerProductOperator &other)
-   : Operator(other.height, other.width),
-     factors(other.factors),
-     fwd_plan(other.fwd_plan),
-     trans_plan(other.trans_plan)
-{
 #ifndef MFEM_THREAD_SAFE
-   InitScratch();
+   // Shrinking factors are applied first, so no intermediate vector is larger
+   // than the input or the output.
+   const int work_size = std::max(height, width);
+   work1.UseDevice(true);
+   work2.UseDevice(true);
+   work1.SetSize(work_size);
+   work2.SetSize(work_size);
 #endif
 }
 
-KroneckerProductOperator &KroneckerProductOperator::operator=(
-   const KroneckerProductOperator &other)
+void KroneckerProductOperator::BuildSteps(bool transpose,
+                                          Array<Step> &steps) const
 {
-   if (this != &other)
+   const int d = factors.Size();
+   Array<int> in_dim(d), out_dim(d), order(d);
+   for (int k = 0; k < d; k++)
    {
-      height = other.height;
-      width = other.width;
-      factors = other.factors;
-      fwd_plan = other.fwd_plan;
-      trans_plan = other.trans_plan;
-#ifndef MFEM_THREAD_SAFE
-      InitScratch();
-#endif
-   }
-   return *this;
-}
-
-KroneckerProductOperator::KroneckerProductOperator(
-   KroneckerProductOperator &&other) noexcept
-   : Operator(other.height, other.width),
-     factors(std::move(other.factors)),
-     fwd_plan(std::move(other.fwd_plan)),
-     trans_plan(std::move(other.trans_plan))
-#ifndef MFEM_THREAD_SAFE
-   , X(std::move(other.X)),
-     Out(std::move(other.Out))
-#endif
-{
-   other.height = 0;
-   other.width = 0;
-}
-
-KroneckerProductOperator &KroneckerProductOperator::operator=(
-   KroneckerProductOperator &&other) noexcept
-{
-   if (this != &other)
-   {
-      height = other.height;
-      width = other.width;
-      factors = std::move(other.factors);
-      fwd_plan = std::move(other.fwd_plan);
-      trans_plan = std::move(other.trans_plan);
-#ifndef MFEM_THREAD_SAFE
-      X = std::move(other.X);
-      Out = std::move(other.Out);
-#endif
-      other.height = 0;
-      other.width = 0;
-   }
-   return *this;
-}
-
-void KroneckerProductOperator::Init()
-{
-   const size_t num_factors = factors.size();
-   MFEM_VERIFY(num_factors > 0,
-               "KroneckerProductOperator requires at least one factor.");
-   MFEM_VERIFY(num_factors <=
-               static_cast<size_t>(std::numeric_limits<int>::max()),
-               "KroneckerProductOperator factor count exceeds int limit.");
-   for (const Factor &f : factors)
-   {
-      MFEM_VERIFY(f.op != nullptr,
-                  "KroneckerProductOperator received a null factor.");
-      MFEM_VERIFY(f.op->Height() > 0 && f.op->Width() > 0,
-                  "Kronecker factor dimensions must be greater than zero.");
+      const int h = factors[k]->Height(), w = factors[k]->Width();
+      in_dim[k] = transpose ? h : w;
+      out_dim[k] = transpose ? w : h;
+      order[k] = k;
    }
 
-   height = CheckedDimensionProduct(factors, true);
-   width = CheckedDimensionProduct(factors, false);
-
-   // Build optimal contraction plans.
-   fwd_plan.clear();
-   trans_plan.clear();
-   auto build_plan = [&](const bool transpose, std::vector<ModeStep> &plan)
+   // Apply the factors that shrink the vector most (relative to the cost of
+   // applying them) first, and the factors that expand it last. When all
+   // factors are square, this keeps the natural order 0, 1, ..., d-1.
+   auto score = [&](int k)
    {
-      std::vector<size_t> order(num_factors);
-      std::vector<double> scores(num_factors);
-      std::vector<int> cur_dim(num_factors);
-
-      for (size_t k = 0; k < num_factors; ++k)
-      {
-         const int in_dim = transpose ? factors[k].op->Height()
-                            : factors[k].op->Width();
-         const int out_dim = transpose ? factors[k].op->Width()
-                             : factors[k].op->Height();
-         order[k] = k;
-         cur_dim[k] = in_dim;
-         // Smith's rule: contract shrinking modes first, expanding last,
-         // keeping intermediate tensor sizes bounded by max(height, width).
-         scores[k] = (static_cast<double>(in_dim) -
-                      static_cast<double>(out_dim)) /
-                     FactorApplyCost(factors[k]);
-      }
-
-      std::stable_sort(order.begin(), order.end(),
-                       [&](const size_t a, const size_t b)
-      {
-         return scores[a] > scores[b];
-      });
-
-      plan.resize(num_factors);
-      for (size_t s = 0; s < num_factors; ++s)
-      {
-         const size_t m = order[s];
-         int outer = 1;
-         for (size_t k = 0; k < m; ++k) { outer *= cur_dim[k]; }
-         int inner = 1;
-         for (size_t k = m + 1; k < num_factors; ++k)
-         {
-            inner *= cur_dim[k];
-         }
-
-         plan[s] = ModeStep{m, outer, inner};
-         cur_dim[m] = transpose ? factors[m].op->Width()
-                      : factors[m].op->Height();
-      }
+      const real_t cost = real_t(in_dim[k]) * real_t(out_dim[k]);
+      return (real_t(in_dim[k]) - real_t(out_dim[k])) / cost;
    };
+   std::stable_sort(order.begin(), order.end(),
+   [&](int a, int b) { return score(a) > score(b); });
 
-   build_plan(false, fwd_plan);
-   build_plan(true, trans_plan);
-
-#ifndef MFEM_THREAD_SAFE
-   InitScratch();
-#endif
+   // cur_dim[j] is the size in direction j of the tensor before each step.
+   Array<int> cur_dim(in_dim);
+   steps.SetSize(d);
+   for (int s = 0; s < d; s++)
+   {
+      const int k = order[s];
+      int I = 1, O = 1;
+      for (int j = 0; j < k; j++) { I *= cur_dim[j]; }
+      for (int j = k + 1; j < d; j++) { O *= cur_dim[j]; }
+      steps[s] = {k, I, O};
+      cur_dim[k] = out_dim[k];
+   }
 }
 
-#ifndef MFEM_THREAD_SAFE
-void KroneckerProductOperator::InitScratch()
-{
-   // Because shrinking modes run before expanding modes, every intermediate
-   // tensor fits within max(height, width).
-   const int scratch_size = std::max(height, width);
-   X.resize(static_cast<size_t>(scratch_size));
-   Out.resize(static_cast<size_t>(scratch_size));
-}
-#endif
-
-void KroneckerProductOperator::MultImpl(const Vector &x,
-                                        Vector &y,
-                                        bool transpose) const
+void KroneckerProductOperator::Apply(bool transpose, const Vector &x,
+                                     Vector &y) const
 {
    const int in_size = transpose ? height : width;
    const int out_size = transpose ? width : height;
-   MFEM_VERIFY(x.Size() == in_size, "Input vector size mismatch.");
-   MFEM_VERIFY(y.Size() == out_size, "Output vector size mismatch.");
-   MFEM_VERIFY(in_size > 0 &&
-               out_size > 0, "Input and outpute vector size has to be greater than 0.");
+   MFEM_VERIFY(x.Size() == in_size, "Input vector has the wrong size.");
+   MFEM_VERIFY(y.Size() == out_size, "Output vector has the wrong size.");
 
 #ifdef MFEM_THREAD_SAFE
-   const size_t scratch_size = static_cast<size_t>(std::max(height, width));
-   std::vector<real_t> X(scratch_size);
-   std::vector<real_t> Out(scratch_size);
+   const int work_size = std::max(height, width);
+   Vector work1, work2;
+   work1.UseDevice(true);
+   work2.UseDevice(true);
+   work1.SetSize(work_size);
+   work2.SetSize(work_size);
 #endif
 
-   const std::vector<ModeStep> &plan = transpose ? trans_plan : fwd_plan;
-   std::copy_n(x.HostRead(), in_size, X.data());
+   const Array<Step> &steps = transpose ? mult_transpose_steps : mult_steps;
+   const int d = steps.Size();
 
-   for (const ModeStep &step : plan)
+   // The steps alternate between the two work vectors. The first step reads
+   // x and the last step writes y. With a single factor, x is copied first so
+   // that x and y may be the same vector.
+   Vector t_in, t_out;
+   const Vector *src = &x;
+   if (d == 1)
    {
-      ApplyModeProduct(factors[step.mode], X.data(), Out.data(),
-                       step.outer, step.inner, transpose);
-      X.swap(Out);
+      t_in.MakeRef(work2, 0, in_size);
+      t_in = x;
+      src = &t_in;
    }
 
-   std::copy_n(X.data(), out_size, y.HostWrite());
+   for (int s = 0; s < d; s++)
+   {
+      const Step &step = steps[s];
+      const Matrix &A = *factors[step.k];
+      const int out_dim = transpose ? A.Width() : A.Height();
+      const int size = step.I * out_dim * step.O;
+
+      Vector *dst = &y;
+      if (s < d - 1)
+      {
+         t_out.MakeRef((s % 2 == 0) ? work1 : work2, 0, size);
+         dst = &t_out;
+      }
+
+      if (transpose)
+      {
+         A.TensorMultTranspose(step.I, step.O, *src, *dst);
+      }
+      else
+      {
+         A.TensorMult(step.I, step.O, *src, *dst);
+      }
+
+      if (s < d - 1)
+      {
+         t_in.MakeRef(t_out, 0, size);
+         src = &t_in;
+      }
+   }
 }
 
 void KroneckerProductOperator::Mult(const Vector &x, Vector &y) const
 {
-   MultImpl(x, y, false);
+   Apply(false, x, y);
 }
 
 void KroneckerProductOperator::MultTranspose(const Vector &x, Vector &y) const
 {
-   MultImpl(x, y, true);
+   Apply(true, x, y);
+}
+
+void KroneckerProductOperator::AssembleDiagonal(Vector &diag) const
+{
+   MFEM_VERIFY(height == width, "The operator is not square.");
+   MFEM_VERIFY(diag.Size() == height, "The diagonal has the wrong size.");
+
+   // Build diag = diag(A_{d-1}) (x) ... (x) diag(A_0), starting with the
+   // slowest direction.
+   real_t *dp = diag.HostWrite();
+   dp[0] = 1.0;
+   int size = 1;
+   for (int k = factors.Size() - 1; k >= 0; k--)
+   {
+      const Matrix &A = *factors[k];
+      MFEM_VERIFY(A.Height() == A.Width(), "Factor " << k << " is not square.");
+      const int n = A.Height();
+      // Go backwards, so that dp[j] is read before it is overwritten.
+      for (int j = size - 1; j >= 0; j--)
+      {
+         const real_t v = dp[j];
+         for (int i = n - 1; i >= 0; i--) { dp[i + n*j] = v * A.Elem(i, i); }
+      }
+      size *= n;
+   }
+}
+
+MemoryClass KroneckerProductOperator::GetMemoryClass() const
+{
+   return Device::GetDeviceMemoryClass();
+}
+
+// Copy the nonzero entries of A into a new SparseMatrix.
+static SparseMatrix *ToSparse(const Matrix &A)
+{
+   SparseMatrix *S = new SparseMatrix(A.Height(), A.Width());
+   for (int i = 0; i < A.Height(); i++)
+   {
+      for (int j = 0; j < A.Width(); j++)
+      {
+         const real_t v = A.Elem(i, j);
+         if (v != 0.0) { S->Set(i, j, v); }
+      }
+   }
+   S->Finalize();
+   return S;
+}
+
+// Return the Kronecker product A (x) B. Both matrices must be finalized.
+static SparseMatrix *Kron(const SparseMatrix &A, const SparseMatrix &B)
+{
+   const int hb = B.Height(), wb = B.Width();
+   SparseMatrix *C = new SparseMatrix(A.Height()*hb, A.Width()*wb);
+   const int *Ai = A.HostReadI(), *Aj = A.HostReadJ();
+   const int *Bi = B.HostReadI(), *Bj = B.HostReadJ();
+   const real_t *Av = A.HostReadData(), *Bv = B.HostReadData();
+   for (int ia = 0; ia < A.Height(); ia++)
+   {
+      for (int ib = 0; ib < hb; ib++)
+      {
+         for (int pa = Ai[ia]; pa < Ai[ia+1]; pa++)
+         {
+            for (int pb = Bi[ib]; pb < Bi[ib+1]; pb++)
+            {
+               C->Set(ia*hb + ib, Aj[pa]*wb + Bj[pb], Av[pa]*Bv[pb]);
+            }
+         }
+      }
+   }
+   C->Finalize();
+   return C;
+}
+
+SparseMatrix *KroneckerProductOperator::ToSparseMatrix() const
+{
+   // Factor 0 is the fastest index: A = A_{d-1} (x) ... (x) A_0.
+   SparseMatrix *result = ToSparse(*factors[0]);
+   for (int k = 1; k < factors.Size(); k++)
+   {
+      SparseMatrix *Ak = ToSparse(*factors[k]);
+      SparseMatrix *next = Kron(*Ak, *result);
+      delete Ak;
+      delete result;
+      result = next;
+   }
+   return result;
 }
 
 } // namespace mfem

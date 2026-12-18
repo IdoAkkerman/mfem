@@ -191,6 +191,17 @@ public:
    /// Matrix vector multiplication.
    void Mult(const Vector &x, Vector &y) const override;
 
+   /// Apply the matrix along the middle index of a 3-index tensor.
+   /** See Matrix::TensorMult(). Only the entries in the band are used. Runs
+       on the device when it is enabled. */
+   void TensorMult(int I, int O, const Vector &x, Vector &y) const override;
+
+   /// Apply the transposed matrix along the middle index of a 3-index tensor.
+   /** See Matrix::TensorMultTranspose(). Only the entries in the band are
+       used. Runs on the device when it is enabled. */
+   void TensorMultTranspose(int I, int O, const Vector &x,
+                            Vector &y) const override;
+
    /// Matrix vector multiplication with the inverse.
    /** Uses Inverse() and deletes factorisation afterwards.
        Unnecesarily inefficient when called multiple times.

@@ -210,13 +210,11 @@ void BandMult(const int height, const int width, const int bandwidth,
       int end    = std::min(row + bandwidth, width-1);
       int offset = std::max(bandwidth - row, 0);
 
-      const TX *x_col = &x[start];
-      const TA *d_col = &data[row*stride + offset];
-
-      int y_row = x_col[0]*d_col[0];
-      for (int i = 1; i <= end - start ; i++)
+      // Rows below the last column of a tall matrix have no entries.
+      TY y_row = 0.0;
+      for (int i = 0; i <= end - start; i++)
       {
-         y_row += x_col[i]*d_col[i];
+         y_row += x[start + i]*data[row*stride + offset + i];
       }
       y[row] = y_row;
    }

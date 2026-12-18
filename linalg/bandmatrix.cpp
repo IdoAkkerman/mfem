@@ -15,6 +15,8 @@
 #include "bandmatrix.hpp"
 #include "kernels.hpp"
 #include "lapack.hpp"
+#include "dtensor.hpp"
+#include "../general/forall.hpp"
 namespace mfem
 {
 
@@ -200,6 +202,141 @@ void BandMatrix::Mult(const Vector &x, Vector &y) const
                "incompatible dimensions");
 
    Mult(x.HostRead(), y.HostWrite());
+}
+
+// Entry A(m,n) of a band matrix is stored at data[(n - m + bw) + m*stride],
+// for |n - m| <= bw.
+
+// Host version of BandMatrix::TensorMult (or TensorMultTranspose): Y(i,p,o) =
+// sum_q B(p,q) X(i,q,o), where B = A (or A^T) has size P x Q. The loop over
+// the contiguous index i is innermost so that it vectorizes, and it is split
+// into blocks so that the rows of Y and X that are reused stay in cache.
+static void BandTensorMultHost(const real_t *A, int bw, int stride,
+                               bool transpose, int I, int O,
+                               const real_t *xp, real_t *yp, int P, int Q)
+{
+   // Index of B(p,q) in the band storage of A.
+   auto index = [=](int p, int q)
+   {
+      return transpose ? (p - q + bw) + q*stride : (q - p + bw) + p*stride;
+   };
+
+   if (I == 1)
+   {
+      // One column per o: a band matrix-vector product, one dot product per
+      // row of B. Interior rows use the full band, so their inner loop has a
+      // fixed length, which the compiler handles much better than a loop with
+      // a varying length. B(p, p-bw+j) is stored at A[b0 + p*bs + j*bj].
+      const int bs = stride;
+      const int b0 = transpose ? 2*bw - bw*stride : 0;
+      const int bj = transpose ? stride - 1 : 1;
+      const int p_begin = bw, p_end = std::min(P, Q - bw); // interior rows
+      for (int o = 0; o < O; o++)
+      {
+         const real_t *x = xp + Q*o;
+         real_t *y = yp + P*o;
+         for (int p = 0; p < P; p++)
+         {
+            if (p >= p_begin && p < p_end)
+            {
+               const real_t *a = A + b0 + p*bs;
+               const real_t *xr = x + p - bw;
+               real_t sum = 0.0;
+               for (int j = 0; j <= 2*bw; j++) { sum += a[j*bj] * xr[j]; }
+               y[p] = sum;
+               continue;
+            }
+            const int q_end = std::min(p + bw, Q - 1);
+            real_t sum = 0.0;
+            for (int q = std::max(p - bw, 0); q <= q_end; q++)
+            {
+               sum += A[index(p, q)] * x[q];
+            }
+            y[p] = sum;
+         }
+      }
+      return;
+   }
+
+   const int block = 512;
+   for (int o = 0; o < O; o++)
+   {
+      for (int i0 = 0; i0 < I; i0 += block)
+      {
+         const int len = std::min(block, I - i0);
+         for (int p = 0; p < P; p++)
+         {
+            real_t *y = yp + i0 + I*(p + P*o);
+            for (int i = 0; i < len; i++) { y[i] = 0.0; }
+            const int q_end = std::min(p + bw, Q - 1);
+            for (int q = std::max(p - bw, 0); q <= q_end; q++)
+            {
+               const real_t a = A[index(p, q)];
+               const real_t *x = xp + i0 + I*(q + Q*o);
+               for (int i = 0; i < len; i++) { y[i] += a * x[i]; }
+            }
+         }
+      }
+   }
+}
+
+void BandMatrix::TensorMult(int I, int O, const Vector &x, Vector &y) const
+{
+   const int M = height, N = width, bw = bandwidth, s = stride;
+   MFEM_VERIFY(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_VERIFY(y.Size() == I*M*O, "Output vector has the wrong size.");
+
+   if (!Device::Allows(Backend::DEVICE_MASK))
+   {
+      BandTensorMultHost(HostRead(), bw, s, false, I, O, x.HostRead(),
+                         y.HostWrite(), M, N);
+      return;
+   }
+
+   const real_t *A = Read();
+   const auto X = Reshape(x.Read(), I, N, O);
+   auto Y = Reshape(y.Write(), I, M, O);
+   mfem::forall(I, M, O, [=] MFEM_HOST_DEVICE (int i, int m, int o)
+   {
+      const int n_begin = (m - bw > 0) ? m - bw : 0;
+      const int n_end = (m + bw < N - 1) ? m + bw : N - 1;
+      real_t sum = 0.0;
+      for (int n = n_begin; n <= n_end; n++)
+      {
+         sum += A[(n - m + bw) + m*s] * X(i, n, o);
+      }
+      Y(i, m, o) = sum;
+   });
+}
+
+void BandMatrix::TensorMultTranspose(int I, int O, const Vector &x,
+                                     Vector &y) const
+{
+   const int M = height, N = width, bw = bandwidth, s = stride;
+   MFEM_VERIFY(x.Size() == I*M*O, "Input vector has the wrong size.");
+   MFEM_VERIFY(y.Size() == I*N*O, "Output vector has the wrong size.");
+
+   if (!Device::Allows(Backend::DEVICE_MASK))
+   {
+      BandTensorMultHost(HostRead(), bw, s, true, I, O, x.HostRead(),
+                         y.HostWrite(), N, M);
+      return;
+   }
+
+   const real_t *A = Read();
+   const auto X = Reshape(x.Read(), I, M, O);
+   auto Y = Reshape(y.Write(), I, N, O);
+   mfem::forall(I, N, O, [=] MFEM_HOST_DEVICE (int i, int n, int o)
+   {
+      const int m_begin = (n - bw > 0) ? n - bw : 0;
+      const int m_end = (n + bw < M - 1) ? n + bw : M - 1;
+      real_t sum = 0.0;
+      for (int m = m_begin; m <= m_end; m++)
+      {
+         sum += A[(n - m + bw) + m*s] * X(i, m, o);
+      }
+      Y(i, n, o) = sum;
+   });
 }
 
 void BandMatrix::Solve(const Vector &x, Vector &y) const

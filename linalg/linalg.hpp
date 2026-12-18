@@ -20,6 +20,7 @@
 #include "matrix.hpp"
 #include "sparsemat.hpp"
 #include "bandmatrix.hpp"
+#include "kronecker.hpp"
 #include "complex_operator.hpp"
 #include "complex_densemat.hpp"
 #include "blockvector.hpp"
