@@ -466,7 +466,10 @@ public:
 /** Two-field face residual in terms of the jumps (traces on boundary faces):
 
        R_u = <[phi], (1 + [v]^2) [ku] + [ku]^3 + [u]>,
-       R_v = <[psi], [kv] + [ku] [kv] + [v]>. */
+       R_v = <[psi], [kv] + [ku]^2 [kv] + [v]>.
+
+    Both densities are odd in the jumps, so the residual does not depend on
+    which element is Elem1 (needed for shared faces in parallel). */
 class BlockFaceRateIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
    Vector shape2, s_u, s_v;
@@ -508,7 +511,7 @@ public:
          const real_t ju = s_u*(*elfun[0]), jku = s_u*(*elrate[0]);
          const real_t jv = s_v*(*elfun[1]), jkv = s_v*(*elrate[1]);
          elvect[0]->Add(w*((1.0 + jv*jv)*jku + jku*jku*jku + ju), s_u);
-         elvect[1]->Add(w*(jkv + jku*jkv + jv), s_v);
+         elvect[1]->Add(w*(jkv + jku*jku*jkv + jv), s_v);
       }
    }
 
@@ -537,8 +540,8 @@ public:
          const real_t jv = s_v*(*elfun[1]), jkv = s_v*(*elrate[1]);
          AddMult_a_VVt(w*(1.0 + jv*jv + 3.0*jku*jku + dt), s_u, *elmats(0,0));
          AddMult_a_VWt(w*2.0*jv*dt*jku, s_u, s_v, *elmats(0,1));
-         AddMult_a_VWt(w*jkv, s_v, s_u, *elmats(1,0));
-         AddMult_a_VVt(w*(1.0 + jku + dt), s_v, *elmats(1,1));
+         AddMult_a_VWt(w*2.0*jku*jkv, s_v, s_u, *elmats(1,0));
+         AddMult_a_VVt(w*(1.0 + jku*jku + dt), s_v, *elmats(1,1));
       }
    }
 };
@@ -653,6 +656,81 @@ void CheckBlockEnergy(Array<FesT *> &fes)
    form.SetTimeAndStep(0.0, dt);
    form.SetInitialSolution(x0);
    REQUIRE(form.GetEnergy(k) == MFEM_Approx(u + 2.0*ku + 3.0*v + 4.0*kv));
+}
+
+real_t FaceX0(const Vector &p) { return 0.5*sin(3.0*p(0)) + 0.3*cos(2.0*p(1)); }
+real_t FaceK(const Vector &p) { return 0.4*cos(2.0*p(0) + p(1)) - 0.2; }
+real_t FaceV(const Vector &p) { return sin(p(0) - 2.0*p(1)); }
+
+/// True-dof vector of the projection of @a f.
+template <typename GfT, typename FesT>
+Vector ProjectedTrueDofs(FesT &fes, real_t (*f)(const Vector &))
+{
+   FunctionCoefficient coeff(f);
+   GfT gf(&fes);
+   gf.ProjectCoefficient(coeff);
+   Vector tv;
+   gf.GetTrueDofs(tv);
+   return tv;
+}
+
+/** Norms of the residual and of the gradient action, and the relative
+    gradient error against finite differences, for a form with domain,
+    interior face and boundary face terms. x0, k and v are projections of
+    smooth functions, so on DG spaces serial and parallel runs give the same
+    norms. */
+template <typename FormT, typename GfT, typename FesT, typename NormT>
+void FaceTermNorms(FesT &fes, NormT norm, real_t &r_norm, real_t &Jv_norm,
+                   real_t &err)
+{
+   FormT form(&fes);
+   form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
+   form.AddTimeDepInteriorFaceIntegrator(new FaceRateIntegrator);
+   form.AddBdrFaceIntegrator(new FaceRateIntegrator);
+
+   const Vector x0 = ProjectedTrueDofs<GfT>(fes, FaceX0);
+   const Vector k = ProjectedTrueDofs<GfT>(fes, FaceK);
+   const Vector v = ProjectedTrueDofs<GfT>(fes, FaceV);
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+
+   Vector Jv, fd, r(k.Size());
+   GradientAndFD(form, k, v, Jv, fd);
+   form.Mult(k, r);
+   r_norm = norm(r);
+   Jv_norm = norm(Jv);
+   Jv -= fd;
+   err = norm(Jv)/norm(fd);
+}
+
+/// Block version of FaceTermNorms().
+template <typename FormT, typename GfT, typename FesT, typename NormT>
+void BlockFaceTermNorms(Array<FesT *> &fes, NormT norm, real_t &r_norm,
+                        real_t &Jv_norm, real_t &err)
+{
+   FormT form(fes);
+   form.AddTimeDepDomainIntegrator(new BlockRateNonlinearIntegrator);
+   form.AddTimeDepInteriorFaceIntegrator(new BlockFaceRateIntegrator);
+   form.AddTimeDepBdrFaceIntegrator(new BlockFaceRateIntegrator);
+
+   const Array<int> &offsets = form.GetBlockTrueOffsets();
+   BlockVector x0(offsets), k(offsets), v(offsets);
+   x0.GetBlock(0).Set(1.0, ProjectedTrueDofs<GfT>(*fes[0], FaceX0));
+   x0.GetBlock(1).Set(1.0, ProjectedTrueDofs<GfT>(*fes[1], FaceK));
+   k.GetBlock(0).Set(1.0, ProjectedTrueDofs<GfT>(*fes[0], FaceK));
+   k.GetBlock(1).Set(1.0, ProjectedTrueDofs<GfT>(*fes[1], FaceV));
+   v.GetBlock(0).Set(1.0, ProjectedTrueDofs<GfT>(*fes[0], FaceV));
+   v.GetBlock(1).Set(1.0, ProjectedTrueDofs<GfT>(*fes[1], FaceX0));
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+
+   Vector Jv, fd, r(k.Size());
+   GradientAndFD(form, k, v, Jv, fd);
+   form.Mult(k, r);
+   r_norm = norm(r);
+   Jv_norm = norm(Jv);
+   Jv -= fd;
+   err = norm(Jv)/norm(fd);
 }
 
 } // namespace timedep_nonlinearform
@@ -1012,6 +1090,46 @@ TEST_CASE("ParBlockTimeDepNonlinearForm energy", "[TimeDepNLForm][Parallel]")
    ParFiniteElementSpace pfes_u(&pmesh, &fec_u), pfes_v(&pmesh, &fec_v);
    Array<ParFiniteElementSpace *> spaces({&pfes_u, &pfes_v});
    CheckBlockEnergy<ParBlockTimeDepNonlinearForm>(spaces);
+}
+
+TEST_CASE("ParTimeDepNonlinearForm shared faces", "[TimeDepNLForm][Parallel]")
+{
+   const real_t tol = 1e-6;
+   Mesh mesh = Mesh::MakeCartesian2D(6, 6, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   auto ser_norm = [](const Vector &x) { return x.Norml2(); };
+   auto par_norm = [](const Vector &x)
+   { return std::sqrt(InnerProduct(MPI_COMM_WORLD, x, x)); };
+   real_t r_s, Jv_s, err_s, r_p, Jv_p, err_p;
+
+   SECTION("Scalar")
+   {
+      L2_FECollection fec(1, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      ParFiniteElementSpace pfes(&pmesh, &fec);
+      FaceTermNorms<TimeDepNonlinearForm, GridFunction>(
+         fes, ser_norm, r_s, Jv_s, err_s);
+      FaceTermNorms<ParTimeDepNonlinearForm, ParGridFunction>(
+         pfes, par_norm, r_p, Jv_p, err_p);
+   }
+
+   SECTION("Block")
+   {
+      L2_FECollection fec_u(2, 2), fec_v(1, 2);
+      FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
+      ParFiniteElementSpace pfes_u(&pmesh, &fec_u), pfes_v(&pmesh, &fec_v);
+      Array<FiniteElementSpace *> spaces({&fes_u, &fes_v});
+      Array<ParFiniteElementSpace *> pspaces({&pfes_u, &pfes_v});
+      BlockFaceTermNorms<BlockTimeDepNonlinearForm, GridFunction>(
+         spaces, ser_norm, r_s, Jv_s, err_s);
+      BlockFaceTermNorms<ParBlockTimeDepNonlinearForm, ParGridFunction>(
+         pspaces, par_norm, r_p, Jv_p, err_p);
+   }
+
+   REQUIRE(err_s < tol);
+   REQUIRE(r_p == MFEM_Approx(r_s, 1e-10, 1e-10));
+   REQUIRE(Jv_p == MFEM_Approx(Jv_s, 1e-10, 1e-10));
+   REQUIRE(err_p < tol);
 }
 
 #endif // MFEM_USE_MPI

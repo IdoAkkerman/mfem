@@ -201,7 +201,11 @@ protected:
    mutable ParGridFunction X, Y;
    mutable OperatorHandle pGrad;
 
-   void GradientSharedFaces(const Vector &x, int skip_zeros = 1) const;
+   /** @brief Add the gradient of the time-dependent interior face integrators
+       over the shared faces to Grad, at the local state @a px and the local
+       rate @a pdx. */
+   void GradientSharedFaces(const Vector &px, const Vector &pdx,
+                            int skip_zeros = 1) const;
 
 public:
    ParTimeDepNonlinearForm(ParFiniteElementSpace *pf);
@@ -260,7 +264,11 @@ protected:
    mutable Array2D<OperatorHandle *> phBlockGrad;
    mutable BlockOperator *pBlockGrad;
 
-   void GradientSharedFaces(const BlockVector &xs, int skip_zeros) const;
+   /** @brief Add the gradient of the time-dependent interior face integrators
+       over the shared faces to Grads, at the local state @a xs and the local
+       rate @a dxs. */
+   void GradientSharedFaces(const BlockVector &xs, const BlockVector &dxs,
+                            int skip_zeros) const;
 
 public:
    /// Computes the energy of the system

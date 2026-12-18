@@ -51,7 +51,7 @@ void ParNonlinearForm::Mult(const Vector &x, Vector &y) const
 
    if (fnfi.Size())
    {
-      MFEM_VERIFY(!NonlinearForm::ext, "Not implemented (extensions + faces");
+      MFEM_VERIFY(!NonlinearForm::ext, "Not implemented (extensions + faces)");
       // Terms over shared interior faces in parallel.
       ParFiniteElementSpace *pfes = ParFESpace();
       ParMesh *pmesh = pfes->GetParMesh();
@@ -822,43 +822,55 @@ void ParTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 {
    TimeDepNonlinearForm::Mult(dx, aux2); // x --(P)--> aux1 --(A_local)--> aux2
 
-   /* if (fnfi.Size())
-    {
-       MFEM_VERIFY(!TimeDepNonlinearForm::ext, "Not implemented (extensions + faces");
-       // Terms over shared interior faces in parallel.
-       ParFiniteElementSpace *pfes = ParFESpace();
-       ParMesh *pmesh = pfes->GetParMesh();
-       FaceElementTransformations *tr;
-       const FiniteElement *fe1, *fe2;
-       Array<int> vdofs1, vdofs2;
-       Vector el_x, el_y;
+   if (tfnfi.Size())
+   {
+      MFEM_VERIFY(!TimeDepNonlinearForm::ext,
+                  "Not implemented (extensions + faces)");
+      // Terms over shared interior faces in parallel, evaluated at the local
+      // state x and rate P*dx, as in TimeDepNonlinearForm::Mult.
+      ParFiniteElementSpace *pfes = ParFESpace();
+      ParMesh *pmesh = pfes->GetParMesh();
+      FaceElementTransformations *tr;
+      const FiniteElement *fe1, *fe2;
+      Array<int> vdofs1, vdofs2;
+      Vector el_x, el_dx, el_y;
 
-       aux1.HostReadWrite();
-       X.MakeRef(aux1, 0); // aux1 contains P.x
-       X.ExchangeFaceNbrData();
-       const int n_shared_faces = pmesh->GetNSharedFaces();
-       for (int i = 0; i < n_shared_faces; i++)
-       {
-          tr = pmesh->GetSharedFaceTransformations(i, true);
-          int Elem2NbrNo = tr->Elem2No - pmesh->GetNE();
+      const Vector &pdx = Prolongate(dx);
+      x.HostReadWrite();
+      pdx.HostRead();
+      X.MakeRef(pfes, x, 0);
+      Y.MakeRef(pfes, const_cast<Vector &>(pdx), 0);
+      X.ExchangeFaceNbrData();
+      Y.ExchangeFaceNbrData();
+      aux2.HostReadWrite();
 
-          fe1 = pfes->GetFE(tr->Elem1No);
-          fe2 = pfes->GetFaceNbrFE(Elem2NbrNo);
+      const int n_shared_faces = pmesh->GetNSharedFaces();
+      for (int i = 0; i < n_shared_faces; i++)
+      {
+         tr = pmesh->GetSharedFaceTransformations(i, true);
+         int Elem2NbrNo = tr->Elem2No - pmesh->GetNE();
 
-          pfes->GetElementVDofs(tr->Elem1No, vdofs1);
-          pfes->GetFaceNbrElementVDofs(Elem2NbrNo, vdofs2);
+         fe1 = pfes->GetFE(tr->Elem1No);
+         fe2 = pfes->GetFaceNbrFE(Elem2NbrNo);
 
-          el_x.SetSize(vdofs1.Size() + vdofs2.Size());
-          X.GetSubVector(vdofs1, el_x.GetData());
-          X.FaceNbrData().GetSubVector(vdofs2, el_x.GetData() + vdofs1.Size());
+         pfes->GetElementVDofs(tr->Elem1No, vdofs1);
+         pfes->GetFaceNbrElementVDofs(Elem2NbrNo, vdofs2);
 
-          for (int k = 0; k < fnfi.Size(); k++)
-          {
-             fnfi[k]->AssembleFaceVector(*fe1, *fe2, *tr, el_x, el_y);
-             aux2.AddElementVector(vdofs1, el_y.GetData());
-          }
-       }
-    }*/
+         const int n1 = vdofs1.Size(), n2 = vdofs2.Size();
+         el_x.SetSize(n1 + n2);
+         el_dx.SetSize(n1 + n2);
+         X.GetSubVector(vdofs1, el_x.GetData());
+         X.FaceNbrData().GetSubVector(vdofs2, el_x.GetData() + n1);
+         Y.GetSubVector(vdofs1, el_dx.GetData());
+         Y.FaceNbrData().GetSubVector(vdofs2, el_dx.GetData() + n1);
+
+         for (int k = 0; k < tfnfi.Size(); k++)
+         {
+            tfnfi[k]->AssembleFaceVector(*fe1, *fe2, *tr, el_x, el_dx, el_y);
+            aux2.AddElementVector(vdofs1, el_y.GetData());
+         }
+      }
+   }
 
    P->MultTranspose(aux2, y);
 
@@ -879,7 +891,8 @@ const SparseMatrix &ParTimeDepNonlinearForm::GetLocalGradient(
    return *Grad;
 }
 
-void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &x,
+void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &px,
+                                                  const Vector &pdx,
                                                   int skip_zeros) const
 {
    ParFiniteElementSpace *pfes = ParFESpace();
@@ -887,11 +900,12 @@ void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &x,
    FaceElementTransformations *T;
    Array<int> vdofs1, vdofs2, vdofs_all;
    DenseMatrix elemmat;
-   Vector el_x, nbr_x, face_x;
-   const Vector &px = Prolongate(x);
+   Vector face_x, face_dx;
 
-   ParGridFunction pgf(pfes, const_cast<Vector&>(px), 0);
-   pgf.ExchangeFaceNbrData();
+   ParGridFunction pgf_x(pfes, const_cast<Vector&>(px), 0);
+   ParGridFunction pgf_dx(pfes, const_cast<Vector&>(pdx), 0);
+   pgf_x.ExchangeFaceNbrData();
+   pgf_dx.ExchangeFaceNbrData();
 
    int nfaces = pmesh->GetNSharedFaces();
    for (int i = 0; i < nfaces; i++)
@@ -901,13 +915,14 @@ void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &x,
 
       pfes->GetElementVDofs(T->Elem1No, vdofs1);
       pfes->GetFaceNbrElementVDofs(Elem2NbrNo, vdofs2);
-      face_x.SetSize(vdofs1.Size() + vdofs2.Size());
 
-      el_x.MakeRef(face_x, 0, vdofs1.Size());
-      pgf.GetSubVector(vdofs1, el_x);
-
-      nbr_x.MakeRef(face_x, vdofs1.Size(), vdofs2.Size());
-      pgf.FaceNbrData().GetSubVector(vdofs2, nbr_x);
+      const int n1 = vdofs1.Size(), n2 = vdofs2.Size();
+      face_x.SetSize(n1 + n2);
+      face_dx.SetSize(n1 + n2);
+      pgf_x.GetSubVector(vdofs1, face_x.GetData());
+      pgf_x.FaceNbrData().GetSubVector(vdofs2, face_x.GetData() + n1);
+      pgf_dx.GetSubVector(vdofs1, face_dx.GetData());
+      pgf_dx.FaceNbrData().GetSubVector(vdofs2, face_dx.GetData() + n1);
 
       vdofs1.Copy(vdofs_all);
       for (int j = 0; j < vdofs2.Size(); j++)
@@ -922,11 +937,11 @@ void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &x,
          }
       }
       vdofs_all.Append(vdofs2);
-      for (int k = 0; k < fnfi.Size(); k++)
+      for (int k = 0; k < tfnfi.Size(); k++)
       {
-         fnfi[k]->AssembleFaceGrad(*pfes->GetFE(T->Elem1No),
-                                   *pfes->GetFaceNbrFE(Elem2NbrNo),
-                                   *T, face_x, elemmat);
+         tfnfi[k]->AssembleFaceGrad(*pfes->GetFE(T->Elem1No),
+                                    *pfes->GetFaceNbrFE(Elem2NbrNo),
+                                    *T, face_x, face_dx, elemmat);
          Grad->AddSubMatrix(vdofs1, vdofs_all, elemmat, skip_zeros);
       }
    }
@@ -941,7 +956,7 @@ Operator &ParTimeDepNonlinearForm::GetGradient(const Vector &dx) const
    pGrad.Clear();
    OperatorHandle dA(pGrad.Type()), Ph(pGrad.Type()), hdA;
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       const int skip_zeros = 0;
 
@@ -954,7 +969,8 @@ Operator &ParTimeDepNonlinearForm::GetGradient(const Vector &dx) const
 
       TimeDepNonlinearForm::GetGradient(dx, false); // (re)assemble Grad, no b.c.
 
-      GradientSharedFaces(dx, skip_zeros);
+      // x is the local state set by TimeDepNonlinearForm::GetGradient
+      GradientSharedFaces(x, Prolongate(dx), skip_zeros);
 
       Grad->Finalize(skip_zeros);
 
@@ -1166,29 +1182,34 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 
    BlockTimeDepNonlinearForm::MultBlocked(xs, dxs, ys);
 
-   if (fnfi.Size() > 0)
+   if (tfnfi.Size() > 0)
    {
-      // Terms over shared interior faces in parallel.
+      // Terms over shared interior faces in parallel, evaluated at the local
+      // state xs and rate dxs, as in MultBlocked.
       ParMesh *pmesh = ParFESpace(0)->GetParMesh();
       FaceElementTransformations *tr;
 
       Array<Array<int> *>vdofs(fes.Size());
       Array<Array<int> *>vdofs2(fes.Size());
-      Array<Vector *> el_x(fes.Size());
-      Array<const Vector *> el_x_const(fes.Size());
+      Array<Vector *> el_x(fes.Size()), el_dx(fes.Size());
+      Array<const Vector *> el_x_const(fes.Size()), el_dx_const(fes.Size());
       Array<Vector *> el_y(fes.Size());
       Array<const FiniteElement *> fe(fes.Size());
       Array<const FiniteElement *> fe2(fes.Size());
-      Array<ParGridFunction *> pgfs(fes.Size());
+      Array<ParGridFunction *> pgfs(fes.Size()), pgfs_dx(fes.Size());
       for (int s=0; s<fes.Size(); ++s)
       {
          el_x_const[s] = el_x[s] = new Vector();
+         el_dx_const[s] = el_dx[s] = new Vector();
          el_y[s] = new Vector();
          vdofs[s] = new Array<int>;
          vdofs2[s] = new Array<int>;
-         pgfs[s] = new ParGridFunction(const_cast<ParFiniteElementSpace*>(ParFESpace(s)),
-                                       xs.GetBlock(s));
+         ParFiniteElementSpace *pfes =
+            const_cast<ParFiniteElementSpace*>(ParFESpace(s));
+         pgfs[s] = new ParGridFunction(pfes, xs.GetBlock(s));
          pgfs[s]->ExchangeFaceNbrData();
+         pgfs_dx[s] = new ParGridFunction(pfes, dxs.GetBlock(s));
+         pgfs_dx[s]->ExchangeFaceNbrData();
       }
 
       const int n_shared_faces = pmesh->GetNSharedFaces();
@@ -1206,15 +1227,21 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
             pfes->GetElementVDofs(tr->Elem1No, *(vdofs[s]));
             pfes->GetFaceNbrElementVDofs(Elem2NbrNo, *(vdofs2[s]));
 
-            el_x[s]->SetSize(vdofs[s]->Size() + vdofs2[s]->Size());
+            const int n1 = vdofs[s]->Size(), n2 = vdofs2[s]->Size();
+            el_x[s]->SetSize(n1 + n2);
+            el_dx[s]->SetSize(n1 + n2);
             xs.GetBlock(s).GetSubVector(*(vdofs[s]), el_x[s]->GetData());
             pgfs[s]->FaceNbrData().GetSubVector(*(vdofs2[s]),
-                                                el_x[s]->GetData() + vdofs[s]->Size());
+                                                el_x[s]->GetData() + n1);
+            dxs.GetBlock(s).GetSubVector(*(vdofs[s]), el_dx[s]->GetData());
+            pgfs_dx[s]->FaceNbrData().GetSubVector(*(vdofs2[s]),
+                                                   el_dx[s]->GetData() + n1);
          }
 
-         for (int k = 0; k < fnfi.Size(); ++k)
+         for (int k = 0; k < tfnfi.Size(); ++k)
          {
-            fnfi[k]->AssembleFaceVector(fe, fe2, *tr, el_x_const, el_y);
+            tfnfi[k]->AssembleFaceVector(fe, fe2, *tr, el_x_const, el_dx_const,
+                                         el_y);
 
             for (int s=0; s<fes.Size(); ++s)
             {
@@ -1226,10 +1253,12 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 
       for (int s=0; s<fes.Size(); ++s)
       {
+         delete pgfs_dx[s];
          delete pgfs[s];
          delete vdofs2[s];
          delete vdofs[s];
          delete el_y[s];
+         delete el_dx[s];
          delete el_x[s];
       }
    }
@@ -1289,6 +1318,7 @@ void ParBlockTimeDepNonlinearForm::SetGradientType(Operator::Type tid)
 }
 
 void ParBlockTimeDepNonlinearForm::GradientSharedFaces(const BlockVector &xs,
+                                                       const BlockVector &dxs,
                                                        int skip_zeros) const
 {
    // Terms over shared interior faces in parallel.
@@ -1298,16 +1328,17 @@ void ParBlockTimeDepNonlinearForm::GradientSharedFaces(const BlockVector &xs,
    Array<Array<int> *>vdofs(fes.Size());
    Array<Array<int> *>vdofs2(fes.Size());
    Array<Array<int> *>vdofs_all(fes.Size());
-   Array<Vector *> el_x(fes.Size());
-   Array<const Vector *> el_x_const(fes.Size());
+   Array<Vector *> el_x(fes.Size()), el_dx(fes.Size());
+   Array<const Vector *> el_x_const(fes.Size()), el_dx_const(fes.Size());
    Array2D<DenseMatrix *> elmats(fes.Size(), fes.Size());
    Array<const FiniteElement *> fe(fes.Size());
    Array<const FiniteElement *> fe2(fes.Size());
-   Array<ParGridFunction *> pgfs(fes.Size());
+   Array<ParGridFunction *> pgfs(fes.Size()), pgfs_dx(fes.Size());
 
    for (int s1=0; s1<fes.Size(); ++s1)
    {
       el_x_const[s1] = el_x[s1] = new Vector();
+      el_dx_const[s1] = el_dx[s1] = new Vector();
       vdofs[s1] = new Array<int>;
       vdofs2[s1] = new Array<int>;
       vdofs_all[s1] = new Array<int>;
@@ -1315,6 +1346,10 @@ void ParBlockTimeDepNonlinearForm::GradientSharedFaces(const BlockVector &xs,
          const_cast<ParFiniteElementSpace*>(ParFESpace(s1)),
          const_cast<Vector&>(xs.GetBlock(s1)));
       pgfs[s1]->ExchangeFaceNbrData();
+      pgfs_dx[s1] = new ParGridFunction(
+         const_cast<ParFiniteElementSpace*>(ParFESpace(s1)),
+         const_cast<Vector&>(dxs.GetBlock(s1)));
+      pgfs_dx[s1]->ExchangeFaceNbrData();
       for (int s2=0; s2<fes.Size(); ++s2)
       {
          elmats(s1,s2) = new DenseMatrix();
@@ -1336,10 +1371,15 @@ void ParBlockTimeDepNonlinearForm::GradientSharedFaces(const BlockVector &xs,
          pfes->GetElementVDofs(tr->Elem1No, *(vdofs[s]));
          pfes->GetFaceNbrElementVDofs(Elem2NbrNo, *(vdofs2[s]));
 
-         el_x[s]->SetSize(vdofs[s]->Size() + vdofs2[s]->Size());
+         const int n1 = vdofs[s]->Size(), n2 = vdofs2[s]->Size();
+         el_x[s]->SetSize(n1 + n2);
+         el_dx[s]->SetSize(n1 + n2);
          xs.GetBlock(s).GetSubVector(*(vdofs[s]), el_x[s]->GetData());
          pgfs[s]->FaceNbrData().GetSubVector(*(vdofs2[s]),
-                                             el_x[s]->GetData() + vdofs[s]->Size());
+                                             el_x[s]->GetData() + n1);
+         dxs.GetBlock(s).GetSubVector(*(vdofs[s]), el_dx[s]->GetData());
+         pgfs_dx[s]->FaceNbrData().GetSubVector(*(vdofs2[s]),
+                                                el_dx[s]->GetData() + n1);
 
          vdofs[s]->Copy(*vdofs_all[s]);
 
@@ -1358,9 +1398,10 @@ void ParBlockTimeDepNonlinearForm::GradientSharedFaces(const BlockVector &xs,
          vdofs_all[s]->Append(*(vdofs2[s]));
       }
 
-      for (int k = 0; k < fnfi.Size(); ++k)
+      for (int k = 0; k < tfnfi.Size(); ++k)
       {
-         fnfi[k]->AssembleFaceGrad(fe, fe2, *tr, el_x_const, elmats);
+         tfnfi[k]->AssembleFaceGrad(fe, fe2, *tr, el_x_const, el_dx_const,
+                                    elmats);
 
          for (int s1=0; s1<fes.Size(); ++s1)
          {
@@ -1376,10 +1417,12 @@ void ParBlockTimeDepNonlinearForm::GradientSharedFaces(const BlockVector &xs,
 
    for (int s1=0; s1<fes.Size(); ++s1)
    {
+      delete pgfs_dx[s1];
       delete pgfs[s1];
       delete vdofs_all[s1];
       delete vdofs2[s1];
       delete vdofs[s1];
+      delete el_dx[s1];
       delete el_x[s1];
       for (int s2=0; s2<fes.Size(); ++s2)
       {
@@ -1451,7 +1494,7 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
 
 
 
-   if (fnfi.Size() > 0)
+   if (tfnfi.Size() > 0)
    {
       const int skip_zeros = 0;
 
@@ -1476,7 +1519,7 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
       // (re)assemble Grad without b.c. into 'Grads'
       BlockTimeDepNonlinearForm::ComputeGradientBlocked(xs, dxs, false);
 
-      GradientSharedFaces(xs, skip_zeros);
+      GradientSharedFaces(xs, dxs, skip_zeros);
 
       // finalize the gradients
       for (int s1=0; s1<fes.Size(); ++s1)
