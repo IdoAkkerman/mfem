@@ -65,6 +65,19 @@ public:
                 Vector &x) const override;
 };
 
+/** @brief Batched matrix product on the device with cuBLAS or hipBLAS:
+    C_b = alpha op(A_b) op(B_b) + beta C_b, for b = 0, ..., @a batch - 1.
+
+    The matrices are column-major. op(A_b) is m x k, op(B_b) is k x n and C_b
+    is m x n. Matrix A_b starts at @a A + b*stride_A, and similarly for B and C.
+    A stride of 0 uses the same matrix for every b. The pointers must be device
+    pointers. */
+void GPUBlasGemmStridedBatched(bool trans_A, bool trans_B, int m, int n, int k,
+                               real_t alpha, const real_t *A, int ld_A,
+                               long long stride_A, const real_t *B, int ld_B,
+                               long long stride_B, real_t beta, real_t *C,
+                               int ld_C, long long stride_C, int batch);
+
 #endif // MFEM_USE_CUDA_OR_HIP
 
 } // namespace mfem
