@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
+"""Stage 1: Benchmark experiment runner with pre-flight checks, atomic JSON v2.0, and --resume."""
+
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import os
@@ -11,6 +13,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -18,801 +21,566 @@ import threading
 import time
 from typing import Any
 
-# Ensure sibling config_schema.py is importable regardless of current working directory.
-_SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
+# Ensure sibling modules under tests/benchmarks/ are importable when invoked directly.
+_THIS_DIR = Path(__file__).resolve().parent
+if str(_THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR))
 
+from api_spec import load_api_spec  # noqa: E402
 from config_schema import (  # noqa: E402
-    COMMON_KEY_ORDER,
     BenchmarkPlan,
-    ExperimentConfig,
     RunSpec,
     build_cli_args,
     load_and_expand_config,
 )
 
 
-_SAFE_DIR_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_STDERR_TAIL_LIMIT = 2000
+_SANITIZE_DIR_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_NURBS_FEC_RE = re.compile(r"FiniteElementCollection:\s*NURBS(\d+)")
 
 
-def _positive_int(value: str) -> int:
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"invalid int value: {value!r}") from exc
-    if parsed < 1:
-        raise argparse.ArgumentTypeError(f"must be >= 1 (got {parsed})")
-    return parsed
+def _sanitize_name(name: str) -> str:
+    cleaned = _SANITIZE_DIR_RE.sub("_", name).strip("_")
+    return cleaned or "benchmark"
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Execute MFEM NURBS Kronecker preconditioner benchmark sweeps "
-            "and persist per-run JSON results."
-        )
-    )
-    parser.add_argument(
-        "config",
-        type=Path,
-        help="Path to the benchmark TOML configuration file.",
-    )
-    parser.add_argument(
-        "-j",
-        "--jobs",
-        type=_positive_int,
-        default=1,
-        metavar="N",
-        help="Number of benchmark runs to execute concurrently (default: 1).",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Validate config, run pre-flight checks, and print the plan without executing.",
-    )
-    parser.add_argument(
-        "--resume",
-        type=Path,
-        default=None,
-        metavar="DIR",
-        help="Resume into an existing results directory, skipping runs with status == 'ok'.",
-    )
-    parser.add_argument(
-        "--repo-root",
-        type=Path,
-        default=None,
-        metavar="DIR",
-        help="Override repository root directory (default: auto-detected from script path).",
-    )
-    parser.add_argument(
-        "--verbose-cpp",
-        action="store_true",
-        help="Pass --no-quiet to the C++ binary and echo its stdout/stderr.",
-    )
-    return parser.parse_args(argv)
+def _resolve_path(raw: str, base_dir: Path) -> Path:
+    p = Path(raw)
+    return p if p.is_absolute() else (base_dir / p).resolve()
 
 
-def detect_repo_root(override: Path | None) -> Path:
-    if override is not None:
-        return override.resolve()
-    # Expected layout: <repo_root>/tests/benchmarks/run_benchmarks.py
-    candidate = _SCRIPT_DIR.parent.parent
-    if (candidate / ".git").exists() or (candidate / "CMakeLists.txt").exists():
-        return candidate
-    return Path.cwd().resolve()
-
-
-def resolve_under(base: Path, raw_path: str) -> Path:
-    path = Path(raw_path)
-    if path.is_absolute():
-        return path
-    return (base / path).resolve()
-
-
-def _unlink_quiet(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
-
-
-def atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(
-        f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        serialized = json.dumps(payload, indent=2, sort_keys=False) + "\n"
-        with tmp_path.open("w", encoding="utf-8") as f:
-            f.write(serialized)
-            f.flush()
-            os.fsync(f.fileno())
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, sort_keys=False)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_path, target)
-    except Exception:
-        _unlink_quiet(tmp_path)
+    except BaseException:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
         raise
 
 
-def detect_cmake_build_type(executable: Path, repo_root: Path) -> str | None:
-    current = executable.resolve().parent
-    stop = repo_root.resolve()
+def _read_existing_ok(json_path: Path) -> bool:
+    if not json_path.is_file():
+        return False
+    try:
+        with json_path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return isinstance(data, dict) and data.get("status") == "ok"
+    except Exception:
+        return False
+
+
+def _detect_cmake_build_type(executable: Path, repo_root: Path) -> str | None:
+    cur = executable.resolve().parent
+    root_res = repo_root.resolve()
     for _ in range(8):
-        cache_file = current / "CMakeCache.txt"
-        if cache_file.is_file():
+        cache = cur / "CMakeCache.txt"
+        if cache.is_file():
             try:
-                for line in cache_file.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines():
+                for line in cache.read_text(encoding="utf-8", errors="ignore").splitlines():
                     if line.startswith("CMAKE_BUILD_TYPE:"):
-                        _, _, value = line.partition("=")
-                        return value.strip() or None
+                        return line.split("=", 1)[1].strip()
             except OSError:
                 return None
-            return None
-        if current == stop or current.parent == current:
+        if cur == root_res or cur.parent == cur:
             break
-        current = current.parent
+        cur = cur.parent
     return None
 
 
-def detect_cpu_model() -> str:
-    proc_cpuinfo = Path("/proc/cpuinfo")
-    if proc_cpuinfo.is_file():
-        try:
-            for line in proc_cpuinfo.read_text(
-                encoding="utf-8", errors="replace"
-            ).splitlines():
-                if line.lower().startswith("model name"):
-                    _, _, value = line.partition(":")
-                    model = value.strip()
-                    if model:
-                        return model
-        except OSError:
-            pass
-    fallback = platform.processor().strip()
-    return fallback if fallback else "unknown"
-
-
-def _run_git(repo_root: Path, *args: str) -> str | None:
+def _inspect_nurbs_base_order(mesh_path: Path) -> int | None:
+    """Stream an MFEM NURBS mesh file to find its base polynomial order without size limits."""
     try:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=repo_root,
+        with mesh_path.open("r", encoding="utf-8", errors="ignore") as fh:
+            first_non_empty = ""
+            for line in fh:
+                stripped = line.strip()
+                if stripped:
+                    first_non_empty = stripped
+                    break
+            if not first_non_empty.startswith("MFEM NURBS mesh"):
+                return None
+            for line in fh:
+                if "FiniteElementCollection:" in line:
+                    m = _NURBS_FEC_RE.search(line)
+                    return int(m.group(1)) if m else None
+    except OSError:
+        return None
+    return None
+
+
+def _collect_env_metadata(
+    plan: BenchmarkPlan, repo_root: Path, jobs: int, cmake_build_type: str | None
+) -> dict[str, Any]:
+    git_sha = "unknown"
+    git_dirty = False
+    try:
+        sha_res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(repo_root),
             capture_output=True,
             text=True,
-            timeout=5.0,
-            check=False,
+            timeout=5,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.strip()
+        if sha_res.returncode == 0:
+            git_sha = sha_res.stdout.strip()
+        st_res = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if st_res.returncode == 0:
+            git_dirty = bool(st_res.stdout.strip())
+    except Exception:
+        pass
 
-
-def collect_env_metadata(
-    plan: BenchmarkPlan,
-    executable: Path,
-    working_dir: Path,
-    repo_root: Path,
-    cmake_build_type: str | None,
-    jobs: int,
-) -> dict[str, Any]:
-    git_commit = _run_git(repo_root, "rev-parse", "HEAD")
-    git_branch = _run_git(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
-    git_status = _run_git(repo_root, "status", "--porcelain")
-    git_dirty = bool(git_status) if git_status is not None else None
+    cpu_model = platform.processor() or platform.machine()
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        try:
+            for line in cpuinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.lower().startswith("model name"):
+                    cpu_model = line.split(":", 1)[1].strip()
+                    break
+        except OSError:
+            pass
 
     return {
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "experiment_name": plan.experiment.name,
-        "config_source": str(plan.source_path),
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "hostname": socket.gethostname(),
         "platform": platform.platform(),
         "python_version": platform.python_version(),
-        "cpu_model": detect_cpu_model(),
-        "cpu_count": os.cpu_count(),
-        "git_commit": git_commit,
-        "git_branch": git_branch,
-        "git_dirty": git_dirty,
+        "cpu_model": cpu_model,
+        "cpu_count": os.cpu_count() or 1,
         "jobs": jobs,
         "openblas_threads": plan.experiment.openblas_threads,
         "omp_threads": plan.experiment.omp_threads,
-        "executable": str(executable),
-        "working_dir": str(working_dir),
         "cmake_build_type": cmake_build_type,
+        "git_sha": git_sha,
+        "git_dirty": git_dirty,
     }
 
 
-def run_preflight_checks(
-    plan: BenchmarkPlan,
-    executable: Path,
-    working_dir: Path,
-    repo_root: Path,
-) -> tuple[list[str], str | None]:
-    errors: list[str] = []
-
-    if not executable.is_file():
-        errors.append(f"Executable not found: {executable}")
-    elif not os.access(executable, os.X_OK):
-        errors.append(f"Executable is not marked executable: {executable}")
-
+def _preflight_checks(
+    plan: BenchmarkPlan, repo_root: Path, jobs: int
+) -> tuple[Path, Path, str | None]:
+    exp = plan.experiment
+    working_dir = _resolve_path(exp.working_dir, repo_root)
     if not working_dir.is_dir():
-        errors.append(f"Working directory does not exist: {working_dir}")
+        raise FileNotFoundError(
+            f"working_dir does not exist or is not a directory: {working_dir}"
+        )
 
-    seen_meshes: set[str] = set()
+    executable = _resolve_path(exp.executable, repo_root)
+    if not executable.is_file():
+        alt = _resolve_path(exp.executable, working_dir)
+        if alt.is_file():
+            executable = alt
+        else:
+            raise FileNotFoundError(f"Executable not found: {executable}")
+    if not os.access(executable, os.X_OK):
+        raise PermissionError(
+            f"Executable is not executable (os.X_OK failed): {executable}"
+        )
+
+    spec_path = None
+    if exp.api_spec is not None:
+        cand = Path(exp.api_spec)
+        spec_path = (
+            cand if cand.is_absolute() else (plan.source_path.parent / cand).resolve()
+        )
+    default_mesh = str(load_api_spec(spec_path).cli_params["mesh"].default)
+
+    # Verify all referenced mesh files exist and check NURBS base_order constraints
+    mesh_base_orders: dict[str, int | None] = {}
     for spec in plan.runs:
-        mesh = spec.params.get("mesh")
-        if not isinstance(mesh, str) or mesh in seen_meshes:
-            continue
-        seen_meshes.add(mesh)
-        mesh_path = Path(mesh) if Path(mesh).is_absolute() else (working_dir / mesh)
-        if not mesh_path.is_file():
-            errors.append(f"Mesh file not found: {mesh_path} (from mesh={mesh!r})")
+        mesh_val = spec.cli_params.get("mesh", default_mesh)
+        if isinstance(mesh_val, str):
+            if mesh_val not in mesh_base_orders:
+                mpath = _resolve_path(mesh_val, working_dir)
+                if not mpath.is_file():
+                    raise FileNotFoundError(
+                        f"Mesh file not found: {mpath} "
+                        f"(from '{mesh_val}', working_dir={working_dir})"
+                    )
+                mesh_base_orders[mesh_val] = _inspect_nurbs_base_order(mpath)
 
-    cmake_build_type = detect_cmake_build_type(executable, repo_root)
-    if cmake_build_type is not None and cmake_build_type not in {
-        "Release",
-        "RelWithDebInfo",
-    }:
+            base_order = mesh_base_orders[mesh_val]
+            if base_order is not None:
+                req_order = spec.cli_params.get("order", -1)
+                ref_strategy = spec.cli_params.get("ref_strategy", "k")
+                if isinstance(req_order, int) and req_order != -1:
+                    if req_order < base_order:
+                        raise ValueError(
+                            f"Run '{spec.run_id}': requested --order {req_order} is less than "
+                            f"NURBS mesh '{mesh_val}' base_order {base_order}."
+                        )
+                    if ref_strategy == "h" and req_order != base_order:
+                        raise ValueError(
+                            f"Run '{spec.run_id}': --ref-strategy h prohibits degree elevation "
+                            f"(requested order {req_order}, mesh '{mesh_val}' base_order {base_order}). "
+                            f"Set order = -1 or order = {base_order}."
+                        )
+
+    build_type = _detect_cmake_build_type(executable, repo_root)
+    if build_type is not None and build_type not in {"Release", "RelWithDebInfo"}:
         print(
-            f"[WARNING] CMake build type is {cmake_build_type!r} "
-            "(expected 'Release' or 'RelWithDebInfo'); timings may be distorted.",
+            f"[WARN] CMakeCache.txt reports CMAKE_BUILD_TYPE={build_type!r} "
+            "(expected 'Release' or 'RelWithDebInfo' for accurate timings).",
             file=sys.stderr,
         )
 
-    return errors, cmake_build_type
+    cpus = os.cpu_count() or 1
+    threads_per_job = max(exp.openblas_threads, exp.omp_threads)
+    if jobs > 1:
+        print(
+            f"[WARN] Running with --jobs {jobs}: parallel execution may introduce "
+            "cache/memory-bandwidth contention in benchmark timings.",
+            file=sys.stderr,
+        )
+    if jobs * threads_per_job > cpus:
+        print(
+            f"[WARN] CPU oversubscription: jobs({jobs}) * threads({threads_per_job}) "
+            f"= {jobs * threads_per_job} > cpu_count({cpus}).",
+            file=sys.stderr,
+        )
+
+    return executable, working_dir, build_type
 
 
-def build_pinned_env(exp: ExperimentConfig) -> dict[str, str]:
-    env = os.environ.copy()
-    blas_threads = str(exp.openblas_threads)
-    omp_threads = str(exp.omp_threads)
-    env["OPENBLAS_NUM_THREADS"] = blas_threads
-    env["OMP_NUM_THREADS"] = omp_threads
-    env["MKL_NUM_THREADS"] = blas_threads
-    env["NUMEXPR_NUM_THREADS"] = blas_threads
-    return env
+def _make_result_dir(
+    plan: BenchmarkPlan, repo_root: Path, resume_dir: str | None
+) -> Path:
+    if resume_dir is not None:
+        rdir = Path(resume_dir).resolve()
+        if not rdir.is_dir():
+            raise FileNotFoundError(f"--resume directory does not exist: {rdir}")
+        (rdir / "runs").mkdir(parents=True, exist_ok=True)
+        return rdir
+
+    out_root = _resolve_path(plan.experiment.output_root, repo_root)
+    out_root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    base_name = f"{stamp}_{_sanitize_name(plan.experiment.name)}"
+    candidate = out_root / base_name
+    suffix = 1
+    while candidate.exists():
+        candidate = out_root / f"{base_name}_{suffix}"
+        suffix += 1
+    (candidate / "runs").mkdir(parents=True, exist_ok=True)
+    return candidate
 
 
-def _format_scalar_compact(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, float):
-        return f"{value:g}"
-    return str(value)
-
-
-def format_run_prefix(
-    idx: int,
-    total: int,
-    spec: RunSpec,
-    varying_keys: list[str],
-) -> str:
-    """Format a compact progress prefix based on varying keys (or core fallback)."""
-    width = len(str(max(total, 1)))
-    counter = f"[{idx:>{width}}/{total}]"
-
-    if varying_keys:
-        keys = list(varying_keys)
-    else:
-        keys = [k for k in COMMON_KEY_ORDER if k in spec.params]
-        if not keys and "mesh" in spec.params:
-            keys.append("mesh")
-        if not keys:
-            keys = sorted(spec.params.keys())[:6]
-
-    key_set = set(keys)
-    segments: list[str] = []
-    consumed: set[str] = set()
-
-    # Segment 1: mesh / problem / ref_strategy
-    geo_parts: list[str] = []
-    if "mesh_name" in key_set and "mesh_name" in spec.params:
-        geo_parts.append(str(spec.params["mesh_name"]))
-        consumed.add("mesh_name")
-    elif "mesh" in key_set and "mesh" in spec.params:
-        geo_parts.append(Path(str(spec.params["mesh"])).stem)
-        consumed.add("mesh")
-    if "problem" in key_set and "problem" in spec.params:
-        geo_parts.append(str(spec.params["problem"]))
-        consumed.add("problem")
-    if "ref_strategy" in key_set and "ref_strategy" in spec.params:
-        geo_parts.append(str(spec.params["ref_strategy"]))
-        consumed.add("ref_strategy")
-    if geo_parts:
-        segments.append(" ".join(geo_parts))
-
-    # Segment 2: discretization (order + ref_levels)
-    disc_parts: list[str] = []
-    if "order" in key_set and "order" in spec.params:
-        disc_parts.append(f"p={spec.params['order']}")
-        consumed.add("order")
-    if "ref_levels" in key_set and "ref_levels" in spec.params:
-        disc_parts.append(f"r={spec.params['ref_levels']}")
-        consumed.add("ref_levels")
-    if disc_parts:
-        segments.append(" ".join(disc_parts))
-
-    # Segment 3: assembly
-    if "assembly" in key_set and "assembly" in spec.params:
-        segments.append(str(spec.params["assembly"]))
-        consumed.add("assembly")
-
-    # Segment 4: solver + prec
-    has_solver = "solver" in key_set and "solver" in spec.params
-    has_prec = "prec" in key_set and "prec" in spec.params
-    if has_solver and has_prec:
-        segments.append(f"{spec.params['solver']}+{spec.params['prec']}")
-        consumed.update({"solver", "prec"})
-    elif has_solver:
-        segments.append(str(spec.params["solver"]))
-        consumed.add("solver")
-    elif has_prec:
-        segments.append(str(spec.params["prec"]))
-        consumed.add("prec")
-
-    # Remaining arbitrary varying keys in deterministic order
-    for key in keys:
-        if key in consumed or key not in spec.params:
-            continue
-        segments.append(f"{key}={_format_scalar_compact(spec.params[key])}")
-
-    if not segments:
-        return f"{counter} {spec.run_id}"
-    return f"{counter} {' | '.join(segments)}"
-
-
-def _coerce_text(data: str | bytes | None) -> str:
-    if data is None:
-        return ""
-    if isinstance(data, bytes):
-        return data.decode("utf-8", errors="replace")
-    return data
+def _check_required_json_fields(
+    data: dict[str, Any], required_fields: tuple[str, ...]
+) -> list[str]:
+    if not required_fields:
+        return []
+    present: set[str] = set(data.keys())
+    for sec in (
+        "config",
+        "metadata",
+        "problem_stats",
+        "timings_sec",
+        "convergence",
+        "verification",
+        "system",
+    ):
+        sub = data.get(sec)
+        if isinstance(sub, dict):
+            present.update(sub.keys())
+    return [f for f in required_fields if f not in present]
 
 
 def _build_failure_stub(
     spec: RunSpec,
     status: str,
+    wall_sec: float,
     returncode: int | None,
     message: str,
     stderr_text: str,
-    wall_sec: float,
     cmd: list[str],
 ) -> dict[str, Any]:
     return {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "run_id": spec.run_id,
         "status": status,
-        "config": {**spec.params, "sweep_name": spec.sweep_name},
+        "config": dict(spec.cli_params),
+        "metadata": {**spec.meta_params, "sweep_name": spec.sweep_name},
         "problem_stats": None,
-        "timings_sec": {
-            "wall_runner_sec": round(wall_sec, 6),
-        },
+        "timings_sec": {"wall_runner_sec": round(wall_sec, 6)},
         "convergence": None,
         "verification": None,
+        "system": None,
         "error": {
             "returncode": returncode,
             "message": message,
-            "stderr_tail": stderr_text[-_STDERR_TAIL_LIMIT:],
+            "stderr_tail": stderr_text[-2000:],
             "command": cmd,
         },
     }
-
-
-def _is_cached_ok(out_file: Path) -> bool:
-    if not out_file.is_file():
-        return False
-    try:
-        data = json.loads(out_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return isinstance(data, dict) and data.get("status") == "ok"
-
-
-def _format_ok_metrics(data: dict[str, Any], wall_sec: float) -> str:
-    parts: list[str] = []
-    timings = data.get("timings_sec")
-    if isinstance(timings, dict):
-        total = timings.get("total_sec")
-        if isinstance(total, (int, float)):
-            parts.append(f"total={total:.3f}s")
-        else:
-            parts.append(f"wall={wall_sec:.3f}s")
-        asm = timings.get("assemble_sec")
-        if isinstance(asm, (int, float)):
-            parts.append(f"asm={asm:.3f}s")
-        solve = timings.get("solve_median_sec")
-        if not isinstance(solve, (int, float)):
-            solve = timings.get("solve_sec")
-        if isinstance(solve, (int, float)):
-            parts.append(f"solve={solve:.3f}s")
-    else:
-        parts.append(f"wall={wall_sec:.3f}s")
-
-    conv = data.get("convergence")
-    if isinstance(conv, dict):
-        iters = conv.get("iterations")
-        if isinstance(iters, int):
-            parts.append(f"iters={iters}")
-
-    return " ".join(parts)
-
-
-def _create_result_dir(output_root: Path, experiment_name: str) -> Path:
-    output_root.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    safe_name = _SAFE_DIR_RE.sub("_", experiment_name.strip()).strip("_") or "exp"
-    base_name = f"{ts}_{safe_name}"
-    candidate = output_root / base_name
-    suffix = 1
-    while candidate.exists():
-        candidate = output_root / f"{base_name}_{suffix}"
-        suffix += 1
-    candidate.mkdir(parents=True, exist_ok=False)
-    (candidate / "runs").mkdir(parents=True, exist_ok=True)
-    return candidate
-
-
-def _relative_display_path(target: Path, repo_root: Path) -> str:
-    try:
-        return str(target.relative_to(Path.cwd().resolve()))
-    except ValueError:
-        pass
-    try:
-        return str(target.relative_to(repo_root))
-    except ValueError:
-        return str(target)
-
-
-def _echo_verbose_output(
-    stdout_text: str,
-    stderr_text: str,
-    print_lock: threading.Lock | None,
-) -> None:
-    if not stdout_text and not stderr_text:
-        return
-    if print_lock is not None:
-        with print_lock:
-            if stdout_text:
-                print(stdout_text, end="", flush=True)
-            if stderr_text:
-                print(stderr_text, end="", file=sys.stderr, flush=True)
-    else:
-        if stdout_text:
-            print(stdout_text, end="", flush=True)
-        if stderr_text:
-            print(stderr_text, end="", file=sys.stderr, flush=True)
-
-
-def _terminate_active_procs(
-    active_procs: set[subprocess.Popen[str]],
-    procs_lock: threading.Lock,
-    grace_sec: float = 2.0,
-) -> None:
-    with procs_lock:
-        procs = list(active_procs)
-
-    for proc in procs:
-        try:
-            proc.terminate()
-        except OSError:
-            pass
-
-    deadline = time.monotonic() + grace_sec
-    for proc in procs:
-        remaining = max(0.0, deadline - time.monotonic())
-        try:
-            proc.wait(timeout=remaining)
-        except subprocess.TimeoutExpired:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        except OSError:
-            pass
 
 
 def _execute_single_run(
     spec: RunSpec,
     executable: Path,
     working_dir: Path,
-    out_file: Path,
-    env: dict[str, str],
+    runs_dir: Path,
     timeout_sec: float,
+    env: dict[str, str],
     verbose_cpp: bool,
-    stop_event: threading.Event | None = None,
-    active_procs: set[subprocess.Popen[str]] | None = None,
-    procs_lock: threading.Lock | None = None,
-    print_lock: threading.Lock | None = None,
-) -> tuple[str, str]:
-    """Execute one C++ benchmark run and persist its result or failure stub.
+    stop_event: threading.Event,
+    active_procs: set[subprocess.Popen[str]],
+    proc_lock: threading.Lock,
+) -> tuple[RunSpec, str, float, dict[str, Any] | None]:
+    if stop_event.is_set():
+        return spec, "interrupted", 0.0, None
 
-    Returns (status, short_detail_string).
-    """
-    if stop_event is not None and stop_event.is_set():
-        return "cancelled", "CANCELLED"
+    final_json = runs_dir / f"{spec.run_id}.json"
+    tmp_cpp_out = runs_dir / f".{spec.run_id}.{os.getpid()}.{threading.get_ident()}.cpp.tmp"
+    cmd = build_cli_args(executable, spec, tmp_cpp_out, quiet=not verbose_cpp)
 
-    tmp_out = out_file.with_name(
-        f".{spec.run_id}.{os.getpid()}.{threading.get_ident()}.cpp.tmp.json"
-    )
-    _unlink_quiet(tmp_out)
-
-    cmd = build_cli_args(
-        executable=executable,
-        spec=spec,
-        out_file=tmp_out,
-        quiet=not verbose_cpp,
-    )
-
-    t0 = time.perf_counter()
+    t0 = time.monotonic()
     proc: subprocess.Popen[str] | None = None
-    timed_out = False
-    stdout_text = ""
     stderr_text = ""
+    returncode: int | None = None
 
     try:
-        if procs_lock is not None and active_procs is not None:
-            with procs_lock:
-                if stop_event is not None and stop_event.is_set():
-                    return "cancelled", "CANCELLED"
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=working_dir,
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                active_procs.add(proc)
-        else:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=working_dir,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(working_dir),
+            env=env,
+            stdout=None if verbose_cpp else subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        with proc_lock:
+            active_procs.add(proc)
 
         try:
-            raw_out, raw_err = proc.communicate(timeout=timeout_sec)
-            stdout_text = _coerce_text(raw_out)
-            stderr_text = _coerce_text(raw_err)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+            _stdout, stderr_text = proc.communicate(timeout=timeout_sec)
+            returncode = proc.returncode
+        except subprocess.TimeoutExpired as exc:
+            pre_err = exc.stderr
+            if isinstance(pre_err, bytes):
+                pre_err_str = pre_err.decode("utf-8", errors="replace")
+            elif isinstance(pre_err, str):
+                pre_err_str = pre_err
+            else:
+                pre_err_str = ""
+            proc.terminate()
             try:
+                _stdout, post_err = proc.communicate(timeout=2.0)
+            except subprocess.TimeoutExpired:
                 proc.kill()
+                _stdout, post_err = proc.communicate()
+            stderr_text = pre_err_str + (post_err or "")
+            wall = time.monotonic() - t0
+            try:
+                if tmp_cpp_out.exists():
+                    tmp_cpp_out.unlink()
             except OSError:
                 pass
-            try:
-                raw_out, raw_err = proc.communicate(timeout=5.0)
-                stdout_text = _coerce_text(raw_out)
-                stderr_text = _coerce_text(raw_err)
-            except subprocess.TimeoutExpired:
-                pass
-        wall_sec = time.perf_counter() - t0
-    except KeyboardInterrupt:
-        if proc is not None:
-            try:
-                proc.kill()
-                proc.communicate(timeout=5.0)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-        _unlink_quiet(tmp_out)
-        raise
+            if stop_event.is_set():
+                return spec, "interrupted", wall, None
+            stub = _build_failure_stub(
+                spec,
+                "timeout",
+                wall,
+                proc.returncode,
+                f"Exceeded timeout of {timeout_sec}s",
+                stderr_text,
+                cmd,
+            )
+            _atomic_write_json(final_json, stub)
+            return spec, "timeout", wall, stub
     finally:
-        if proc is not None and procs_lock is not None and active_procs is not None:
-            with procs_lock:
+        if proc is not None:
+            with proc_lock:
                 active_procs.discard(proc)
+        if stop_event.is_set():
+            try:
+                if tmp_cpp_out.exists():
+                    tmp_cpp_out.unlink()
+            except OSError:
+                pass
 
-    # If aborted via Ctrl+C while running, discard temp output instead of writing a failure stub.
-    if stop_event is not None and stop_event.is_set():
-        _unlink_quiet(tmp_out)
-        return "cancelled", "CANCELLED"
+    wall = time.monotonic() - t0
+    if stop_event.is_set():
+        return spec, "interrupted", wall, None
 
-    if verbose_cpp:
-        _echo_verbose_output(stdout_text, stderr_text, print_lock)
-
-    if timed_out:
-        _unlink_quiet(tmp_out)
+    if returncode != 0:
+        status = "oom" if returncode in (-9, 137) else "crash"
+        msg = f"Process exited with code {returncode}"
         stub = _build_failure_stub(
-            spec=spec,
-            status="timeout",
-            returncode=None,
-            message=f"Process exceeded timeout of {timeout_sec:.1f}s",
-            stderr_text=stderr_text,
-            wall_sec=wall_sec,
-            cmd=cmd,
+            spec, status, wall, returncode, msg, stderr_text or "", cmd
         )
-        atomic_write_json(out_file, stub)
-        return "timeout", f"TIMEOUT ({wall_sec:.1f}s)"
+        try:
+            if tmp_cpp_out.exists():
+                tmp_cpp_out.unlink()
+        except OSError:
+            pass
+        _atomic_write_json(final_json, stub)
+        return spec, status, wall, stub
 
-    # Non-zero exit code -> OOM or crash stub
-    if proc.returncode != 0:
-        _unlink_quiet(tmp_out)
-        if proc.returncode in (-9, 137):
-            status = "oom"
-            msg = f"Process killed (likely OOM, rc={proc.returncode})"
-            detail = f"OOM (rc={proc.returncode}, {wall_sec:.2f}s)"
-        else:
-            status = "crash"
-            msg = f"Process exited with non-zero return code {proc.returncode}"
-            detail = f"CRASH (rc={proc.returncode}, {wall_sec:.2f}s)"
-        stub = _build_failure_stub(
-            spec=spec,
-            status=status,
-            returncode=proc.returncode,
-            message=msg,
-            stderr_text=stderr_text,
-            wall_sec=wall_sec,
-            cmd=cmd,
-        )
-        atomic_write_json(out_file, stub)
-        return status, detail
-
-    # Exit code 0 -> verify JSON exists and parses cleanly
-    if not tmp_out.is_file():
-        stub = _build_failure_stub(
-            spec=spec,
-            status="crash",
-            returncode=0,
-            message="Process exited 0 but did not produce JSON output file",
-            stderr_text=stderr_text,
-            wall_sec=wall_sec,
-            cmd=cmd,
-        )
-        atomic_write_json(out_file, stub)
-        return "crash", f"CRASH (missing JSON, {wall_sec:.2f}s)"
-
+    # Parse C++ JSON output
     try:
-        raw_text = tmp_out.read_text(encoding="utf-8")
-        data = json.loads(raw_text)
+        if not tmp_cpp_out.is_file():
+            raise FileNotFoundError(f"Expected JSON output not created: {tmp_cpp_out}")
+        with tmp_cpp_out.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
         if not isinstance(data, dict):
-            raise ValueError("JSON root is not an object")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        _unlink_quiet(tmp_out)
+            raise ValueError("JSON output root must be an object.")
+    except Exception as exc:
         stub = _build_failure_stub(
-            spec=spec,
-            status="crash",
-            returncode=0,
-            message=f"Process exited 0 but produced invalid JSON: {exc}",
-            stderr_text=stderr_text,
-            wall_sec=wall_sec,
-            cmd=cmd,
+            spec,
+            "crash",
+            wall,
+            returncode,
+            f"Missing or invalid JSON output: {exc}",
+            stderr_text or "",
+            cmd,
         )
-        atomic_write_json(out_file, stub)
-        return "crash", f"CRASH (invalid JSON, {wall_sec:.2f}s)"
+        _atomic_write_json(final_json, stub)
+        return spec, "crash", wall, stub
+    finally:
+        try:
+            if tmp_cpp_out.exists():
+                tmp_cpp_out.unlink()
+        except OSError:
+            pass
 
-    # Merge TOML params with C++ resolved config (C++ wins on overlapping keys)
-    existing_cfg = data.get("config")
-    cpp_config: dict[str, Any] = (
-        existing_cfg if isinstance(existing_cfg, dict) else {}
+    # Merge into schema_version = "2.0" contract
+    cpp_cfg = data.get("config") if isinstance(data.get("config"), dict) else {}
+    cpp_meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+
+    data["schema_version"] = "2.0"
+    data["run_id"] = spec.run_id
+    data["status"] = data.get("status") or "ok"
+    data["config"] = {**spec.cli_params, **cpp_cfg}
+    data["metadata"] = {**spec.meta_params, "sweep_name": spec.sweep_name, **cpp_meta}
+
+    _atomic_write_json(final_json, data)
+    return spec, str(data["status"]), wall, data
+
+
+def _terminate_active_procs(
+    active_procs: set[subprocess.Popen[str]], proc_lock: threading.Lock
+) -> None:
+    with proc_lock:
+        procs = list(active_procs)
+    for p in procs:
+        try:
+            if p.poll() is None:
+                p.terminate()
+        except OSError:
+            pass
+    deadline = time.monotonic() + 2.0
+    for p in procs:
+        rem = max(0.0, deadline - time.monotonic())
+        try:
+            p.wait(timeout=rem)
+        except subprocess.TimeoutExpired:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Stage 1: Expand runs.toml, validate against api_spec.toml, and run benchmarks."
     )
-    merged_config: dict[str, Any] = {
-        **spec.params,
-        **cpp_config,
-        "sweep_name": spec.sweep_name,
-    }
-
-    if "config" not in data or merged_config != existing_cfg:
-        data["config"] = merged_config
-        atomic_write_json(out_file, data)
-        _unlink_quiet(tmp_out)
-    else:
-        os.replace(tmp_out, out_file)
-
-    status_str = str(data.get("status", "ok"))
-    metrics = _format_ok_metrics(data, wall_sec)
-    return status_str, f"{status_str.upper()}  {metrics}"
+    parser.add_argument("config", help="Path to runs.toml configuration file.")
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=1,
+        help="Number of concurrent worker processes (default: 1).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate config & pre-flight checks, print planned commands, and exit.",
+    )
+    parser.add_argument(
+        "--resume",
+        metavar="DIR",
+        default=None,
+        help="Resume an existing result directory (skip 'ok' runs, retry failed runs).",
+    )
+    parser.add_argument(
+        "--repo-root",
+        metavar="DIR",
+        default=None,
+        help="Repository root for resolving relative paths (default: current directory).",
+    )
+    parser.add_argument(
+        "--verbose-cpp",
+        action="store_true",
+        help="Pass --no-quiet and stream C++ stdout to console.",
+    )
+    return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    repo_root = detect_repo_root(args.repo_root)
+    args = _parse_args(argv)
+    if args.jobs < 1:
+        print("[ERROR] --jobs must be >= 1.", file=sys.stderr)
+        return 1
+
+    repo_root = (
+        Path(args.repo_root).resolve() if args.repo_root else Path.cwd().resolve()
+    )
 
     try:
         plan = load_and_expand_config(args.config)
-    except (FileNotFoundError, ValueError, OSError) as exc:
-        print(f"[ERROR] Failed to load config: {exc}", file=sys.stderr)
+        executable, working_dir, build_type = _preflight_checks(
+            plan, repo_root, args.jobs
+        )
+    except Exception as exc:
+        print(f"[ERROR] Pre-flight/config failed: {exc}", file=sys.stderr)
         return 1
-
-    exp = plan.experiment
-    executable = resolve_under(repo_root, exp.executable)
-    working_dir = resolve_under(repo_root, exp.working_dir)
-    output_root = resolve_under(repo_root, exp.output_root)
-
-    total = len(plan.runs)
-    print(f"Experiment : {exp.name}")
-    print(f"Config     : {plan.source_path}")
-    print(
-        f"Runs       : {total} "
-        f"(excluded: {plan.excluded_count})"
-    )
-    print(
-        f"Varying    : {', '.join(plan.varying_keys) if plan.varying_keys else '(none)'}"
-    )
-    print(
-        f"Threads    : jobs={args.jobs}, OPENBLAS={exp.openblas_threads}, "
-        f"OMP={exp.omp_threads}, timeout={exp.timeout_sec:g}s"
-    )
-
-    if args.jobs > 1:
-        threads_per_job = max(exp.openblas_threads, exp.omp_threads, 1)
-        total_threads = args.jobs * threads_per_job
-        cpu_count = os.cpu_count()
-        if cpu_count is not None and total_threads > cpu_count:
-            print(
-                f"[WARNING] Running {args.jobs} parallel jobs x {threads_per_job} "
-                f"threads/job = {total_threads} threads on {cpu_count} logical CPUs; "
-                "oversubscription may severely distort timings.",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"[WARNING] Running {args.jobs} jobs in parallel; shared cache and "
-                "memory bandwidth contention may introduce timing noise.",
-                file=sys.stderr,
-            )
-
-    preflight_errors, cmake_build_type = run_preflight_checks(
-        plan=plan,
-        executable=executable,
-        working_dir=working_dir,
-        repo_root=repo_root,
-    )
 
     if args.dry_run:
-        print("\n[DRY-RUN] Planned runs:")
-        sample_runs_dir = output_root / "<timestamp>_dry_run" / "runs"
+        print(
+            f"[DRY-RUN] Experiment '{plan.experiment.name}': "
+            f"{len(plan.runs)} run(s) planned ({plan.excluded_count} excluded)."
+        )
+        print(f"[DRY-RUN] Varying keys: {plan.varying_keys}")
         for idx, spec in enumerate(plan.runs, start=1):
-            prefix = format_run_prefix(idx, total, spec, plan.varying_keys)
-            print(f"  {prefix}  ({spec.run_id})")
-        if plan.runs:
-            sample_spec = plan.runs[0]
-            sample_cmd = build_cli_args(
-                executable=executable,
-                spec=sample_spec,
-                out_file=sample_runs_dir / f"{sample_spec.run_id}.json",
+            cmd = build_cli_args(
+                executable,
+                spec,
+                Path("<result_dir>/runs") / f"{spec.run_id}.json",
                 quiet=not args.verbose_cpp,
             )
-            print("\n[DRY-RUN] Sample command (run 1):")
-            print(f"  {shlex.join(sample_cmd)}")
-        if preflight_errors:
-            print("\n[PRE-FLIGHT FAILED]", file=sys.stderr)
-            for err in preflight_errors:
-                print(f"  - {err}", file=sys.stderr)
-            return 1
-        print("\n[DRY-RUN] Pre-flight checks passed.")
+            print(f"  [{idx}/{len(plan.runs)}] {spec.run_id}")
+            print(f"    cmd:  {shlex.join(cmd)}")
+            if spec.meta_params:
+                print(f"    meta: {spec.meta_params}")
         return 0
 
-    if preflight_errors:
-        print("[PRE-FLIGHT FAILED]", file=sys.stderr)
-        for err in preflight_errors:
-            print(f"  - {err}", file=sys.stderr)
+    try:
+        result_dir = _make_result_dir(plan, repo_root, args.resume)
+    except Exception as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
 
-    if total == 0:
-        print("[WARNING] Expanded benchmark plan contains 0 runs. Nothing to do.")
-        return 0
-
-    if args.resume is not None:
-        result_dir = args.resume.resolve()
-        if not result_dir.is_dir():
-            print(
-                f"[ERROR] Resume directory does not exist: {result_dir}",
-                file=sys.stderr,
-            )
-            return 1
-        runs_dir = result_dir / "runs"
-        runs_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Resuming   : {result_dir}")
-    else:
-        result_dir = _create_result_dir(output_root, exp.name)
-        runs_dir = result_dir / "runs"
-        print(f"Output dir : {result_dir}")
+    runs_dir = result_dir / "runs"
 
     snapshot_path = result_dir / "config_snapshot.toml"
     if not snapshot_path.exists():
@@ -820,148 +588,179 @@ def main(argv: list[str] | None = None) -> int:
 
     env_meta_path = result_dir / "env_metadata.json"
     if not env_meta_path.exists():
-        env_metadata = collect_env_metadata(
-            plan=plan,
-            executable=executable,
-            working_dir=working_dir,
-            repo_root=repo_root,
-            cmake_build_type=cmake_build_type,
-            jobs=args.jobs,
+        _atomic_write_json(
+            env_meta_path,
+            _collect_env_metadata(plan, repo_root, args.jobs, build_type),
         )
-        atomic_write_json(env_meta_path, env_metadata)
 
-    env = build_pinned_env(exp)
-    counts: dict[str, int] = {
-        "ok": 0,
-        "cached": 0,
-        "timeout": 0,
-        "oom": 0,
-        "crash": 0,
-        "other": 0,
-    }
-    suite_t0 = time.perf_counter()
-    print()
+    pending: list[RunSpec] = []
+    skipped_ok = 0
+    for spec in plan.runs:
+        if args.resume and _read_existing_ok(runs_dir / f"{spec.run_id}.json"):
+            skipped_ok += 1
+        else:
+            pending.append(spec)
 
-    jobs_flag = f" -j {args.jobs}" if args.jobs > 1 else ""
+    print(
+        f"[INFO] Result directory: {result_dir}\n"
+        f"[INFO] Planned: {len(plan.runs)} | Resumed/skipped ok: {skipped_ok} | "
+        f"To execute: {len(pending)}"
+    )
+
+    child_env = os.environ.copy()
+    child_env["OPENBLAS_NUM_THREADS"] = str(plan.experiment.openblas_threads)
+    child_env["OMP_NUM_THREADS"] = str(plan.experiment.omp_threads)
+    child_env["MKL_NUM_THREADS"] = str(plan.experiment.openblas_threads)
+    child_env["NUMEXPR_NUM_THREADS"] = str(plan.experiment.openblas_threads)
+
+    stop_event = threading.Event()
+    active_procs: set[subprocess.Popen[str]] = set()
+    proc_lock = threading.Lock()
+
+    prev_sigint = signal.getsignal(signal.SIGINT)
+
+    def _on_sigint(_signum: int, _frame: Any) -> None:
+        if not stop_event.is_set():
+            stop_event.set()
+            print("\n[WARN] SIGINT received; terminating active runs...", file=sys.stderr)
+            _terminate_active_procs(active_procs, proc_lock)
+
+    try:
+        signal.signal(signal.SIGINT, _on_sigint)
+    except ValueError:
+        prev_sigint = None
+
+    ok_count = skipped_ok
+    failed_count = 0
+    checked_required_fields = False
+    strict_abort = False
 
     try:
         if args.jobs == 1:
-            for idx, spec in enumerate(plan.runs, start=1):
-                prefix = format_run_prefix(idx, total, spec, plan.varying_keys)
-                out_file = runs_dir / f"{spec.run_id}.json"
-
-                if args.resume is not None and _is_cached_ok(out_file):
-                    counts["cached"] += 1
-                    print(f"{prefix} ... CACHED", flush=True)
-                    continue
-
-                print(f"{prefix} ... ", end="", flush=True)
-                status, detail = _execute_single_run(
-                    spec=spec,
-                    executable=executable,
-                    working_dir=working_dir,
-                    out_file=out_file,
-                    env=env,
-                    timeout_sec=exp.timeout_sec,
-                    verbose_cpp=args.verbose_cpp,
+            for idx, spec in enumerate(pending, start=1):
+                if stop_event.is_set():
+                    break
+                _spec, status, wall, data = _execute_single_run(
+                    spec,
+                    executable,
+                    working_dir,
+                    runs_dir,
+                    plan.experiment.timeout_sec,
+                    child_env,
+                    args.verbose_cpp,
+                    stop_event,
+                    active_procs,
+                    proc_lock,
                 )
-                if status in counts:
-                    counts[status] += 1
+                if status == "interrupted":
+                    break
+                if status == "ok":
+                    ok_count += 1
+                    if not checked_required_fields and data is not None:
+                        checked_required_fields = True
+                        missing = _check_required_json_fields(
+                            data, plan.experiment.required_json_fields
+                        )
+                        if missing:
+                            print(
+                                f"[ERROR] First 'ok' run ({spec.run_id}) is missing "
+                                f"required_json_fields: {missing}",
+                                file=sys.stderr,
+                            )
+                            if plan.experiment.strict_required_fields:
+                                strict_abort = True
+                                break
                 else:
-                    counts["other"] += 1
-                print(detail, flush=True)
+                    failed_count += 1
+                print(
+                    f"[{idx}/{len(pending)}] {status.upper():7s} {wall:6.2f}s  {spec.run_id}"
+                )
         else:
-            pending: list[tuple[str, RunSpec, Path]] = []
-            for idx, spec in enumerate(plan.runs, start=1):
-                prefix = format_run_prefix(idx, total, spec, plan.varying_keys)
-                out_file = runs_dir / f"{spec.run_id}.json"
-                if args.resume is not None and _is_cached_ok(out_file):
-                    counts["cached"] += 1
-                    print(f"{prefix} ... CACHED", flush=True)
-                else:
-                    pending.append((prefix, spec, out_file))
-
-            if pending:
-                stop_event = threading.Event()
-                active_procs: set[subprocess.Popen[str]] = set()
-                procs_lock = threading.Lock()
-                print_lock = threading.Lock()
-                max_workers = min(args.jobs, len(pending))
-
-                executor = ThreadPoolExecutor(max_workers=max_workers)
-                try:
-                    future_to_prefix: dict[Future[tuple[str, str]], str] = {
-                        executor.submit(
-                            _execute_single_run,
-                            spec=spec,
-                            executable=executable,
-                            working_dir=working_dir,
-                            out_file=out_file,
-                            env=env,
-                            timeout_sec=exp.timeout_sec,
-                            verbose_cpp=args.verbose_cpp,
-                            stop_event=stop_event,
-                            active_procs=active_procs,
-                            procs_lock=procs_lock,
-                            print_lock=print_lock,
-                        ): prefix
-                        for prefix, spec, out_file in pending
-                    }
-
-                    for future in as_completed(future_to_prefix):
-                        prefix = future_to_prefix[future]
-                        status, detail = future.result()
-                        if status == "cancelled":
-                            continue
-                        if status in counts:
-                            counts[status] += 1
-                        else:
-                            counts["other"] += 1
-                        with print_lock:
-                            print(f"{prefix} ... {detail}", flush=True)
-                except KeyboardInterrupt:
-                    stop_event.set()
-                    _terminate_active_procs(active_procs, procs_lock)
-                    executor.shutdown(wait=True, cancel_futures=True)
-                    raise
-                else:
-                    executor.shutdown(wait=True)
-
+            with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+                futures = [
+                    pool.submit(
+                        _execute_single_run,
+                        spec,
+                        executable,
+                        working_dir,
+                        runs_dir,
+                        plan.experiment.timeout_sec,
+                        child_env,
+                        args.verbose_cpp,
+                        stop_event,
+                        active_procs,
+                        proc_lock,
+                    )
+                    for spec in pending
+                ]
+                done_idx = 0
+                for fut in as_completed(futures):
+                    if stop_event.is_set():
+                        break
+                    spec, status, wall, data = fut.result()
+                    if status == "interrupted":
+                        continue
+                    done_idx += 1
+                    if status == "ok":
+                        ok_count += 1
+                        if not checked_required_fields and data is not None:
+                            checked_required_fields = True
+                            missing = _check_required_json_fields(
+                                data, plan.experiment.required_json_fields
+                            )
+                            if missing:
+                                print(
+                                    f"[ERROR] First 'ok' run ({spec.run_id}) is missing "
+                                    f"required_json_fields: {missing}",
+                                    file=sys.stderr,
+                                )
+                                if plan.experiment.strict_required_fields:
+                                    strict_abort = True
+                                    stop_event.set()
+                                    _terminate_active_procs(active_procs, proc_lock)
+                                    break
+                    else:
+                        failed_count += 1
+                    print(
+                        f"[{done_idx}/{len(pending)}] {status.upper():7s} "
+                        f"{wall:6.2f}s  {spec.run_id}"
+                    )
     except KeyboardInterrupt:
-        elapsed = time.perf_counter() - suite_t0
-        rel_dir = _relative_display_path(result_dir, repo_root)
+        stop_event.set()
+        _terminate_active_procs(active_procs, proc_lock)
+    finally:
+        if prev_sigint is not None:
+            try:
+                signal.signal(signal.SIGINT, prev_sigint)
+            except ValueError:
+                pass
+        for tmp in runs_dir.glob(".*.tmp"):
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    if stop_event.is_set() and not strict_abort:
         print(
-            f"\n[INTERRUPTED] Stopped after {elapsed:.1f}s "
-            f"(ok={counts['ok']}, cached={counts['cached']}, "
-            f"failed={counts['timeout'] + counts['oom'] + counts['crash'] + counts['other']}).",
-            file=sys.stderr,
-        )
-        print(
-            f"Resume with: python3 tests/benchmarks/run_benchmarks.py "
-            f"{args.config}{jobs_flag} --resume {rel_dir}",
+            f"[INFO] Interrupted. Resume with:\n"
+            f"  python3 tests/benchmarks/run_benchmarks.py {args.config} --resume {result_dir}",
             file=sys.stderr,
         )
         return 130
 
-    elapsed = time.perf_counter() - suite_t0
-    failed = counts["timeout"] + counts["oom"] + counts["crash"] + counts["other"]
-    rel_dir = _relative_display_path(result_dir, repo_root)
+    if strict_abort:
+        return 1
+
+    try:
+        rel_dir = result_dir.relative_to(Path.cwd())
+    except ValueError:
+        rel_dir = result_dir
 
     print(
-        f"\nCompleted in {elapsed:.1f}s | "
-        f"ok={counts['ok']}, cached={counts['cached']}, "
-        f"timeout={counts['timeout']}, oom={counts['oom']}, "
-        f"crash={counts['crash']}"
-        + (f", other={counts['other']}" if counts["other"] else "")
+        f"[DONE] ok={ok_count} failed={failed_count} total={len(plan.runs)}\n"
+        f"Next step:\n  python3 tests/benchmarks/build_db.py {rel_dir} --report"
     )
-    if failed > 0:
-        print(
-            f"Re-run failed cases: python3 tests/benchmarks/run_benchmarks.py "
-            f"{args.config}{jobs_flag} --resume {rel_dir}"
-        )
-    print(f"python3 tests/benchmarks/analyze_results.py {rel_dir}")
-
-    return 0 if failed == 0 else 1
+    return 0 if failed_count == 0 else 1
 
 
 if __name__ == "__main__":

@@ -1,0 +1,108 @@
+[experiment]
+name = "nurbs_2d_kronecker_fd_local"
+executable = "build/miniapps/nurbs/nurbs_kronecker"
+working_dir = "build/miniapps/nurbs"
+output_root = "benchmark_results"
+timeout_sec = 300.0
+openblas_threads = 1
+omp_threads = 1
+metadata_keys = ["mesh_name", "sweep_name", "continuity", "distortion"]
+cli_allowlist = [
+    "mesh",
+    "problem",
+    "ref_strategy",
+    "order",
+    "ref_levels",
+    "assembly",
+    "solver",
+    "prec",
+    "rtol",
+    "atol",
+    "max_iter",
+    "gmres_restart",
+    "repeats",
+    "verify",
+    "record_residuals",
+]
+required_json_fields = [
+    "mesh_name",
+    "order",
+    "num_free_dofs",
+    "operator_assembly",
+    "solve",
+    "total_sec",
+    "iterations",
+]
+strict_required_fields = false
+
+[meshes]
+square_affine = "meshes/square-nurbs.mesh"
+square_deformed = "meshes/square-nurbs-deformed.mesh"
+square_dist = "meshes/square-nurbs-distorted.mesh"
+
+[mesh_metadata.square_affine]
+distortion = 0.0
+
+[mesh_metadata.square_deformed]
+distortion = 0.25
+
+[mesh_metadata.square_dist]
+distortion = 0.5
+
+[defaults]
+problem = "const-1"
+assembly = "legacy"
+solver = "cg"
+rtol = 1e-10
+atol = 0.0
+max_iter = 2000
+repeats = 3
+verify = true
+record_residuals = true
+
+[[sweeps]]
+name = "scaling_k_ref"
+mesh = ["square_affine", "square_deformed", "square_dist"]
+ref_strategy = "k"
+continuity = "Cp-1"
+order = "2..6:2"
+ref_levels = "3..5"
+prec = "@all_precs"
+
+[[sweeps]]
+name = "continuity_p_ref"
+mesh = ["square_affine", "square_dist"]
+ref_strategy = "p"
+continuity = "C0"
+order = "@orders_even"
+ref_levels = 4
+prec = "@all_precs"
+
+[[sweeps]]
+name = "h_ref_baseline"
+mesh = "square_affine"
+ref_strategy = "h"
+continuity = "Cp-1"
+order = -1
+ref_levels = 4
+prec = "@all_precs"
+
+[[sweeps]]
+name = "tolerance_sweep"
+mesh = ["square_affine", "square_dist"]
+ref_strategy = "k"
+continuity = "Cp-1"
+order = 4
+ref_levels = 4
+prec = "@all_precs"
+rtol = "log10(-4..-10:-2)"
+
+[[sweeps]]
+name = "assembly_comparison"
+mesh = "square_affine"
+ref_strategy = "k"
+continuity = "Cp-1"
+order = "2..6:2"
+ref_levels = "3..5"
+assembly = ["legacy", "kronecker"]
+prec = "kronecker-fd"

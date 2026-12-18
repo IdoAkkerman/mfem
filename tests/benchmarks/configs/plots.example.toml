@@ -1,0 +1,703 @@
+# =============================================================================
+# DECLARATIVE SQL PLOTTING ENGINE — OPTION CHEAT SHEET
+# =============================================================================
+# Outputs: Graphs (line, bar, stacked) -> strictly .png (300 DPI).
+#          Tables (table)              -> booktabs .png + optional .md.
+# Note: TOML has no null literal; use "auto" inside xlim/ylim (e.g. [0, "auto"]).
+#
+# [defaults]
+#   [out_dir]     : [str] default "plots"
+#   [tables_dir]  : [str] default "tables"
+#   [dpi]         : [int >= 72] default 300
+#   [theme]       : [paper][clean][minimal][dark]
+#   [font_family] : [serif][sans-serif][monospace]
+#   [font_size]   : [float > 0] default 10.0
+#   [palette]     : [okabe_ito][tol][tab10][grayscale] or ["#hex", ...]
+#   [grid]        : [major][both][none]
+#   [legend_loc]  : [best][upper right][upper left][lower right][lower left]
+#                   [center right][center left][upper center][lower center]
+#                   [outside][none]
+#
+# [label_maps.<slot>]  slot: [series][x][facet][stage]
+#   "<raw_sql_value>" = "Display Label"
+#
+# [[plots]] common keys
+#   [name]        : [str, required] output filename stem
+#   [kind]        : [line][bar][stacked][table]
+#   [sql]         : [str, required] SELECT / WITH...SELECT query (supports MEDIAN, POWER, LOG10, SQRT)
+#   [tags]        : [list[str]] filterable via --tag
+#   [subdir]      : [str] optional output subdirectory
+#   [title]       : [str]   [xlabel] : [str]   [ylabel] : [str]   [legend_title] : [str]
+#   [figsize]     : [[w, h]]  [dpi] : [int]  [grid] : [major][both][none]
+#   [legend_loc]  : [see defaults]  [palette] : [see defaults]
+#   [x_order]     : [list]  [series_order] : [list]  [facet_order] : [list]
+#   [facet_cols]  : [int]   [facet_title_template] : [str e.g. "p = {value}"]
+#   [max_series]  : [int, default 12]  [max_facets] : [int, default 12]
+#   [allow_duplicates] : [true][false]
+#
+# kind = "line"   SQL cols: req(x, y) opt(series, facet, converged, yerr)
+#   [xscale]               : [linear][log][categorical]
+#   [yscale]               : [linear][log]
+#   [invert_x][invert_y]   : [true][false]
+#   [xlim][ylim]           : [[min, max]] (use "auto" for open bound)
+#   [xticks]               : [from_data][integer][[v1, v2, ...]]
+#   [share_x][share_y]     : [true][false]
+#   [reference_slopes]     : [[float, ...]] (log-log only)   [slope_var] : [str, default "N"]
+#   [hlines][vlines]       : [[float or {val, label?, color?, linestyle?}]]
+#   [identity_line]        : [true][false]
+#   [hollow_non_converged] : [true][false]
+#   [markevery]            : [auto][int >= 1]
+#   [min_points]           : [int, default 2]
+#
+# kind = "bar"    SQL cols: req(x, y) opt(series, facet, status, converged, yerr)
+#   [yscale]          : [linear][log]   [ylim] : [[min, max]]   [share_y] : [true][false]
+#   [hlines]          : [[float or dict]]
+#   [annotate_values] : [true][false]   [annotate_fmt] : [auto][int][time][float]
+#   [show_failures]   : [true][false]
+#
+# kind = "stacked" SQL cols: req(x, stage, y) opt(series, facet, dofs)
+#   [normalize]       : [true][false]   [stage_order] : [list[str]]
+#   [annotate_totals] : [true][false]   [annotate_dofs] : [true][false]
+#
+# kind = "table"   SQL cols: req(row_key, col_key, val) opt(row_group, secondary_val, status, converged)
+#   [row_header]      : [str]   [row_group_header] : [str]   [col_header_prefix] : [str]
+#   [value_fmt]       : [auto][int][time][speedup][float][iters_and_time][time_and_speedup]
+#   [highlight_best]  : [min][max][none]   [missing] : [str, default "—"]
+#   [row_order][row_group_order][col_order] : [list]   [write_markdown] : [true][false]
+#
+# Per-plot style/label subtables:
+#   [plots.series."<raw>"] or [plots.series_1]:
+#     [label] : [str]   [color] : [auto][blue|orange|vermillion|green|red|purple|indigo|teal|sky|wine|black|gray|#hex]
+#     [linestyle] : [-][--][-.][:][none]   [marker] : [o|s|^|D|v|P|X|*|none]
+#     [linewidth] : [float > 0]  [markersize] : [float > 0]  [alpha] : [0..1]  [zorder] : [int]
+#   [plots.x_labels]     : {"<raw>" = "Label"}
+#   [plots.facet_labels] : {"<raw>" = "Label"}
+#   [plots.stage_labels] : {"<stage>" = {label = "Label", color = "blue"}}
+# =============================================================================
+
+[defaults]
+out_dir = "plots"
+tables_dir = "tables"
+dpi = 300
+theme = "paper"
+font_family = "serif"
+font_size = 10.0
+palette = "okabe_ito"
+grid = "both"
+legend_loc = "best"
+
+[label_maps.series]
+none = "Unpreconditioned"
+jacobi = "Jacobi"
+gs = "Gauss-Seidel"
+kronecker-fd = "Kronecker-FD"
+legacy = "Legacy (SparseMatrix)"
+kronecker = "Kronecker (Matrix-Free)"
+C0 = "$C^0$ Continuity"
+Cp-1 = "$C^{p-1}$ Continuity"
+
+[label_maps.x]
+h = "$h$-refinement"
+p = "$p$-refinement"
+k = "$k$-refinement"
+
+[label_maps.facet]
+square_affine = "Affine Square"
+square_dist = "Distorted Square"
+square_d010 = "Distortion $d = 0.10$"
+square_d025 = "Distortion $d = 0.25$"
+square_d050 = "Distortion $d = 0.50$"
+none = "Unpreconditioned"
+jacobi = "Jacobi"
+gs = "Gauss-Seidel"
+kronecker-fd = "Kronecker-FD"
+C0 = "$C^0$ Continuity"
+Cp-1 = "$C^{p-1}$ Continuity"
+
+# =============================================================================
+# Block G — Required Core Plots (G01–G14)
+# =============================================================================
+
+[[plots]]
+name = "G01_total_time_vs_dofs"
+kind = "line"
+tags = ["block_g", "scaling"]
+title = "Total Wall Time vs. Free DoFs (Affine Square, k-refinement)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Total wall time (s)"
+xscale = "log"
+yscale = "log"
+reference_slopes = [1.0]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    total_time_sec AS y,
+    prec AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+ORDER BY p, prec, num_free_dofs
+"""
+
+[[plots]]
+name = "G02_iterations_vs_dofs"
+kind = "line"
+tags = ["block_g", "scaling", "convergence"]
+title = "Krylov Iterations vs. Free DoFs ($p = 4$)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "CG iterations"
+xscale = "log"
+yscale = "linear"
+ylim = [0, "auto"]
+hollow_non_converged = true
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    iterations AS y,
+    prec AS series,
+    mesh_name AS facet,
+    converged
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_dist')
+  AND p = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+ORDER BY mesh_name, prec, num_free_dofs
+"""
+
+[[plots]]
+name = "G03_setup_time_vs_dofs"
+kind = "line"
+tags = ["block_g", "scaling", "setup"]
+title = "Preconditioner Setup Time vs. Free DoFs"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Preconditioner setup time (s)"
+xscale = "log"
+yscale = "log"
+reference_slopes = [1.0]
+slope_var = "N"
+facet_order = ["jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    prec_setup_total AS y,
+    'p=' || p AS series,
+    prec AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+  AND prec != 'none'
+  AND prec_setup_total > 0
+ORDER BY prec, p, num_free_dofs
+"""
+
+[[plots]]
+name = "G04_total_time_vs_h"
+kind = "line"
+tags = ["block_g", "scaling"]
+title = "Total Wall Time vs. Effective Mesh Size $h_{\\mathrm{eff}}$"
+xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
+ylabel = "Total wall time (s)"
+xscale = "log"
+yscale = "log"
+invert_x = true
+slope_var = "h"
+reference_slopes = [-2.0]
+facet_title_template = "Order $p = {value}$"
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    h_eff AS x,
+    total_time_sec AS y,
+    prec AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+ORDER BY p, prec, h_eff DESC
+"""
+
+[[plots]]
+name = "G05_total_time_vs_p_continuity"
+kind = "line"
+tags = ["block_g", "continuity"]
+title = "Total Wall Time vs. Polynomial Degree $p$ ($C^0$ vs. $C^{p-1}$)"
+xlabel = "Polynomial order ($p$)"
+ylabel = "Total wall time (s)"
+xscale = "linear"
+yscale = "log"
+xticks = "from_data"
+facet_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    p AS x,
+    total_time_sec AS y,
+    continuity AS series,
+    prec AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND rtol = 1e-10
+  AND ref_strategy IN ('k', 'p')
+  AND continuity IN ('C0', 'Cp-1')
+ORDER BY prec, continuity, p
+"""
+
+[[plots]]
+name = "G06_iterations_vs_p_continuity"
+kind = "line"
+tags = ["block_g", "continuity", "convergence"]
+title = "Kronecker-FD Iterations vs. Order $p$ ($C^0$ vs. $C^{p-1}$)"
+xlabel = "Polynomial order ($p$)"
+ylabel = "CG iterations"
+xscale = "linear"
+yscale = "log"
+xticks = "from_data"
+hollow_non_converged = true
+sql = """
+SELECT
+    p AS x,
+    iterations AS y,
+    continuity AS series,
+    mesh_name AS facet,
+    converged
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_dist')
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND rtol = 1e-10
+  AND ref_strategy IN ('k', 'p')
+  AND continuity IN ('C0', 'Cp-1')
+ORDER BY mesh_name, continuity, p
+"""
+
+[[plots]]
+name = "G07_iterations_vs_distortion"
+kind = "line"
+tags = ["block_g", "distortion", "convergence"]
+title = "Kronecker-FD Iterations vs. Mesh Distortion"
+xlabel = "Distortion parameter ($d$)"
+ylabel = "CG iterations"
+xscale = "linear"
+yscale = "linear"
+ylim = [0, "auto"]
+hollow_non_converged = true
+facet_title_template = "Refinement level $r = {value}$"
+sql = """
+SELECT
+    distortion AS x,
+    iterations AS y,
+    'p=' || p AS series,
+    ref_levels AS facet,
+    converged
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_d010', 'square_d025', 'square_d050')
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+  AND distortion IS NOT NULL
+ORDER BY ref_levels, p, distortion
+"""
+
+[[plots]]
+name = "G08_total_time_vs_distortion"
+kind = "line"
+tags = ["block_g", "distortion"]
+title = "Total Wall Time vs. Mesh Distortion ($r = 4$)"
+xlabel = "Distortion parameter ($d$)"
+ylabel = "Total wall time (s)"
+xscale = "linear"
+yscale = "log"
+facet_title_template = "Order $p = {value}$"
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    distortion AS x,
+    total_time_sec AS y,
+    prec AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_d010', 'square_d025', 'square_d050')
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+  AND distortion IS NOT NULL
+ORDER BY p, prec, distortion
+"""
+
+[[plots]]
+name = "G09_final_residual_vs_distortion"
+kind = "line"
+tags = ["block_g", "distortion", "convergence"]
+title = "Final Relative Residual vs. Mesh Distortion ($r = 4$)"
+xlabel = "Distortion parameter ($d$)"
+ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
+xscale = "linear"
+yscale = "log"
+facet_title_template = "Order $p = {value}$"
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    distortion AS x,
+    final_rel_residual AS y,
+    prec AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_d010', 'square_d025', 'square_d050')
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+  AND distortion IS NOT NULL
+  AND final_rel_residual > 0
+ORDER BY p, prec, distortion
+"""
+
+[[plots]]
+name = "G10_residual_convergence_distortion"
+kind = "line"
+tags = ["block_g", "distortion", "residuals"]
+title = "Kronecker-FD Residual Convergence Histories across Distortion ($r = 4$)"
+xlabel = "Iteration $k$"
+ylabel = "Relative residual $\\|r_k\\|/\\|r_0\\|$"
+xscale = "linear"
+yscale = "log"
+xticks = "integer"
+markevery = "auto"
+min_points = 1
+facet_title_template = "Order $p = {value}$"
+sql = """
+SELECT
+    res.iter AS x,
+    res.rel_residual AS y,
+    'd=' || r.distortion AS series,
+    r.p AS facet
+FROM runs_ok r
+JOIN residuals res ON res.run_id = r.run_id
+WHERE r.mesh_name IN ('square_affine', 'square_d010', 'square_d025', 'square_d050')
+  AND r.ref_levels = 4
+  AND r.assembly = 'legacy'
+  AND r.solver = 'cg'
+  AND r.prec = 'kronecker-fd'
+  AND r.ref_strategy = 'k'
+  AND r.continuity = 'Cp-1'
+  AND r.rtol = 1e-10
+  AND r.distortion IS NOT NULL
+  AND res.rel_residual > 0
+ORDER BY r.p, r.distortion, res.iter
+"""
+
+[[plots]]
+name = "G11_iterations_vs_tolerance"
+kind = "line"
+tags = ["block_g", "tolerance", "convergence"]
+title = "Krylov Iterations vs. Relative Tolerance ($p = 4, r = 4$)"
+xlabel = "Relative tolerance ($\\mathrm{rtol}$)"
+ylabel = "CG iterations"
+xscale = "log"
+yscale = "linear"
+invert_x = true
+ylim = [0, "auto"]
+hollow_non_converged = true
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    rtol AS x,
+    iterations AS y,
+    prec AS series,
+    mesh_name AS facet,
+    converged
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_dist')
+  AND p = 4
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+ORDER BY mesh_name, prec, rtol DESC
+"""
+
+[[plots]]
+name = "G12_final_residual_vs_tolerance"
+kind = "line"
+tags = ["block_g", "tolerance", "convergence"]
+title = "Final Relative Residual vs. Target Tolerance ($p = 4, r = 4$)"
+xlabel = "Target relative tolerance ($\\mathrm{rtol}$)"
+ylabel = "Achieved relative residual $\\|r_k\\|/\\|r_0\\|$"
+xscale = "log"
+yscale = "log"
+invert_x = true
+identity_line = true
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    rtol AS x,
+    final_rel_residual AS y,
+    prec AS series,
+    mesh_name AS facet
+FROM runs_ok
+WHERE mesh_name IN ('square_affine', 'square_dist')
+  AND p = 4
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND final_rel_residual > 0
+ORDER BY mesh_name, prec, rtol DESC
+"""
+
+[[plots]]
+name = "G13_total_time_vs_ref_strategy"
+kind = "bar"
+tags = ["block_g", "refinement"]
+title = "Total Wall Time by Refinement Strategy ($r = 4$)"
+xlabel = "Refinement strategy"
+ylabel = "Total wall time (s)"
+yscale = "log"
+x_order = ["h", "p", "k"]
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+facet_title_template = "Order $p = {value}$"
+show_failures = true
+sql = """
+SELECT
+    ref_strategy AS x,
+    COALESCE(total_sec, operator_assembly + COALESCE(prec_setup_total, 0.0) + solve) AS y,
+    prec AS series,
+    "order" AS facet,
+    status,
+    converged
+FROM runs
+WHERE mesh_name = 'square_affine'
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND rtol = 1e-10
+  AND ref_strategy IN ('h', 'p', 'k')
+ORDER BY "order", ref_strategy, prec
+"""
+
+[[plots]]
+name = "G14_iterations_vs_ref_strategy"
+kind = "bar"
+tags = ["block_g", "refinement", "convergence"]
+title = "CG Iterations by Refinement Strategy ($r = 4$)"
+xlabel = "Refinement strategy"
+ylabel = "CG iterations"
+yscale = "linear"
+ylim = [0, "auto"]
+x_order = ["h", "p", "k"]
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+show_failures = true
+sql = """
+SELECT
+    ref_strategy AS x,
+    iterations AS y,
+    prec AS series,
+    continuity AS facet,
+    status,
+    converged
+FROM runs
+WHERE mesh_name = 'square_affine'
+  AND (ref_strategy = 'h' OR "order" = 2)
+  AND ref_levels = 4
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND rtol = 1e-10
+  AND ref_strategy IN ('h', 'p', 'k')
+  AND continuity IS NOT NULL
+ORDER BY continuity, ref_strategy, prec
+"""
+
+# =============================================================================
+# Bonus Examples — Custom Styling, SQL Self-Join Speedup, Stacked, Booktabs Table
+# =============================================================================
+
+[[plots]]
+name = "laplace_2d_legacy_vs_kronecker_asm"
+kind = "line"
+tags = ["bonus", "assembly"]
+title = "2D Laplace Operator Assembly: Legacy vs. Kronecker"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Operator assembly time (s)"
+xscale = "log"
+yscale = "log"
+reference_slopes = [1.0]
+facet_title_template = "Order $p = {value}$"
+sql = """
+SELECT
+    num_free_dofs AS x,
+    operator_assembly AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+  AND assembly IN ('legacy', 'kronecker')
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[plots.series."legacy"]
+label = "Legacy SparseMatrix Assembly"
+color = "vermillion"
+linestyle = "--"
+marker = "s"
+linewidth = 2.0
+
+[plots.series."kronecker"]
+label = "Kronecker Matrix-Free Assembly"
+color = "blue"
+linestyle = "-"
+marker = "o"
+linewidth = 2.2
+
+[[plots]]
+name = "assembly_speedup_sql_join"
+kind = "line"
+tags = ["bonus", "assembly", "speedup"]
+title = "Kronecker Operator Assembly Speedup over Legacy"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Assembly speedup ($T_{\\mathrm{legacy}} / T_{\\mathrm{kronecker}}$)"
+xscale = "log"
+yscale = "linear"
+ylim = [0, "auto"]
+hlines = [{ val = 1.0, label = "1x break-even", color = "gray", linestyle = "--" }]
+sql = """
+SELECT
+    l.num_free_dofs AS x,
+    l.operator_assembly / k.operator_assembly AS y,
+    'p=' || l.p AS series
+FROM runs_ok l
+JOIN runs_ok k
+  ON l.mesh_name = k.mesh_name
+ AND l.p = k.p
+ AND l.ref_levels = k.ref_levels
+ AND l.solver = k.solver
+ AND l.prec = k.prec
+ AND l.ref_strategy = k.ref_strategy
+ AND l.continuity = k.continuity
+ AND l.rtol = k.rtol
+WHERE l.mesh_name = 'square_affine'
+  AND l.assembly = 'legacy'
+  AND k.assembly = 'kronecker'
+  AND l.prec = 'kronecker-fd'
+  AND l.ref_strategy = 'k'
+  AND l.continuity = 'Cp-1'
+  AND l.rtol = 1e-10
+  AND k.operator_assembly > 0
+ORDER BY l.p, l.num_free_dofs
+"""
+
+[[plots]]
+name = "timing_breakdown_stacked"
+kind = "stacked"
+tags = ["bonus", "breakdown"]
+title = "Wall-Time Stage Breakdown (Affine Square, $p = 4$)"
+xlabel = "Refinement level"
+ylabel = "Share of wall time (%)"
+normalize = true
+annotate_totals = true
+annotate_dofs = true
+stage_order = ["operator_assembly", "prec_univariate", "prec_eigendecomp", "prec_fd_construct", "prec_other_setup", "solve"]
+series_order = ["jacobi", "kronecker-fd"]
+sql = """
+WITH base AS (
+    SELECT *
+    FROM runs_ok
+    WHERE mesh_name = 'square_affine'
+      AND p = 4
+      AND assembly = 'legacy'
+      AND solver = 'cg'
+      AND ref_strategy = 'k'
+      AND continuity = 'Cp-1'
+      AND rtol = 1e-10
+      AND prec IN ('jacobi', 'kronecker-fd')
+)
+SELECT 'r=' || ref_levels AS x, prec AS series, 'operator_assembly' AS stage, operator_assembly AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, prec AS series, 'prec_univariate' AS stage, COALESCE(prec_univariate_assembly, 0.0) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, prec AS series, 'prec_eigendecomp' AS stage, COALESCE(prec_eigendecomp, 0.0) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, prec AS series, 'prec_fd_construct' AS stage, COALESCE(prec_fd_construct, 0.0) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, prec AS series, 'prec_other_setup' AS stage, COALESCE(prec_other_setup, 0.0) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, prec AS series, 'solve' AS stage, solve AS y, num_free_dofs AS dofs FROM base
+"""
+
+[plots.stage_labels]
+operator_assembly = { label = "Operator Assembly", color = "blue" }
+prec_univariate = { label = "1D Kronecker Factors", color = "sky" }
+prec_eigendecomp = { label = "1D Eigendecomp", color = "orange" }
+prec_fd_construct = { label = "FD Construction", color = "purple" }
+prec_other_setup = { label = "Other Prec Setup", color = "vermillion" }
+solve = { label = "Krylov Solve", color = "green" }
+
+[[plots]]
+name = "table_2d_summary"
+kind = "table"
+tags = ["bonus", "table"]
+title = "2D Affine Square Summary: Iterations and Total Time (k-refinement)"
+row_group_header = "Order"
+row_header = "Preconditioner"
+col_header_prefix = ""
+value_fmt = "iters_and_time"
+highlight_best = "min"
+write_markdown = true
+row_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    'p=' || "order" AS row_group,
+    prec AS row_key,
+    'r=' || ref_levels AS col_key,
+    iterations AS val,
+    COALESCE(total_sec, operator_assembly + COALESCE(prec_setup_total, 0.0) + solve) AS secondary_val,
+    status,
+    converged
+FROM runs
+WHERE mesh_name = 'square_affine'
+  AND assembly = 'legacy'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND continuity = 'Cp-1'
+  AND rtol = 1e-10
+ORDER BY "order", prec, ref_levels
+"""

@@ -26,6 +26,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(__linux__) || defined(__APPLE__)
@@ -116,13 +117,29 @@ class ResidualRecorder : public IterativeSolverMonitor
 public:
    std::vector<double> history;
 
-   void Reset() { history.clear(); }
+   void Reset()
+   {
+      history.clear();
+      last_it_ = -1;
+   }
 
-   void MonitorResidual(int /*it*/, real_t norm, const Vector &/*r*/,
+   void MonitorResidual(int it, real_t norm, const Vector &/*r*/,
                         bool /*final*/) override
    {
-      history.push_back(static_cast<double>(norm));
+      const double val = static_cast<double>(norm);
+      if (it == last_it_ && !history.empty())
+      {
+         history.back() = val;
+      }
+      else
+      {
+         history.push_back(val);
+         last_it_ = it;
+      }
    }
+
+private:
+   int last_it_ = -1;
 };
 
 double ElapsedSeconds(const Clock::time_point &start,
@@ -181,6 +198,7 @@ std::int64_t GetPeakRssKB()
 #endif
 }
 
+#ifdef MFEM_USE_LAPACK
 void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
                                   const FiniteElementSpace &fespace,
                                   const Array<int> &ess_tdof_list,
@@ -203,6 +221,7 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
 
    tensor_to_tdof = lex_to_mfem;
    full_sizes_1d.SetSize(dim);
+   int *fs_dst = full_sizes_1d.HostWrite();
 
    int prod_full = 1;
    for (int d = 0; d < dim; ++d)
@@ -214,7 +233,7 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
                   Md.Height() == nd && Md.Width() == nd,
                   "Invalid 1D Kronecker factor dimensions along axis "
                   << d << ".");
-      full_sizes_1d[d] = nd;
+      fs_dst[d] = nd;
       MFEM_VERIFY(prod_full <= full_size / nd,
                   "Product of 1D Kronecker sizes exceeds TrueVSize.");
       prod_full *= nd;
@@ -233,11 +252,12 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
       is_ess_tdof[static_cast<size_t>(tdof)] = 1;
    }
 
+   const int *fs_read = full_sizes_1d.HostRead();
    std::vector<std::vector<char>> is_free_1d(static_cast<size_t>(dim));
    for (int d = 0; d < dim; ++d)
    {
       is_free_1d[static_cast<size_t>(d)].assign(
-         static_cast<size_t>(full_sizes_1d[d]), 0);
+         static_cast<size_t>(fs_read[d]), 0);
    }
 
    std::vector<char> seen_tdof(static_cast<size_t>(full_size), 0);
@@ -257,7 +277,7 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
          int rem = t;
          for (int d = 0; d < dim; ++d)
          {
-            const int nd = full_sizes_1d[d];
+            const int nd = fs_read[d];
             const int idx_d = rem % nd;
             rem /= nd;
             is_free_1d[static_cast<size_t>(d)]
@@ -271,7 +291,7 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
    for (int d = 0; d < dim; ++d)
    {
       const size_t du = static_cast<size_t>(d);
-      const int nd = full_sizes_1d[d];
+      const int nd = fs_read[d];
       free_dofs_1d[du].DeleteAll();
       for (int i = 0; i < nd; ++i)
       {
@@ -324,6 +344,7 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
       }
    }
 }
+#endif
 
 std::string JsonEscapeString(const std::string &s)
 {
@@ -430,7 +451,7 @@ void WriteJsonReport(std::ostream &os,
 {
    os.imbue(std::locale::classic());
    os << "{\n";
-   os << "  \"schema_version\": \"1.0\",\n";
+   os << "  \"schema_version\": \"2.0\",\n";
    os << "  \"run_id\": " << JsonEscapeString(cfg.run_id) << ",\n";
    os << "  \"status\": \"ok\",\n";
 
@@ -444,8 +465,6 @@ void WriteJsonReport(std::ostream &os,
    os << "    \"order\": " << stats.order << ",\n";
    os << "    \"ref_levels\": " << cfg.ref_levels << ",\n";
    os << "    \"assembly\": " << JsonEscapeString(cfg.assembly) << ",\n";
-   os << "    \"wq_symmetrize\": false,\n";
-   os << "    \"wq_interior_pts\": 0,\n";
    os << "    \"solver\": " << JsonEscapeString(cfg.solver) << ",\n";
    os << "    \"prec\": " << JsonEscapeString(cfg.prec) << ",\n";
    os << "    \"rtol\": " << JsonFormatReal(static_cast<double>(cfg.rtol))
@@ -459,6 +478,8 @@ void WriteJsonReport(std::ostream &os,
    os << "    \"record_residuals\": "
       << JsonFormatBool(cfg.record_residuals) << "\n";
    os << "  },\n";
+
+   os << "  \"metadata\": {},\n";
 
    os << "  \"problem_stats\": {\n";
    os << "    \"dim\": " << stats.dim << ",\n";
@@ -482,12 +503,6 @@ void WriteJsonReport(std::ostream &os,
       << ",\n";
    os << "    \"operator_assembly\": "
       << JsonFormatReal(timings.operator_assembly) << ",\n";
-   os << "    \"op_wq_rules_1d\": " << JsonFormatReal(0.0) << ",\n";
-   os << "    \"op_wq_weights_1d\": " << JsonFormatReal(0.0) << ",\n";
-   os << "    \"op_wq_metric_eval\": " << JsonFormatReal(0.0) << ",\n";
-   os << "    \"op_wq_patch_assemble\": " << JsonFormatReal(0.0) << ",\n";
-   os << "    \"op_wq_symmetrize\": " << JsonFormatReal(0.0) << ",\n";
-   os << "    \"op_wq_bc_elim\": " << JsonFormatReal(0.0) << ",\n";
    os << "    \"rhs_assembly\": " << JsonFormatReal(timings.rhs_assembly)
       << ",\n";
    os << "    \"prec_setup_total\": "
@@ -503,7 +518,7 @@ void WriteJsonReport(std::ostream &os,
       << JsonFormatRealArray(timings.solve_repeats) << ",\n";
    os << "    \"solve_per_iter\": " << JsonFormatReal(timings.solve_per_iter)
       << ",\n";
-   os << "    \"total\": " << JsonFormatReal(timings.total) << "\n";
+   os << "    \"total_sec\": " << JsonFormatReal(timings.total) << "\n";
    os << "  },\n";
 
    os << "  \"convergence\": {\n";
@@ -535,6 +550,7 @@ void WriteJsonReport(std::ostream &os,
 
 void ValidateOptionsUpFront(const BenchmarkConfig &cfg)
 {
+   MFEM_VERIFY(!cfg.mesh.empty(), "--mesh must be a non-empty path.");
    MFEM_VERIFY(cfg.problem == "const-1",
                "Unsupported --problem '" << cfg.problem
                << "'. Supported value: const-1.");
@@ -542,6 +558,9 @@ void ValidateOptionsUpFront(const BenchmarkConfig &cfg)
                cfg.ref_strategy == "h",
                "Unsupported --ref-strategy '" << cfg.ref_strategy
                << "'. Expected k, p, or h.");
+   MFEM_VERIFY(cfg.requested_order == -1 || cfg.requested_order >= 1,
+               "--order must be -1 or >= 1 (got " << cfg.requested_order
+               << ").");
    MFEM_VERIFY(cfg.ref_levels >= 0,
                "--ref-levels must be >= 0 (got " << cfg.ref_levels << ").");
    MFEM_VERIFY(cfg.assembly == "legacy" || cfg.assembly == "kronecker",
@@ -555,6 +574,19 @@ void ValidateOptionsUpFront(const BenchmarkConfig &cfg)
                cfg.prec == "gs" || cfg.prec == "kronecker-fd",
                "Unsupported --prec '" << cfg.prec
                << "'. Expected none, jacobi, gs, or kronecker-fd.");
+   MFEM_VERIFY(!(cfg.assembly == "kronecker" &&
+                 (cfg.prec == "jacobi" || cfg.prec == "gs")),
+               "Preconditioner '" << cfg.prec
+               << "' requires an explicit SparseMatrix and is incompatible "
+               << "with --assembly kronecker.");
+   MFEM_VERIFY(std::isfinite(static_cast<double>(cfg.rtol)) &&
+               cfg.rtol >= real_t(0.0),
+               "--rtol must be finite and >= 0 (got " << cfg.rtol << ").");
+   MFEM_VERIFY(std::isfinite(static_cast<double>(cfg.atol)) &&
+               cfg.atol >= real_t(0.0),
+               "--atol must be finite and >= 0 (got " << cfg.atol << ").");
+   MFEM_VERIFY(cfg.rtol > real_t(0.0) || cfg.atol > real_t(0.0),
+               "At least one of --rtol or --atol must be strictly positive.");
    MFEM_VERIFY(cfg.max_iter > 0,
                "--max-iter must be > 0 (got " << cfg.max_iter << ").");
    MFEM_VERIFY(cfg.gmres_restart > 0,
@@ -613,7 +645,7 @@ int main(int argc, char *argv[])
                   "Run preconditioner stale-output and symmetry checks.");
    args.AddOption(&cfg.record_residuals, "-rec", "--record-residuals",
                   "-no-rec", "--no-record-residuals",
-                  "Record per-iteration residual norms on the final repeat.");
+                  "Record per-iteration residual norms in an untimed pass.");
    args.AddOption(&out_file_cstr, "-out", "--out-file",
                   "Destination path for the JSON benchmark report.");
    args.AddOption(&run_id_cstr, "-id", "--run-id",
@@ -662,7 +694,8 @@ int main(int argc, char *argv[])
    timings.mesh_load = ElapsedSeconds(t_mesh_start, t_mesh_end);
 
    const FiniteElementSpace *nodal_fes = mesh.GetNodalFESpace();
-   MFEM_VERIFY(mesh.NURBSExt() != nullptr && nodal_fes != nullptr &&
+   const NURBSExtension *mesh_nurbs = mesh.NURBSExt();
+   MFEM_VERIFY(mesh_nurbs != nullptr && nodal_fes != nullptr &&
                dynamic_cast<const NURBSFECollection *>(nodal_fes->FEColl()) !=
                nullptr,
                "Loaded mesh must possess a NURBS nodal finite element space.");
@@ -672,8 +705,26 @@ int main(int argc, char *argv[])
                mesh.bdr_attributes.Max() > 0,
                "Loaded mesh must define at least one boundary attribute.");
 
+   const int nkv = mesh_nurbs->GetNKV();
+   MFEM_VERIFY(nkv > 0, "NURBS mesh must define at least one knot vector.");
+   const int base_order = mesh_nurbs->GetKnotVector(0)->GetOrder();
+   for (int kv = 1; kv < nkv; ++kv)
+   {
+      MFEM_VERIFY(mesh_nurbs->GetKnotVector(kv)->GetOrder() == base_order,
+                  "Anisotropic NURBS base orders across knot vectors are not "
+                  "supported (kv 0 has order " << base_order << ", kv " << kv
+                  << " has order "
+                  << mesh_nurbs->GetKnotVector(kv)->GetOrder() << ").");
+   }
+   if (cfg.assembly == "kronecker" || cfg.prec == "kronecker-fd")
+   {
+      MFEM_VERIFY(mesh_nurbs->GetNP() == 1,
+                  "Kronecker assembly and kronecker-fd preconditioner require "
+                  "a single-patch NURBS mesh (got " << mesh_nurbs->GetNP()
+                  << " patches).");
+   }
+
    const int dim = mesh.Dimension();
-   const int base_order = nodal_fes->GetElementOrder(0);
    MFEM_VERIFY(cfg.requested_order == -1 || cfg.requested_order >= base_order,
                "Target --order (" << cfg.requested_order
                << ") cannot be less than mesh base order (" << base_order
@@ -739,11 +790,18 @@ int main(int argc, char *argv[])
 
    stats.dim = dim;
    stats.base_order = base_order;
-   stats.order = fespace.GetElementOrder(0);
+   const NURBSExtension *fes_nurbs = fespace.GetNURBSext();
+   MFEM_VERIFY(fes_nurbs != nullptr && fes_nurbs->GetNKV() > 0,
+               "FiniteElementSpace is missing a valid NURBSExtension.");
+   stats.order = fes_nurbs->GetKnotVector(0)->GetOrder();
    stats.num_elements = mesh.GetNE();
    stats.num_tdofs = fespace.GetTrueVSize();
    stats.num_ess_dofs = ess_tdof_list.Size();
    stats.num_free_dofs = stats.num_tdofs - stats.num_ess_dofs;
+   MFEM_VERIFY(stats.num_free_dofs > 0,
+               "Problem has 0 free DoFs (num_tdofs=" << stats.num_tdofs
+               << ", num_ess_dofs=" << stats.num_ess_dofs
+               << "). Increase --ref-levels or --order.");
 
    // Stage 4: Right-Hand-Side Assembly
    ConstantCoefficient one(real_t(1.0));
@@ -781,8 +839,17 @@ int main(int argc, char *argv[])
                       : 0;
 
    // Stage 6: Preconditioner Setup
-   // fd_solver is declared before prec so it outlives KroneckerPreconditioner.
+#ifdef MFEM_USE_LAPACK
+   // Keep all Kronecker-FD factor/index storage in outer scope so it strictly
+   // outlives fd_solver and prec even if either stores non-owning references.
+   Array<int> full_sizes_1d;
+   std::vector<Array<int>> free_dofs_1d;
+   Array<int> tensor_to_tdof;
+   std::vector<DenseMatrix> eigvecs;
+   std::vector<Vector> eigvals;
+   Array<int> id_lex2glob;
    std::unique_ptr<FastDiagonalizationSolver> fd_solver;
+#endif
    std::unique_ptr<Solver> prec;
 
    if (cfg.prec == "jacobi")
@@ -801,7 +868,8 @@ int main(int argc, char *argv[])
                   "Preconditioner 'gs' requires an explicit SparseMatrix "
                   "system operator.");
       const auto t_prec_start = Clock::now();
-      prec = std::make_unique<GSSmoother>(*A_sp);
+      // Explicit type = 0 (symmetric Gauss-Seidel) for CG / MINRES symmetry.
+      prec = std::make_unique<GSSmoother>(*A_sp, 0);
       const auto t_prec_end = Clock::now();
       timings.prec_setup_total = ElapsedSeconds(t_prec_start, t_prec_end);
    }
@@ -817,9 +885,6 @@ int main(int argc, char *argv[])
       std::unique_ptr<BilinearForm> a_kron_prec;
       std::vector<DenseMatrix> K_free;
       std::vector<DenseMatrix> M_free;
-      Array<int> full_sizes_1d;
-      std::vector<Array<int>> free_dofs_1d;
-      Array<int> tensor_to_tdof;
 
       const auto t_uni_start = Clock::now();
       const KroneckerBilinearFormExtension *kext = nullptr;
@@ -849,15 +914,16 @@ int main(int argc, char *argv[])
 
       stats.full_sizes_1d.resize(static_cast<size_t>(dim));
       stats.free_sizes_1d.resize(static_cast<size_t>(dim));
+      const int *fs_ptr = full_sizes_1d.HostRead();
       for (int d = 0; d < dim; ++d)
       {
          const size_t du = static_cast<size_t>(d);
-         stats.full_sizes_1d[du] = full_sizes_1d[d];
+         stats.full_sizes_1d[du] = fs_ptr[d];
          stats.free_sizes_1d[du] = K_free[du].Height();
       }
 
-      std::vector<DenseMatrix> eigvecs(static_cast<size_t>(dim));
-      std::vector<Vector> eigvals(static_cast<size_t>(dim));
+      eigvecs.resize(static_cast<size_t>(dim));
+      eigvals.resize(static_cast<size_t>(dim));
       const auto t_eig_start = Clock::now();
       for (int d = 0; d < dim; ++d)
       {
@@ -870,14 +936,33 @@ int main(int argc, char *argv[])
       const auto t_eig_end = Clock::now();
       timings.prec_eigendecomp = ElapsedSeconds(t_eig_start, t_eig_end);
 
+      for (int d = 0; d < dim; ++d)
+      {
+         const size_t du = static_cast<size_t>(d);
+         const int n_d = K_free[du].Height();
+         MFEM_VERIFY(eigvals[du].Size() == n_d &&
+                     eigvecs[du].Height() == n_d &&
+                     eigvecs[du].Width() == n_d,
+                     "Invalid eigensystem dimensions along axis " << d << ".");
+         const real_t *ev_ptr = eigvals[du].HostRead();
+         for (int i = 0; i < n_d; ++i)
+         {
+            MFEM_VERIFY(std::isfinite(static_cast<double>(ev_ptr[i])) &&
+                        ev_ptr[i] > real_t(0.0),
+                        "Non-positive or non-finite 1D eigenvalue ("
+                        << ev_ptr[i] << ") along axis " << d << ".");
+         }
+      }
+
       const auto t_fd_start = Clock::now();
       const int nx = eigvecs[0].Height();
       const int ny = eigvecs[1].Height();
       const int n_free = nx * ny;
-      Array<int> id_lex2glob(n_free);
+      id_lex2glob.SetSize(n_free);
+      int *id_ptr = id_lex2glob.HostWrite();
       for (int i = 0; i < n_free; ++i)
       {
-         id_lex2glob[i] = i;
+         id_ptr[i] = i;
       }
       fd_solver = std::make_unique<FastDiagonalizationSolver>(
                      eigvecs[0], eigvals[0], eigvecs[1], eigvals[1],
@@ -894,8 +979,7 @@ int main(int argc, char *argv[])
 #endif
    }
 
-   // Stage 7: Krylov Solve and Timing Repetitions
-   // recorder is declared before solver so it outlives the solver reference.
+   // Stage 7: Krylov Solve and Timing Repetitions (strictly monitor-free)
    ResidualRecorder recorder;
    std::unique_ptr<IterativeSolver> solver;
    if (cfg.solver == "cg")
@@ -928,19 +1012,12 @@ int main(int argc, char *argv[])
    for (int rep = 0; rep < cfg.repeats; ++rep)
    {
       X = X_init;
-      if (cfg.record_residuals && rep == cfg.repeats - 1)
-      {
-         recorder.Reset();
-         solver->SetMonitor(recorder);
-      }
       const auto t_solve_start = Clock::now();
       solver->Mult(B, X);
       const auto t_solve_end = Clock::now();
       timings.solve_repeats.push_back(
          ElapsedSeconds(t_solve_start, t_solve_end));
    }
-
-   a.RecoverFEMSolution(X, b, x);
 
    conv.converged = (solver->GetConverged() != 0);
    conv.iterations = solver->GetNumIterations();
@@ -952,10 +1029,8 @@ int main(int argc, char *argv[])
          std::pow(conv.final_norm / conv.initial_norm,
                   1.0 / static_cast<double>(conv.iterations));
    }
-   if (cfg.record_residuals)
-   {
-      conv.residual_history = recorder.history;
-   }
+
+   a.RecoverFEMSolution(X, b, x);
 
    timings.solve = ComputeMedian(timings.solve_repeats);
    timings.solve_per_iter = (conv.iterations > 0)
@@ -970,14 +1045,29 @@ int main(int argc, char *argv[])
                    + timings.prec_setup_total
                    + timings.solve;
 
-   // Stage 8: System Memory Capture (prior to optional verification)
+   // Stage 8: System Memory Capture (prior to untimed residual / verification)
    const std::int64_t peak_rss_kb = GetPeakRssKB();
+
+   // Separate untimed residual-recording pass so monitor overhead never skews
+   // benchmark solve timings.
+   if (cfg.record_residuals)
+   {
+      Vector X_mon(X_init);
+      recorder.Reset();
+      solver->SetPrintLevel(-1);
+      solver->SetMonitor(recorder);
+      solver->Mult(B, X_mon);
+      conv.residual_history = recorder.history;
+   }
 
    // Optional Preconditioner Verification (excluded from all pipeline timings)
    if (cfg.verify && prec != nullptr)
    {
       const int n_in = prec->Width();
       const int n_out = prec->Height();
+      MFEM_VERIFY(n_in == n_out && n_in > 0,
+                  "Preconditioner must be square and non-empty (got "
+                  << n_out << "x" << n_in << ").");
 
       Vector u(n_in);
       u.Randomize(3);
@@ -987,6 +1077,10 @@ int main(int argc, char *argv[])
       Vector pu(n_out);
       pu = real_t(0.0);
       prec->Mult(u, pu);
+      const double pu_norm = static_cast<double>(pu.Norml2());
+      MFEM_VERIFY(std::isfinite(pu_norm) && pu_norm > 0.0,
+                  "Verification failed: preconditioner returned zero or "
+                  "non-finite output on non-zero random input.");
 
       Vector pu_dirty(n_out);
       pu_dirty = real_t(1e6);
@@ -994,15 +1088,22 @@ int main(int argc, char *argv[])
 
       Vector diff(pu_dirty);
       diff -= pu;
-      verif.prec_stale_y_err = static_cast<double>(diff.Norml2());
+      verif.prec_stale_y_err = static_cast<double>(diff.Norml2()) / pu_norm;
 
       Vector pv(n_out);
       pv = real_t(0.0);
       prec->Mult(v, pv);
 
+      const double u_norm = static_cast<double>(u.Norml2());
+      const double v_norm = static_cast<double>(v.Norml2());
+      const double pv_norm = static_cast<double>(pv.Norml2());
+      const double sym_scale = std::max(pu_norm * v_norm, u_norm * pv_norm);
+      MFEM_VERIFY(std::isfinite(sym_scale) && sym_scale > 0.0,
+                  "Verification failed: degenerate symmetry norm scale.");
+
       const double pu_dot_v = static_cast<double>(InnerProduct(pu, v));
       const double u_dot_pv = static_cast<double>(InnerProduct(u, pv));
-      verif.prec_sym_err = std::abs(pu_dot_v - u_dot_pv);
+      verif.prec_sym_err = std::abs(pu_dot_v - u_dot_pv) / sym_scale;
       verif.executed = true;
 
       if (!cfg.quiet)
