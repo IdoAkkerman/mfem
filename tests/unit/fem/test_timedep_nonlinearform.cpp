@@ -520,12 +520,14 @@ public:
    }
 };
 
-/// Gradient error with domain and interior face terms.
-real_t SerialFaceGradientError(FiniteElementSpace &fes)
+/** Gradient error with domain and interior face terms, or boundary face
+    terms if @a boundary is true. */
+real_t SerialFaceGradientError(FiniteElementSpace &fes, bool boundary = false)
 {
    TimeDepNonlinearForm form(&fes);
    form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
-   form.AddTimeDepInteriorFaceIntegrator(new FaceRateIntegrator);
+   if (boundary) { form.AddBdrFaceIntegrator(new FaceRateIntegrator); }
+   else { form.AddTimeDepInteriorFaceIntegrator(new FaceRateIntegrator); }
 
    const int n = fes.GetTrueVSize();
    form.SetTimeAndStep(0.0, dt);
@@ -554,6 +556,59 @@ real_t SerialBlockFaceGradientError(FiniteElementSpace &fes_u,
    GradientAndFD(form, k, v, Jv, fd);
    Jv -= fd;
    return Jv.Norml2()/fd.Norml2();
+}
+
+/** Boundary face terms with constant state u and rate k: FaceRateIntegrator
+    on all boundary faces sums to 4 g (the four unit sides), restricted to
+    boundary attribute 2 it sums to g, with g = FaceRateIntegrator::Density.
+    @a sum reduces a true-dof vector (globally in parallel). */
+template <typename FormT, typename FesT, typename SumT>
+void CheckBdrFaces(FesT &fes, SumT sum)
+{
+   Array<int> bdr_marker({0, 1, 0, 0});
+   FormT form(&fes), form_m(&fes);
+   form.AddBdrFaceIntegrator(new FaceRateIntegrator);
+   form_m.AddTimeDepBdrFaceIntegrator(new FaceRateIntegrator, bdr_marker);
+
+   const int n = fes.GetTrueVSize();
+   const real_t c0 = 0.3, k0 = -0.7;
+   const real_t g = FaceRateIntegrator::Density(c0 + dt*k0, k0);
+   Vector x0(n), k(n), r(n);
+   x0 = c0;
+   k = k0;
+   for (FormT *f : {&form, &form_m})
+   {
+      f->SetTimeAndStep(0.0, dt);
+      f->SetInitialSolution(x0);
+   }
+   form.Mult(k, r);
+   REQUIRE(sum(r) == MFEM_Approx(4.0*g));
+   form_m.Mult(k, r);
+   REQUIRE(sum(r) == MFEM_Approx(g));
+}
+
+/** BlockRateNonlinearIntegrator as a boundary integrator with constant states
+    u, v and rates ku, kv: the two blocks of the residual sum to
+    4 ((1 + v^2) ku + ku^3) and 4 ((1 + u^2) kv + ku kv). */
+template <typename FormT, typename FesT, typename SumT>
+void CheckBlockBdr(Array<FesT *> &fes, SumT sum)
+{
+   FormT form(fes);
+   form.AddTimeDepBoundaryIntegrator(new BlockRateNonlinearIntegrator);
+
+   const real_t cu = 0.3, cv = -0.2, ku = -0.7, kv = 0.4;
+   const real_t u = cu + dt*ku, v = cv + dt*kv;
+   BlockVector x0(form.GetBlockTrueOffsets()), k(form.GetBlockTrueOffsets());
+   BlockVector r(form.GetBlockTrueOffsets());
+   x0.GetBlock(0) = cu;
+   x0.GetBlock(1) = cv;
+   k.GetBlock(0) = ku;
+   k.GetBlock(1) = kv;
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+   form.Mult(k, r);
+   REQUIRE(sum(r.GetBlock(0)) == MFEM_Approx(4.0*((1.0 + v*v)*ku + ku*ku*ku)));
+   REQUIRE(sum(r.GetBlock(1)) == MFEM_Approx(4.0*((1.0 + u*u)*kv + ku*kv)));
 }
 
 } // namespace timedep_nonlinearform
@@ -663,6 +718,32 @@ TEST_CASE("TimeDepNonlinearForm interior face gradient", "[TimeDepNLForm]")
       L2_FECollection fec_u(2, 2), fec_v(1, 2);
       FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
       REQUIRE(SerialBlockFaceGradientError(fes_u, fes_v) < tol);
+   }
+}
+
+TEST_CASE("TimeDepNonlinearForm boundary faces", "[TimeDepNLForm]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+   H1_FECollection fec(2, 2);
+   FiniteElementSpace fes(&mesh, &fec);
+   auto sum = [](const Vector &r) { return r.Sum(); };
+
+   SECTION("Residual")
+   {
+      CheckBdrFaces<TimeDepNonlinearForm>(fes, sum);
+   }
+
+   SECTION("Gradient")
+   {
+      REQUIRE(SerialFaceGradientError(fes, true) < 1e-6);
+   }
+
+   SECTION("Block boundary integrator")
+   {
+      H1_FECollection fec_v(1, 2);
+      FiniteElementSpace fes_v(&mesh, &fec_v);
+      Array<FiniteElementSpace *> spaces({&fes, &fes_v});
+      CheckBlockBdr<BlockTimeDepNonlinearForm>(spaces, sum);
    }
 }
 
@@ -840,6 +921,21 @@ TEST_CASE("ParTimeDepNonlinearForm attribute markers",
    H1_FECollection fec(2, 2);
    ParFiniteElementSpace pfes(&pmesh, &fec);
    CheckMarkers<ParTimeDepNonlinearForm>(pfes, ParSum);
+}
+
+TEST_CASE("ParTimeDepNonlinearForm boundary faces",
+          "[TimeDepNLForm][Parallel]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   H1_FECollection fec(2, 2), fec_v(1, 2);
+   ParFiniteElementSpace pfes(&pmesh, &fec), pfes_v(&pmesh, &fec_v);
+
+   CheckBdrFaces<ParTimeDepNonlinearForm>(pfes, ParSum);
+
+   Array<ParFiniteElementSpace *> spaces({&pfes, &pfes_v});
+   CheckBlockBdr<ParBlockTimeDepNonlinearForm>(spaces, ParSum);
 }
 
 #endif // MFEM_USE_MPI

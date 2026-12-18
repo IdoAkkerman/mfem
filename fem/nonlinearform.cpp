@@ -1975,7 +1975,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       Array<int> bdr_attr_marker(mesh->bdr_attributes.Size() ?
                                  mesh->bdr_attributes.Max() : 0);
       bdr_attr_marker = 0;
-      for (int k = 0; k < bfnfi.Size(); k++)
+      for (int k = 0; k < tbfnfi.Size(); k++)
       {
          if (tbfnfi_marker[k] == NULL)
          {
@@ -2206,7 +2206,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
       Array<int> bdr_attr_marker(mesh->bdr_attributes.Size() ?
                                  mesh->bdr_attributes.Max() : 0);
       bdr_attr_marker = 0;
-      for (int k = 0; k < bfnfi.Size(); k++)
+      for (int k = 0; k < tbfnfi.Size(); k++)
       {
          if (tbfnfi_marker[k] == NULL)
          {
@@ -2239,7 +2239,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
             // but we can't dereference a NULL pointer, and we don't want to
             // actually make a fake element.
             fe2 = fe1;
-            for (int k = 0; k < bfnfi.Size(); k++)
+            for (int k = 0; k < tbfnfi.Size(); k++)
             {
                if (tbfnfi_marker[k] &&
                    (*tbfnfi_marker[k])[bdr_attr-1] == 0) { continue; }
@@ -2610,7 +2610,7 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
       Array<int> bdr_attr_marker(mesh->bdr_attributes.Size() ?
                                  mesh->bdr_attributes.Max() : 0);
       bdr_attr_marker = 0;
-      for (int k = 0; k < bnfi.Size(); k++)
+      for (int k = 0; k < tbnfi.Size(); k++)
       {
          if (tbnfi_marker[k] == NULL)
          {
