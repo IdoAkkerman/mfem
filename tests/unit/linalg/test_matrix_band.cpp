@@ -194,3 +194,111 @@ TEST_CASE("Approximate inverse of BandMatrix", "[BandMatrix]")
       }
    }
 }
+
+namespace
+{
+
+DenseMatrix RandomDenseMatrix(int h, int w, int seed)
+{
+   DenseMatrix A(h, w);
+   Vector v(A.HostWrite(), h*w);
+   v.Randomize(seed);
+   v -= 0.5;
+   return A;
+}
+
+BandMatrix RandomBandMatrix(int h, int w, int bw, int seed)
+{
+   const DenseMatrix R = RandomDenseMatrix(h, w, seed);
+   BandMatrix B(h, w, bw);
+   for (int i = 0; i < h; i++)
+   {
+      for (int j = std::max(0, i - bw); j <= std::min(w - 1, i + bw); j++)
+      {
+         B.Elem(i, j) = R(i, j);
+      }
+   }
+   return B;
+}
+
+// Max norm of a - ref, relative to the max norm of ref.
+real_t RelativeError(DenseMatrix &a, const DenseMatrix &ref)
+{
+   a.HostReadWrite();
+   a -= ref;
+   return a.MaxMaxNorm() / ref.MaxMaxNorm();
+}
+
+} // namespace
+
+TEST_CASE("BandMatrix products", "[BandMatrix][GPU]")
+{
+   const real_t tol = 1e3 * std::numeric_limits<real_t>::epsilon();
+
+   // Rectangular band matrices, and dense matrices of matching sizes.
+   const BandMatrix B = RandomBandMatrix(7, 5, 2, 1);  // m x n
+   const BandMatrix C = RandomBandMatrix(5, 6, 1, 2);  // n x p, for B C
+   const BandMatrix E = RandomBandMatrix(4, 5, 1, 3);  // p x n, for B E^T
+   const BandMatrix F = RandomBandMatrix(7, 3, 1, 4);  // m x p, for B^T F
+   const DenseMatrix D_nk = RandomDenseMatrix(5, 3, 5);
+   const DenseMatrix D_km = RandomDenseMatrix(3, 7, 6);
+   const DenseMatrix D_kn = RandomDenseMatrix(3, 5, 7);
+   const DenseMatrix D_mk = RandomDenseMatrix(7, 3, 8);
+   const DenseMatrix Bd = B.ToDenseMatrix(), Cd = C.ToDenseMatrix();
+   const DenseMatrix Ed = E.ToDenseMatrix(), Fd = F.ToDenseMatrix();
+
+   // Each check computes the dense reference first, because the band product
+   // may move the data of its arguments to the device.
+   auto check = [&](int h, int w, auto ref_product, auto band_product)
+   {
+      DenseMatrix ref(h, w), a(h, w);
+      ref_product(ref);
+      band_product(a);
+      REQUIRE(RelativeError(a, ref) <= tol);
+   };
+
+   SECTION("Mult")
+   {
+      check(7, 3, [&](DenseMatrix &r) { Mult(Bd, D_nk, r); },
+      [&](DenseMatrix &a) { Mult(B, D_nk, a); });
+      check(3, 5, [&](DenseMatrix &r) { Mult(D_km, Bd, r); },
+      [&](DenseMatrix &a) { Mult(D_km, B, a); });
+      check(7, 6, [&](DenseMatrix &r) { Mult(Bd, Cd, r); },
+      [&](DenseMatrix &a) { Mult(B, C, a); });
+   }
+
+   SECTION("MultABt")
+   {
+      check(7, 3, [&](DenseMatrix &r) { MultABt(Bd, D_kn, r); },
+      [&](DenseMatrix &a) { MultABt(B, D_kn, a); });
+      check(3, 7, [&](DenseMatrix &r) { MultABt(D_kn, Bd, r); },
+      [&](DenseMatrix &a) { MultABt(D_kn, B, a); });
+      check(7, 4, [&](DenseMatrix &r) { MultABt(Bd, Ed, r); },
+      [&](DenseMatrix &a) { MultABt(B, E, a); });
+   }
+
+   SECTION("MultAtB")
+   {
+      check(5, 3, [&](DenseMatrix &r) { MultAtB(Bd, D_mk, r); },
+      [&](DenseMatrix &a) { MultAtB(B, D_mk, a); });
+      check(3, 5, [&](DenseMatrix &r) { MultAtB(D_mk, Bd, r); },
+      [&](DenseMatrix &a) { MultAtB(D_mk, B, a); });
+      check(5, 3, [&](DenseMatrix &r) { MultAtB(Bd, Fd, r); },
+      [&](DenseMatrix &a) { MultAtB(B, F, a); });
+   }
+
+   SECTION("Mult and MultTranspose with vectors")
+   {
+      Vector x(5), y(7), y_ref(7), z(7), w(5), w_ref(5);
+      x.Randomize(9);
+      z.Randomize(10);
+      Bd.Mult(x, y_ref);
+      Bd.MultTranspose(z, w_ref);
+      B.Mult(x, y);
+      B.MultTranspose(z, w);
+      y -= y_ref;
+      w -= w_ref;
+      REQUIRE(y.Normlinf() <= tol * y_ref.Normlinf());
+      REQUIRE(w.Normlinf() <= tol * w_ref.Normlinf());
+   }
+}

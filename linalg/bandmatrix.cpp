@@ -292,8 +292,14 @@ void BandMatrix::Mult(const Vector &x, Vector &y) const
 {
    MFEM_ASSERT(height == y.Size() && width == x.Size(),
                "incompatible dimensions");
+   TensorMult(1, 1, x, y);
+}
 
-   Mult(x.HostRead(), y.HostWrite());
+void BandMatrix::MultTranspose(const Vector &x, Vector &y) const
+{
+   MFEM_ASSERT(width == y.Size() && height == x.Size(),
+               "incompatible dimensions");
+   TensorMultTranspose(1, 1, x, y);
 }
 
 // Host version of BandMatrix::TensorMult (or TensorMultTranspose): Y(i,p,o) =
@@ -502,6 +508,7 @@ void BandMatrix::Invert(real_t tol, int bw)
 
 DenseMatrix BandMatrix::ToDenseMatrix() const
 {
+   HostRead(); // Elem() reads the data on the host
    DenseMatrix dm(height, width);
    for (int j = 0; j < width; j++)
    {
@@ -565,49 +572,83 @@ void BandMatrix::Print(std::ostream &os, int width_) const
    os.flags(old_flags);
 }
 
+// Apply the band matrix B (or B^T if transpose) to the tensor X(I, n, O)
+// stored in the DenseMatrix x, giving the tensor stored in y. A column-major
+// DenseMatrix of size I x n is such a tensor with O = 1, and one of size n x O
+// is such a tensor with I = 1.
+static void BandTensorMult(const BandMatrix &B, bool transpose, int I, int O,
+                           const DenseMatrix &x, DenseMatrix &y)
+{
+   Vector xv, yv; // the entries of x and y, without copying
+   xv.NewMemoryAndSize(x.GetMemory(), x.Height()*x.Width(), false);
+   yv.NewMemoryAndSize(y.GetMemory(), y.Height()*y.Width(), false);
+   if (transpose) { B.TensorMultTranspose(I, O, xv, yv); }
+   else { B.TensorMult(I, O, xv, yv); }
+   // yv may have been written on the device: tell the memory of y about it.
+   yv.GetMemory().SyncAlias(y.GetMemory(), yv.Size());
+}
+
 void Mult(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a)
 {
-   Mult(b.ToDenseMatrix(),c,a);
+   MFEM_ASSERT(a.Height() == b.Height() && a.Width() == c.Width() &&
+               b.Width() == c.Height(), "incompatible dimensions");
+   // a(m, o) = sum_n b(m, n) c(n, o)
+   BandTensorMult(b, false, 1, c.Width(), c, a);
 }
 
 void Mult(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a)
 {
-   Mult(b,c.ToDenseMatrix(),a);
+   MFEM_ASSERT(a.Height() == b.Height() && a.Width() == c.Width() &&
+               b.Width() == c.Height(), "incompatible dimensions");
+   // a(i, m) = sum_n b(i, n) c(n, m)
+   BandTensorMult(c, true, b.Height(), 1, b, a);
 }
 
 void Mult(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
 {
-   Mult(b.ToDenseMatrix(),c.ToDenseMatrix(),a);
+   Mult(b, c.ToDenseMatrix(), a);
 }
 
-void MultAtB(const BandMatrix &a, const DenseMatrix &b, DenseMatrix &AtB)
+void MultABt(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a)
 {
-   MultAtB(a.ToDenseMatrix(), b, AtB);
+   DenseMatrix ct;
+   c.HostRead();
+   ct.Transpose(c);
+   Mult(b, ct, a);
 }
 
-void MultAtB(const DenseMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultABt(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a)
 {
-   MultAtB(a, b.ToDenseMatrix(), AtB);
+   MFEM_ASSERT(a.Height() == b.Height() && a.Width() == c.Height() &&
+               b.Width() == c.Width(), "incompatible dimensions");
+   // a(i, m) = sum_n b(i, n) c(m, n)
+   BandTensorMult(c, false, b.Height(), 1, b, a);
 }
 
-void MultAtB(const BandMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultABt(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
 {
-   MultAtB(a.ToDenseMatrix(), b.ToDenseMatrix(), AtB);
+   MultABt(b.ToDenseMatrix(), c, a);
 }
 
-void MultABt(const BandMatrix &a, const DenseMatrix &b, DenseMatrix &AtB)
+void MultAtB(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a)
 {
-   MultABt(a.ToDenseMatrix(), b, AtB);
+   MFEM_ASSERT(a.Height() == b.Width() && a.Width() == c.Width() &&
+               b.Height() == c.Height(), "incompatible dimensions");
+   // a(n, o) = sum_m b(m, n) c(m, o)
+   BandTensorMult(b, true, 1, c.Width(), c, a);
 }
 
-void MultABt(const DenseMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultAtB(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a)
 {
-   MultABt(a, b.ToDenseMatrix(), AtB);
+   DenseMatrix bt;
+   b.HostRead();
+   bt.Transpose(b);
+   Mult(bt, c, a);
 }
 
-void MultABt(const BandMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultAtB(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
 {
-   MultABt(a.ToDenseMatrix(), b.ToDenseMatrix(), AtB);
+   MultAtB(b, c.ToDenseMatrix(), a);
 }
 
 /// C = A + beta*B

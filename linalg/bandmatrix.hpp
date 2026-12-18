@@ -189,7 +189,12 @@ public:
    void Mult(const Vector &x, real_t *y) const;
 
    /// Matrix vector multiplication.
+   /** Runs on the device when it is enabled, see TensorMult(). */
    void Mult(const Vector &x, Vector &y) const override;
+
+   /// Multiply a vector with the transpose matrix.
+   /** Runs on the device when it is enabled, see TensorMultTranspose(). */
+   void MultTranspose(const Vector &x, Vector &y) const override;
 
    /// Apply the matrix along the middle index of a 3-index tensor.
    /** See Matrix::TensorMult(). Only the entries in the band are used. Runs
@@ -250,16 +255,34 @@ public:
 
 };
 
-/// Matrix matrix multiplication.  A = B * C.
+/** @name Products of band and dense matrices
+
+    The result @a a must have the correct size. Only the entries in the band
+    are used. The products with one BandMatrix and one DenseMatrix use
+    BandMatrix::TensorMult(), so they run on the device when it is enabled;
+    with two BandMatrix factors, one of them is first converted to a
+    DenseMatrix. */
+///@{
+/// Matrix matrix multiplication: a = b c.
 void Mult(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a);
+/// Matrix matrix multiplication: a = b c.
 void Mult(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a);
+/// Matrix matrix multiplication: a = b c.
 void Mult(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a);
+/// Matrix matrix multiplication: a = b c^T.
 void MultABt(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a);
+/// Matrix matrix multiplication: a = b c^T.
 void MultABt(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a);
+/// Matrix matrix multiplication: a = b c^T.
 void MultABt(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a);
+/// Matrix matrix multiplication: a = b^T c.
 void MultAtB(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a);
+/// Matrix matrix multiplication: a = b^T c.
 void MultAtB(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a);
+/// Matrix matrix multiplication: a = b^T c.
 void MultAtB(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a);
+///@}
+
 /// C = A + beta*B
 void Add(const DenseMatrix &A, const BandMatrix &B,
          real_t alpha, DenseMatrix &C);
