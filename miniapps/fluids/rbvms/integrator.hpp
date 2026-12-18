@@ -45,7 +45,7 @@ private:
 
    /// Shape function data
    Vector sh_u, ushg_u, sh_p, dupdu;
-   DenseMatrix shg_u, shh_u, shg_p, grad_u, hess_u;
+   DenseMatrix shg_u, shg_uT, shh_u, shg_p, grad_u, hess_u;
 
    /// Compute RBVMS stabilisation parameters
    void GetTau(real_t &tau_m, real_t &tau_c, real_t &cfl2,
@@ -55,6 +55,7 @@ private:
    real_t cfl = 0;
 
    DenseMatrix *mat_wp1, *mat_qu1, *mat_up, *mat_uu;
+   DenseMatrix mat_wu1;
 
 public:
    /// Constructor
@@ -111,6 +112,7 @@ private:
 
    // Physical parameters
    Coefficient &c_rho;
+   VectorCoefficient *c_traction = nullptr;
 
    /// Numerical parameters
    DenseMatrix Gij;
@@ -135,9 +137,10 @@ private:
 
 public:
    /// Constructor
-   OutflowIntegrator(Coefficient &rho_)
-      : c_rho(rho_) {};
-
+   /// Object does not own @a traction
+   OutflowIntegrator(Coefficient &rho_,
+                     VectorCoefficient *traction = nullptr)
+      : c_rho(rho_), c_traction(traction) {};
 
    /// Set the time @a t
    void SetTime(const real_t &t) override
@@ -173,7 +176,7 @@ private:
    // Physical parameters
    Coefficient &c_rho;
    Coefficient &c_mu;
-   VectorCoefficient &c_sol;
+   VectorCoefficient *c_sol = nullptr;
 
    /// Numerical parameters
    DenseMatrix Gij;
@@ -204,9 +207,10 @@ private:
 
 public:
    /// Constructor
+   /// Object does not own @a sol
    WeakBCIntegrator(Coefficient &rho_,
                     Coefficient &mu_,
-                    VectorCoefficient &sol_)
+                    VectorCoefficient *sol_ = nullptr)
       : c_rho(rho_), c_mu(mu_), c_sol(sol_) {};
 
    /// Set the time @a d
@@ -214,7 +218,7 @@ public:
    {
       c_rho.SetTime(t);
       c_mu.SetTime(t);
-      c_sol.SetTime(t);
+      c_sol->SetTime(t);
    };
 
    /// Assemble the outflow boundary residual vectors
