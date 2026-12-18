@@ -29,8 +29,9 @@ private:
    Array<real_t> data;
    int bandwidth, stride;
    real_t zero = -0.0;
+   mutable int solve_cnt = 0;
 
-   /// Replaces the given DenseMatrix @ dm with the inverse
+   /// Compute the inverse and places it in DenseMatrix @ dm
    void Inverse(DenseMatrix &dm);
 
 public:
@@ -50,12 +51,10 @@ public:
        If @a bw is specified this bandwidth is used.*/
    explicit BandMatrix(const DenseMatrix &dm, int bw = -1);
 
-   /// Creates a BandMartix from a given BandMartix.
-   /** If @a bw is not specified (or negative) then the bandwidth is determined.
-       If @a bw is specified this bandwidth is used.*/
-   explicit BandMatrix(const BandMatrix &bm,
-                       int bw);   /// Copy constructor: default
+   /// Creates a BandMartix with bandwidth @a bw from a given BandMartix.
+   explicit BandMatrix(const BandMatrix &bm, int bw);
 
+   /// Copy constructor: default
    BandMatrix(const BandMatrix &) = default;
 
    /// Move constructor: default
@@ -64,7 +63,7 @@ public:
    /// Copy assignment (deep copy).
    BandMatrix &operator=(const BandMatrix &) = default;
 
-   /// Move assignment.
+   /// Move assignment
    BandMatrix &operator=(BandMatrix &&) = default;
 
    /// Construct a BandMatrix using an existing data array.
@@ -87,9 +86,12 @@ public:
    }
 
    /// Creates a band matrix from a given DenseMartix.
-   /** If @a bw is not specified (or negative) then the bandwidth is determined.
-       If @a bw is specified this bandwidth is used.*/
-   void Reset(const DenseMatrix &dm, int bw = -1);
+   /** The band width is determined using @a tol as tolerance.*/
+   void Reset(const DenseMatrix &dm, real_t tol = 0.0);
+
+   /// Creates a band matrix from a given DenseMartix.
+   /** @a bw is the specified bandwidth.*/
+   void Reset(const DenseMatrix &dm, int bw);
 
    /// Change the data array and the size of the BandMatrix.
    /** The BandMatrix does not assume ownership of the data array,
@@ -192,46 +194,70 @@ public:
    void Mult(const Vector &x, Vector &y) const override;
 
    /// Matrix vector multiplication with the inverse.
-   /** Uses Inverse() and deletes factorisation afterwards.
-       Unnecesarily inefficient when called multiple times.
-       When solving multiple times, please consider using Inverse()
-       and reuse the factorisation, or Invert() which
-       computes an inplace inverse.*/
-   void Solve(const Vector &x, Vector &y) const;
+   /** Calls Inverse() to get a MatrixInverse and deletes it afterwards.
+       This routine is unnecesarily inefficient when called multiple times.
+       A WARNING message is given if multiple calls are done. This message
+       can be suppressed using the @a verbose flag.
+       When solving multiple times, please consider using Inverse(),
+       or Invert().*/
+   void Solve(const Vector &x, Vector &y, bool verbose = true) const;
 
    /// Returns a pointer to the matrix inverse.
-   /// Caller gets ownership.
+   /** If LAPACK routines are available a BandMatrixInverse is returned,
+       otherwise a DenseInverseMatrix is returned.
+       In the latter case is inefficient and a WARNING is issued.
+       Caller gets ownership.*/
    MatrixInverse *Inverse() const override;
 
-   /// Returns a pointer to (an approximation) of the matrix inverse.
-   /** If @a tol is zero or negative the exact inverse is computed.
-       Otherwise the factorisation is computed with a matrix
-       with a reduced bandwidth. The bandwidth is the minimum bandwidth
-       required to achieve the specified tolerance, when computing the
-       Frobenius norm of inv(approx(A))*A - I. If @a bw is specified this is the
-       bandwidth used, the result is compared with the tolerance.
-       Note: the INPUT matrix of the factorisation is reduced in bandwidth.*/
+
+   /** @anchor mfem_BandMatrix_Inverse
+       @name Methods for interpolating NURBS curves.
+
+       If @a tol is zero or negative the inverse of the full matrix is computed.
+       Otherwise the factorisation is computed of a matrix with a reduced
+       bandwidth. This bandwidth is the minimum bandwidth required to achieve
+       the specified tolerance in the Frobenius norm of
+       inv(approx(A))*A - I.
+
+       If no reduced bandwidth achieves the tolerance, the inverse of the full
+       matrix is returned. This is the most accurate inverse available, but it is
+       not checked whether it achieves the tolerance. Use TestInverse() to verify
+       this if needed.
+
+       This routine uses Inverse(). See description of Inverse() for
+       relevant performance implications.*/
+   ///@{
+   /// Returns a pointer to (an approximation of) the matrix inverse. Caller
+   /// gets ownership of MatrixInverse object.
+   /// Minimim bandwidth required to achieve tolarnace is returned in @a bw.
    MatrixInverse *Inverse(real_t tol, int &bw) const;
 
+   /// Returns a pointer to (an approximation of) the matrix inverse. Caller
+   /// gets ownership of MatrixInverse object.
    MatrixInverse *Inverse(real_t tol) const
    {
-      int bw;
+      int bw = -1;
       return Inverse(tol, bw);
    }
+   ///@}
 
    /// Replaces the current matrix with its inverse
-   /** If @a tol is negative the exact inverse is computed, oteherwise the
+   /** If @a tol is negative the exact inverse is computed, otherwise the
        resulting matrix has the minimum bandwidth to achieve the specified
-       tolerance, when computing the Frobenius norm of approx(inv(A))*A - I.
-       If @a bw is specified this is thebandwidth used, the result is compared
-       with the tolerance. Note that in general the inverse is fully dense.
-       Note: the OUTPUT matrix of the factorisation is reduced in bandwidth.*/
+       tolerance in the Frobenius norm of approx(inv(A))*A - I.
+       If @a bw is specified this is the bandwidth used, the result is compared
+       with the tolerance. Note that in general the inverse is a matrix with
+       full bandwidth.
+
+       This routine uses Inverse(real_t tol, int &bw). See description of
+       Inverse(real_t tol, int &bw) for relevant performance implications.*/
    void Invert(real_t tol = -1.0, int bw = -1);
 
    /// Returns a reference to BandMatrix as DenseMatrix.
    DenseMatrix ToDenseMatrix() const;
 
    /// Returns the Frobenius norm of inv*A - I.
+   /** Returns infinity if @a inv is the inverse of a singular matrix.*/
    real_t TestInverse(const MatrixInverse *inv) const;
 
    /// Prints matrix to stream os.
@@ -300,22 +326,26 @@ public:
 class BandMatrixInverse : public MatrixInverse
 {
 private:
-   const BandMatrix *a;
    int bandwidth = -1;
    BandLUFactors * factors = nullptr;
 
    void Init(int m, int bw);
    bool own_data = false;
+   bool factored = false;
 public:
    /// Default constructor.
-   BandMatrixInverse(bool spd_=false) : a(NULL) { Init(0, 0); }
+   BandMatrixInverse() { Init(0, 0); }
 
-   /** Creates square dense matrix. Computes factorization of mat
-       and stores its factors. */
+   /// Computes factorization of mat and stores its factors.
+   /** Only the factors are stored, @a mat is not needed afterwards.*/
    BandMatrixInverse(const BandMatrix &mat);
 
-   /// Same as above but does not factorize the matrix.
-   BandMatrixInverse(const BandMatrix *mat);
+   /// Same as above.
+   BandMatrixInverse(const BandMatrix *mat) : BandMatrixInverse(*mat) { }
+
+   /// Remove the copy constructor and assignement to prevent double frees.
+   BandMatrixInverse(const BandMatrixInverse&) = delete;
+   BandMatrixInverse& operator=(const BandMatrixInverse&) = delete;
 
    /// Get the bandwidth of the input matrix
    int GetBandWidth() const { return bandwidth; }
@@ -323,11 +353,14 @@ public:
    /// Get the size of the inverse matrix
    int Size() const { return Width(); }
 
-   /// Factor the current BandMatrix, *a
-   void Factor();
-
-   /// Factor a new BandMatrix of the same size
+   /// Factor a new BandMatrix
    void Factor(const BandMatrix &mat);
+
+   /** @brief Return true if the factorization is available and can be used.
+
+       Returns false if no matrix is provided, or if the factorization failed
+       because the matrix is singular. */
+   bool IsFactored() const { return factored; }
 
    /// Set the BandMatrix to be factorized.
    /// Specified @a op operator needs to be a BandMatrix
@@ -346,7 +379,7 @@ public:
    void Mult(const BandMatrix &B, DenseMatrix &X) const;
 
    /// Multiply the inverse matrix by another matrix: X <- A^{-1} X.
-   void Mult(DenseMatrix &X) const {factors->Solve(width, X.Width(), X.Data());}
+   void Mult(DenseMatrix &X) const;
 
    using Operator::Mult;
 
@@ -355,9 +388,6 @@ public:
 
    /// Compute the determinant of the original DenseMatrix using the LU factors.
    real_t Det() const override { return factors->Det(width); }
-
-   /// Print the numerical conditioning of the inversion: ||A^{-1} A - I||.
-   void TestInversion();
 
    /// Destroys dense inverse matrix.
    virtual ~BandMatrixInverse();

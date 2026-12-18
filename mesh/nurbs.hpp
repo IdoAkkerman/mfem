@@ -51,14 +51,16 @@ protected:
    /// Number of elements, defined by distinct knots.
    int NumOfElements;
 
-   /// Stores the demko points
+   /// Stores the Demko points, empty if not computed yet.
    mutable Vector demko;
 
-   /// Compute all the Demko points
-   /** @brief Checks if demko vector is already defined. If vector has the
-       correct size the computation is skipped, unless @a force is set to true.
-       in that case the computation is done regardless.*/
-   void ComputeDemko(bool force = false) const;
+   /** @brief Compute all the Demko points and store them in #demko.
+
+       The computation is skipped if the points are already stored. Note that
+       changed knots are not detected. Use ClearDemko() to erase the stored
+       points, this forces the computation the next time the points are
+       needed. */
+   void ComputeDemko() const;
 
 public:
    /// Create an empty KnotVector.
@@ -135,7 +137,7 @@ public:
    /** @brief Return the reference coordinate in [0,1] for parameter @a u
        in the element beginning at knot @a ni. */
    real_t GetRefPoint(real_t u, int ni) const
-   { return (u-knot(ni))/(knot(ni+1)-knot(ni)); };
+   { return (u-knot(ni))/(knot(ni+1)-knot(ni)); }
 
    /** @brief Return the knot location for element reference coordinate @a xi
        in [0,1], for the element beginning at knot @a ni. */
@@ -185,6 +187,13 @@ public:
    real_t GetDemko(int i) const;
 
    void GetDemko(Vector &xi) const;
+
+   /** @brief Erase the stored Demko points.
+
+       This forces the points to be recomputed the next time they are needed.
+       This method needs to be called after knots are changed using
+       operator[]. */
+   void ClearDemko() { demko.SetSize(0); }
 
    // The following functions evaluate shape functions, which are B-spline basis
    // functions.
@@ -245,10 +254,17 @@ public:
        the underlying matrix is build and deleted in each routine. When
        multiple calls to this routines are made consider using
        GetInterpolationMatrix() or GetInverseInterpolationMatrix() instead.
-
-       For the knot location one can use  for instance GetBotella, GetDemko or
+       For the knot location @a u one can use for instance GetBotella, GetDemko or
        GetGreville. The Demko points might be most appropriate. If no knots are
-       specified the routine will use the Demko points*/
+       specified the routine will use the Demko points.
+
+       The knot locations @a u need to be increasing, with each @a u[i] in the
+       support of shape function i. If increasing points are too bunched to
+       satisfy this, the interpolation matrix is singular.
+
+       The routines use the BandMatrix class, factorization is performed using
+       efficient LAPACK routines if available. Inefficient DenseMatrix routines
+       are used as fall-back.*/
    ///@{
    /** @brief Global curve interpolation through the points @a x (overwritten)
        at the knot location @a u. The control points of the interpolated curve
@@ -272,7 +288,15 @@ public:
 
        For the knot location one can use  for instance GetBotella, GetDemko or
        GetGreville. The Demko points might be most appropriate. If no knots are
-       specified the routine will use the Demko points*/
+       specified the routine will use the Demko points.
+
+       The knot locations @a u need to be increasing, with each @a u[i] in the
+       support of shape function i. If increasing points are too bunched to
+       satisfy this, the interpolation matrix is singular.
+
+       The routines use the BandMatrix class, factorization is performed using
+       efficient LAPACK routines if available. Inefficient DenseMatrix routines
+       are used as fall-back.*/
    ///@{
    /// Compute the global interpolation matrix using knots @a u.
    void GetInterpolationMatrix(const Vector &u, BandMatrix &A_coll) const;
@@ -346,6 +370,8 @@ public:
    ~KnotVector() { }
 
    /// Access function to knot @a i.
+   /** @note Call ClearDemko() after changing a knot, otherwise previously
+       computed Demko points are not updated. */
    real_t &operator[](int i) { return knot(i); }
 
    /// Const access function to knot @a i.
@@ -899,7 +925,7 @@ private:
 
    // TODO: does this still need to be virtual?
    /// Helper function for @a GenerateOffsets().
-   virtual void SetDofToPatch() { };
+   virtual void SetDofToPatch() { }
 
 public:
    /// Copy constructor: deep copy
@@ -931,10 +957,10 @@ public:
 
    /// Generate connections between boundaries, such as periodic BCs.
    void ConnectBoundaries(Array<int> &master, Array<int> &slave);
-   const Array<int> &GetMaster() const { return master; };
-   Array<int> &GetMaster()  { return master; };
-   const Array<int> &GetSlave() const { return slave; };
-   Array<int> &GetSlave()  { return slave; };
+   const Array<int> &GetMaster() const { return master; }
+   Array<int> &GetMaster()  { return master; }
+   const Array<int> &GetSlave() const { return slave; }
+   Array<int> &GetSlave()  { return slave; }
 
    /** @brief Set the DOFs of @a merged to values from active elements in
        @a num_pieces of Gridfunctions @a gf_array. */
@@ -1012,13 +1038,13 @@ public:
    int GetNDof()      const { return NumOfActiveDofs; }
 
    /// Return the local DOF number for a given global DOF number @a glob.
-   int GetActiveDof(int glob) const { return activeDof[glob]; };
+   int GetActiveDof(int glob) const { return activeDof[glob]; }
 
    /// Return the dof index whilst accounting for periodic boundaries.
    int DofMap(int dof) const
    {
       return (d_to_d.Size() > 0) ? d_to_d[dof] : dof;
-   };
+   }
 
    /// Return KnotVectors in @a kv in each dimension for patch @a p.
    void GetPatchKnotVectors(int p, Array<const KnotVector *> &kv) const;
