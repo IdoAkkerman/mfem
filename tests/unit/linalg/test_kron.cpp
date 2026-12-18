@@ -151,18 +151,20 @@ void CheckTensorMult(const Matrix &A, int I, int O, int seed)
 {
    const int M = A.Height(), N = A.Width();
 
+   // Compare with the default implementation applied to a DenseMatrix copy,
+   // which does not depend on the Mult of the type being tested.
+   const DenseMatrix A_dense = ToDense(A);
+
    const Vector x = RandomVector(I*N*O, seed);
    Vector y(I*M*O), y_ref(I*M*O);
    A.TensorMult(I, O, x, y);
-   A.Matrix::TensorMult(I, O, x, y_ref);
+   A_dense.Matrix::TensorMult(I, O, x, y_ref);
    REQUIRE(RelError(y, y_ref) <= tol);
 
    const Vector z = RandomVector(I*M*O, seed + 1);
    Vector w(I*N*O), w_ref(I*N*O);
    A.TensorMultTranspose(I, O, z, w);
-   // The default transpose calls MultTranspose, which BandMatrix lacks, so
-   // compare with a DenseMatrix copy instead.
-   ToDense(A).Matrix::TensorMultTranspose(I, O, z, w_ref);
+   A_dense.Matrix::TensorMultTranspose(I, O, z, w_ref);
    REQUIRE(RelError(w, w_ref) <= tol);
 }
 
@@ -190,13 +192,26 @@ TEST_CASE("Matrix::TensorMult", "[KroneckerProductOperator]")
 
    SECTION("BandMatrix")
    {
-      const BandMatrix square = RandomBand(6, 6, 1, 2);
-      const BandMatrix tall = RandomBand(7, 4, 2, 3);
-      const BandMatrix wide = RandomBand(3, 8, 1, 4);
+      // Bandwidths 1 to 4 have compile-time specializations, 5 does not.
       int seed = 20;
-      for (const BandMatrix *B : {&square, &tall, &wide})
+      for (int bw = 1; bw <= 5; bw++)
       {
-         for (auto &s : sizes) { CheckTensorMult(*B, s[0], s[1], seed++); }
+         CAPTURE(bw);
+         const BandMatrix square = RandomBand(13, 13, bw, seed++);
+         const BandMatrix tall = RandomBand(15, 8, bw, seed++);
+         const BandMatrix wide = RandomBand(6, 12, bw, seed++);
+         for (const BandMatrix *B : {&square, &tall, &wide})
+         {
+            CAPTURE(B->Height(), B->Width());
+            for (auto &s : sizes) { CheckTensorMult(*B, s[0], s[1], seed++); }
+
+            // BandMatrix::Mult uses the same kernel as TensorMult with I = 1.
+            const Vector x = RandomVector(B->Width(), seed++);
+            Vector y(B->Height()), y_ref(B->Height());
+            B->Mult(x, y);
+            ToDense(*B).Mult(x, y_ref);
+            REQUIRE(RelError(y, y_ref) <= tol);
+         }
       }
    }
 }

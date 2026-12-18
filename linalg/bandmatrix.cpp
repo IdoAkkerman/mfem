@@ -177,9 +177,81 @@ BandMatrix &BandMatrix::operator*=(real_t c)
    return *this;
 }
 
+// Entry A(m,n) of a band matrix is stored at data[(n - m + bw) + m*stride],
+// for |n - m| <= bw.
+
+// Band matrix-vector products y_o = B x_o for o = 0, ..., O-1, on the host,
+// where B = A (or A^T if transpose) has size P x Q and the vectors x_o and y_o
+// are stored one after the other. BW > 0 is the bandwidth known at compile
+// time; BW == 0 means that bw_ is used. Interior rows use the full band, so
+// their inner loop has a fixed length, which the compiler can unroll
+// completely when BW > 0.
+template <int BW>
+static void BandRowDots(const real_t *A, int bw_, int stride_, bool transpose,
+                        int O, const real_t *xp, real_t *yp, int P, int Q)
+{
+   const int bw = BW > 0 ? BW : bw_;
+   const int stride = BW > 0 ? 2*BW + 1 : stride_;
+
+   const int p_begin = bw, p_end = std::min(P, Q - bw); // interior rows
+
+   // B(p, p-bw+j) is stored at A[b0 + p*stride + j*bj]. The loop is called
+   // with a literal bj for each direction, so that bj is a constant too.
+   auto rows = [&](const int b0, const int bj)
+   {
+      // Rows near the edges: only the entries with column index
+      // 0 <= p - bw + j < Q.
+      auto edge_row = [&](const real_t *x, real_t *y, int p)
+      {
+         const int j_begin = std::max(bw - p, 0);
+         const int j_end = std::min(2*bw, Q - 1 - p + bw);
+         real_t sum = 0.0;
+         for (int j = j_begin; j <= j_end; j++)
+         {
+            sum += A[b0 + p*stride + j*bj] * x[p - bw + j];
+         }
+         y[p] = sum;
+      };
+
+      for (int o = 0; o < O; o++)
+      {
+         const real_t *x = xp + Q*o;
+         real_t *y = yp + P*o;
+         for (int p = 0; p < std::min(p_begin, P); p++) { edge_row(x, y, p); }
+         for (int p = p_begin; p < p_end; p++)
+         {
+            const real_t *a = A + b0 + p*stride;
+            const real_t *xr = x + p - bw;
+            real_t sum = 0.0;
+            for (int j = 0; j <= 2*bw; j++) { sum += a[j*bj] * xr[j]; }
+            y[p] = sum;
+         }
+         for (int p = std::max(p_end, p_begin); p < P; p++) { edge_row(x, y, p); }
+      }
+   };
+   if (transpose) { rows(2*bw - bw*stride, stride - 1); }
+   else { rows(0, 1); }
+}
+
+// Call BandRowDots with the bandwidth as a compile-time constant for the
+// common small bandwidths.
+static void BandRowDots(const real_t *A, int bw, int stride, bool transpose,
+                        int O, const real_t *xp, real_t *yp, int P, int Q)
+{
+   switch (bw)
+   {
+      case 1: BandRowDots<1>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      case 2: BandRowDots<2>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      case 3: BandRowDots<3>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      case 4: BandRowDots<4>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      default: BandRowDots<0>(A, bw, stride, transpose, O, xp, yp, P, Q);
+   }
+}
+
 void BandMatrix::Mult(const real_t *x, real_t *y) const
 {
-   kernels::BandMult(height, width, bandwidth, data.HostRead(), x, y);
+   BandRowDots(data.HostRead(), bandwidth, stride, false, 1, x, y, height,
+               width);
 }
 
 void BandMatrix::Mult(const real_t *x, Vector &y) const
@@ -204,9 +276,6 @@ void BandMatrix::Mult(const Vector &x, Vector &y) const
    Mult(x.HostRead(), y.HostWrite());
 }
 
-// Entry A(m,n) of a band matrix is stored at data[(n - m + bw) + m*stride],
-// for |n - m| <= bw.
-
 // Host version of BandMatrix::TensorMult (or TensorMultTranspose): Y(i,p,o) =
 // sum_q B(p,q) X(i,q,o), where B = A (or A^T) has size P x Q. The loop over
 // the contiguous index i is innermost so that it vectorizes, and it is split
@@ -223,38 +292,7 @@ static void BandTensorMultHost(const real_t *A, int bw, int stride,
 
    if (I == 1)
    {
-      // One column per o: a band matrix-vector product, one dot product per
-      // row of B. Interior rows use the full band, so their inner loop has a
-      // fixed length, which the compiler handles much better than a loop with
-      // a varying length. B(p, p-bw+j) is stored at A[b0 + p*bs + j*bj].
-      const int bs = stride;
-      const int b0 = transpose ? 2*bw - bw*stride : 0;
-      const int bj = transpose ? stride - 1 : 1;
-      const int p_begin = bw, p_end = std::min(P, Q - bw); // interior rows
-      for (int o = 0; o < O; o++)
-      {
-         const real_t *x = xp + Q*o;
-         real_t *y = yp + P*o;
-         for (int p = 0; p < P; p++)
-         {
-            if (p >= p_begin && p < p_end)
-            {
-               const real_t *a = A + b0 + p*bs;
-               const real_t *xr = x + p - bw;
-               real_t sum = 0.0;
-               for (int j = 0; j <= 2*bw; j++) { sum += a[j*bj] * xr[j]; }
-               y[p] = sum;
-               continue;
-            }
-            const int q_end = std::min(p + bw, Q - 1);
-            real_t sum = 0.0;
-            for (int q = std::max(p - bw, 0); q <= q_end; q++)
-            {
-               sum += A[index(p, q)] * x[q];
-            }
-            y[p] = sum;
-         }
-      }
+      BandRowDots(A, bw, stride, transpose, O, xp, yp, P, Q);
       return;
    }
 
