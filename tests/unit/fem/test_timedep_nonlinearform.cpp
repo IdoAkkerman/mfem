@@ -1,0 +1,561 @@
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files
+// LICENSE and NOTICE for details. LLNL-CODE-806117.
+//
+// This file is part of the MFEM library. For more information and source code
+// availability visit https://mfem.org.
+//
+// MFEM is free software; you can redistribute it and/or modify it under the
+// terms of the BSD-3 license. We welcome feedback and contributions, see file
+// CONTRIBUTING.md for details.
+
+#include "mfem.hpp"
+#include "unit_tests.hpp"
+
+using namespace mfem;
+
+namespace timedep_nonlinearform
+{
+
+// Time step used in all tests. The state seen by the integrators is
+// x = x0 + dt*k, where k is the rate (the unknown of the form).
+constexpr real_t dt = 0.25;
+
+/** Scalar residual that is nonlinear in both the state u = x0 + dt*k and the
+    rate k:
+
+       R_i = (phi_i, (1 + u^2) k + k^3) + (grad phi_i, grad u).
+
+    Its gradient with respect to the rate is
+
+       dR_i/dk_j = (phi_i, (2 u dt k + 1 + u^2 + 3 k^2) phi_j)
+                   + dt (grad phi_i, grad phi_j).
+
+    The rate dependence makes the gradient sensitive to the rate it is
+    evaluated at, and the state dependence makes it sensitive to the state. */
+class RateNonlinearIntegrator : public TimeDepNonlinearFormIntegrator
+{
+   Vector shape, gradu;
+   DenseMatrix dshape;
+
+   const IntegrationRule &GetRule(const FiniteElement &el)
+   {
+      return IntRules.Get(el.GetGeomType(), 3*el.GetOrder() + 2);
+   }
+
+public:
+   void AssembleElementVector(const FiniteElement &el,
+                              ElementTransformation &Tr,
+                              const Vector &elfun, const Vector &elrate,
+                              Vector &elvect) override
+   {
+      const int nd = el.GetDof(), dim = el.GetDim();
+      shape.SetSize(nd);
+      dshape.SetSize(nd, dim);
+      gradu.SetSize(dim);
+      elvect.SetSize(nd);
+      elvect = 0.0;
+
+      const IntegrationRule &ir = GetRule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         el.CalcPhysShape(Tr, shape);
+         el.CalcPhysDShape(Tr, dshape);
+         const real_t w = ip.weight*Tr.Weight();
+         const real_t u = shape*elfun, k = shape*elrate;
+         dshape.MultTranspose(elfun, gradu);
+
+         elvect.Add(w*((1.0 + u*u)*k + k*k*k), shape);
+         dshape.AddMult(gradu, elvect, w);
+      }
+   }
+
+   void AssembleElementGrad(const FiniteElement &el,
+                            ElementTransformation &Tr,
+                            const Vector &elfun, const Vector &elrate,
+                            DenseMatrix &elmat) override
+   {
+      const int nd = el.GetDof(), dim = el.GetDim();
+      shape.SetSize(nd);
+      dshape.SetSize(nd, dim);
+      elmat.SetSize(nd);
+      elmat = 0.0;
+
+      const IntegrationRule &ir = GetRule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         el.CalcPhysShape(Tr, shape);
+         el.CalcPhysDShape(Tr, dshape);
+         const real_t w = ip.weight*Tr.Weight();
+         const real_t u = shape*elfun, k = shape*elrate;
+
+         AddMult_a_VVt(w*(2.0*u*dt*k + 1.0 + u*u + 3.0*k*k), shape, elmat);
+         AddMult_a_AAt(w*dt, dshape, elmat);
+      }
+   }
+};
+
+/** Two-field version of RateNonlinearIntegrator with coupling, for the
+    states u = u0 + dt*ku, v = v0 + dt*kv:
+
+       R_u = (phi, (1 + v^2) ku + ku^3) + (grad phi, grad u),
+       R_v = (psi, (1 + u^2) kv + ku kv) + (grad psi, grad v). */
+class BlockRateNonlinearIntegrator : public BlockTimeDepNonlinearFormIntegrator
+{
+   Vector shape_u, shape_v, grad_u, grad_v;
+   DenseMatrix dshape_u, dshape_v;
+
+   const IntegrationRule &GetRule(const Array<const FiniteElement *> &el)
+   {
+      const int order = std::max(el[0]->GetOrder(), el[1]->GetOrder());
+      return IntRules.Get(el[0]->GetGeomType(), 3*order + 2);
+   }
+
+public:
+   void AssembleElementVector(const Array<const FiniteElement *> &el,
+                              ElementTransformation &Tr,
+                              const Array<const Vector *> &elfun,
+                              const Array<const Vector *> &elrate,
+                              const Array<Vector *> &elvec) override
+   {
+      const int ndu = el[0]->GetDof(), ndv = el[1]->GetDof();
+      const int dim = el[0]->GetDim();
+      shape_u.SetSize(ndu); dshape_u.SetSize(ndu, dim); grad_u.SetSize(dim);
+      shape_v.SetSize(ndv); dshape_v.SetSize(ndv, dim); grad_v.SetSize(dim);
+      elvec[0]->SetSize(ndu); *elvec[0] = 0.0;
+      elvec[1]->SetSize(ndv); *elvec[1] = 0.0;
+
+      const IntegrationRule &ir = GetRule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         el[0]->CalcPhysShape(Tr, shape_u);
+         el[0]->CalcPhysDShape(Tr, dshape_u);
+         el[1]->CalcPhysShape(Tr, shape_v);
+         el[1]->CalcPhysDShape(Tr, dshape_v);
+         const real_t w = ip.weight*Tr.Weight();
+         const real_t u = shape_u*(*elfun[0]), ku = shape_u*(*elrate[0]);
+         const real_t v = shape_v*(*elfun[1]), kv = shape_v*(*elrate[1]);
+         dshape_u.MultTranspose(*elfun[0], grad_u);
+         dshape_v.MultTranspose(*elfun[1], grad_v);
+
+         elvec[0]->Add(w*((1.0 + v*v)*ku + ku*ku*ku), shape_u);
+         dshape_u.AddMult(grad_u, *elvec[0], w);
+         elvec[1]->Add(w*((1.0 + u*u)*kv + ku*kv), shape_v);
+         dshape_v.AddMult(grad_v, *elvec[1], w);
+      }
+   }
+
+   void AssembleElementGrad(const Array<const FiniteElement *> &el,
+                            ElementTransformation &Tr,
+                            const Array<const Vector *> &elfun,
+                            const Array<const Vector *> &elrate,
+                            const Array2D<DenseMatrix *> &elmats) override
+   {
+      const int ndu = el[0]->GetDof(), ndv = el[1]->GetDof();
+      const int dim = el[0]->GetDim();
+      shape_u.SetSize(ndu); dshape_u.SetSize(ndu, dim);
+      shape_v.SetSize(ndv); dshape_v.SetSize(ndv, dim);
+      elmats(0,0)->SetSize(ndu, ndu); *elmats(0,0) = 0.0;
+      elmats(0,1)->SetSize(ndu, ndv); *elmats(0,1) = 0.0;
+      elmats(1,0)->SetSize(ndv, ndu); *elmats(1,0) = 0.0;
+      elmats(1,1)->SetSize(ndv, ndv); *elmats(1,1) = 0.0;
+
+      const IntegrationRule &ir = GetRule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         el[0]->CalcPhysShape(Tr, shape_u);
+         el[0]->CalcPhysDShape(Tr, dshape_u);
+         el[1]->CalcPhysShape(Tr, shape_v);
+         el[1]->CalcPhysDShape(Tr, dshape_v);
+         const real_t w = ip.weight*Tr.Weight();
+         const real_t u = shape_u*(*elfun[0]), ku = shape_u*(*elrate[0]);
+         const real_t v = shape_v*(*elfun[1]), kv = shape_v*(*elrate[1]);
+
+         AddMult_a_VVt(w*(1.0 + v*v + 3.0*ku*ku), shape_u, *elmats(0,0));
+         AddMult_a_AAt(w*dt, dshape_u, *elmats(0,0));
+         AddMult_a_VWt(w*2.0*v*dt*ku, shape_u, shape_v, *elmats(0,1));
+         AddMult_a_VWt(w*(2.0*u*dt*kv + kv), shape_v, shape_u, *elmats(1,0));
+         AddMult_a_VVt(w*(1.0 + u*u + ku), shape_v, *elmats(1,1));
+         AddMult_a_AAt(w*dt, dshape_v, *elmats(1,1));
+      }
+   }
+};
+
+/** Returns the element state (mode 0), the element rate (mode 1) or ones
+    (mode 2). Assembled, mode 2 gives the dof multiplicity m, and modes 0 and 1
+    give m*(x0 + dt*k) and m*k, which pins down the state/rate convention.
+    This holds for spaces whose prolongation only copies dofs (no hanging
+    nodes). */
+class ConventionIntegrator : public TimeDepNonlinearFormIntegrator
+{
+public:
+   int mode = 0;
+
+   void AssembleElementVector(const FiniteElement &el,
+                              ElementTransformation &Tr,
+                              const Vector &elfun, const Vector &elrate,
+                              Vector &elvect) override
+   {
+      if (mode == 0) { elvect = elfun; }
+      else if (mode == 1) { elvect = elrate; }
+      else { elvect.SetSize(el.GetDof()); elvect = 1.0; }
+   }
+};
+
+/** Computes the gradient action J(k)*v and the central difference
+    (R(k + eps v) - R(k - eps v))/(2 eps). As in a Newton step, R(k) is
+    evaluated right before the gradient. */
+void GradientAndFD(const Operator &form, const Vector &k, const Vector &v,
+                   Vector &Jv, Vector &fd)
+{
+   const real_t eps = 1e-5;
+   const int n = k.Size();
+   Vector kp(n), km(n), rp(n), rm(n), r(n);
+   add(k, eps, v, kp);
+   add(k, -eps, v, km);
+   form.Mult(kp, rp);
+   form.Mult(km, rm);
+   fd.SetSize(n);
+   subtract(rp, rm, fd);
+   fd /= 2.0*eps;
+
+   form.Mult(k, r);
+   Jv.SetSize(n);
+   form.GetGradient(k).Mult(v, Jv);
+}
+
+/// Random vector with entries in [-1/2, 1/2).
+Vector RandomVector(int n, int seed)
+{
+   Vector r(n);
+   r.Randomize(seed);
+   r -= 0.5;
+   return r;
+}
+
+/// Quadrilateral mesh with two elements refined nonconformingly.
+Mesh MakeNCMesh(int n)
+{
+   Mesh mesh = Mesh::MakeCartesian2D(n, n, Element::QUADRILATERAL);
+   mesh.EnsureNCMesh();
+   Array<int> refs({0, n + 1});
+   mesh.GeneralRefinement(refs);
+   return mesh;
+}
+
+/// NURBS square with uniformly refined knot vectors.
+Mesh MakeNURBSMesh(int ref)
+{
+   Mesh mesh("../../data/square-nurbs.mesh", 1, 1);
+   for (int i = 0; i < ref; i++) { mesh.UniformRefinement(); }
+   return mesh;
+}
+
+real_t SerialGradientError(FiniteElementSpace &fes)
+{
+   TimeDepNonlinearForm form(&fes);
+   form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
+
+   const int n = fes.GetTrueVSize();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, 1));
+   Vector k = RandomVector(n, 2), v = RandomVector(n, 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   Jv -= fd;
+   return Jv.Norml2()/fd.Norml2();
+}
+
+real_t SerialBlockGradientError(FiniteElementSpace &fes_u,
+                                FiniteElementSpace &fes_v)
+{
+   Array<FiniteElementSpace *> fes({&fes_u, &fes_v});
+   BlockTimeDepNonlinearForm form(fes);
+   form.AddTimeDepDomainIntegrator(new BlockRateNonlinearIntegrator);
+
+   const int n = form.Width();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, 1));
+   Vector k = RandomVector(n, 2), v = RandomVector(n, 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   Jv -= fd;
+   return Jv.Norml2()/fd.Norml2();
+}
+
+void SerialConvention(FiniteElementSpace &fes)
+{
+   TimeDepNonlinearForm form(&fes);
+   ConventionIntegrator *integ = new ConventionIntegrator;
+   form.AddTimeDepDomainIntegrator(integ);
+
+   const int n = fes.GetTrueVSize();
+   const Vector x0 = RandomVector(n, 1), k = RandomVector(n, 2);
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+
+   Vector m(n), y(n), ref(n);
+   integ->mode = 2;
+   form.Mult(k, m);
+
+   integ->mode = 0;
+   form.Mult(k, y);
+   add(x0, dt, k, ref);
+   ref *= m;
+   ref -= y;
+   REQUIRE(ref.Normlinf() == MFEM_Approx(0.0));
+
+   integ->mode = 1;
+   form.Mult(k, y);
+   ref = k;
+   ref *= m;
+   ref -= y;
+   REQUIRE(ref.Normlinf() == MFEM_Approx(0.0));
+}
+
+} // namespace timedep_nonlinearform
+
+using namespace timedep_nonlinearform;
+
+TEST_CASE("TimeDepNonlinearForm gradient", "[TimeDepNLForm]")
+{
+   const real_t tol = 1e-6;
+
+   SECTION("H1, conforming")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+      H1_FECollection fec(2, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      REQUIRE(fes.GetProlongationMatrix() == nullptr);
+      REQUIRE(SerialGradientError(fes) < tol);
+   }
+
+   SECTION("H1, nonconforming (constrained)")
+   {
+      Mesh mesh = MakeNCMesh(4);
+      H1_FECollection fec(2, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      REQUIRE(fes.GetProlongationMatrix() != nullptr);
+      REQUIRE(SerialGradientError(fes) < tol);
+   }
+
+   SECTION("NURBS")
+   {
+      Mesh mesh = MakeNURBSMesh(2);
+      FiniteElementSpace fes(&mesh, mesh.GetNodes()->OwnFEC());
+      REQUIRE(SerialGradientError(fes) < tol);
+   }
+}
+
+TEST_CASE("BlockTimeDepNonlinearForm gradient", "[TimeDepNLForm]")
+{
+   const real_t tol = 1e-6;
+
+   SECTION("H1, conforming")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+      H1_FECollection fec_u(2, 2), fec_v(1, 2);
+      FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
+      REQUIRE(SerialBlockGradientError(fes_u, fes_v) < tol);
+   }
+
+   SECTION("H1, nonconforming (constrained)")
+   {
+      Mesh mesh = MakeNCMesh(4);
+      H1_FECollection fec_u(2, 2), fec_v(1, 2);
+      FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
+      REQUIRE(fes_u.GetProlongationMatrix() != nullptr);
+      REQUIRE(SerialBlockGradientError(fes_u, fes_v) < tol);
+   }
+
+   SECTION("NURBS")
+   {
+      Mesh mesh = MakeNURBSMesh(2);
+      FiniteElementSpace fes(&mesh, mesh.GetNodes()->OwnFEC());
+      REQUIRE(SerialBlockGradientError(fes, fes) < tol);
+   }
+}
+
+TEST_CASE("TimeDepNonlinearForm state/rate convention", "[TimeDepNLForm]")
+{
+   SECTION("H1, conforming")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+      H1_FECollection fec(2, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      SerialConvention(fes);
+   }
+
+   SECTION("NURBS")
+   {
+      Mesh mesh = MakeNURBSMesh(2);
+      FiniteElementSpace fes(&mesh, mesh.GetNodes()->OwnFEC());
+      SerialConvention(fes);
+   }
+}
+
+#ifdef MFEM_USE_MPI
+
+namespace timedep_nonlinearform
+{
+
+real_t ParNorm(const ParFiniteElementSpace &pfes, const Vector &x)
+{
+   return std::sqrt(InnerProduct(pfes.GetComm(), x, x));
+}
+
+/** Relative error of the gradient action against finite differences. If
+    @a local is true, the gradient is the local one from GetLocalGradient(),
+    applied as P^T J_loc P. */
+real_t ParallelGradientError(ParFiniteElementSpace &pfes, bool local)
+{
+   ParTimeDepNonlinearForm form(&pfes);
+   form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
+
+   const int n = pfes.GetTrueVSize(), seed = 10*Mpi::WorldRank();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, seed + 1));
+   Vector k = RandomVector(n, seed + 2), v = RandomVector(n, seed + 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   if (local)
+   {
+      const SparseMatrix &J_loc = form.GetLocalGradient(k);
+      const HypreParMatrix &P = *pfes.Dof_TrueDof_Matrix();
+      Vector pv(P.Height()), Jpv(P.Height());
+      P.Mult(v, pv);
+      J_loc.Mult(pv, Jpv);
+      P.MultTranspose(Jpv, Jv);
+   }
+   const real_t fd_norm = ParNorm(pfes, fd);
+   Jv -= fd;
+   return ParNorm(pfes, Jv)/fd_norm;
+}
+
+/// Block version of ParallelGradientError().
+real_t ParallelBlockGradientError(ParFiniteElementSpace &pfes_u,
+                                  ParFiniteElementSpace &pfes_v, bool local)
+{
+   Array<ParFiniteElementSpace *> pfes({&pfes_u, &pfes_v});
+   ParBlockTimeDepNonlinearForm form(pfes);
+   form.AddTimeDepDomainIntegrator(new BlockRateNonlinearIntegrator);
+
+   const int n = form.Width(), seed = 10*Mpi::WorldRank();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, seed + 1));
+   Vector k = RandomVector(n, seed + 2), v = RandomVector(n, seed + 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   if (local)
+   {
+      const BlockOperator &J_loc = form.GetLocalGradient(k);
+      const Array<int> &loffsets = form.GetBlockOffsets();
+      BlockVector bv(v.GetData(), form.GetBlockTrueOffsets());
+      BlockVector bJv(Jv.GetData(), form.GetBlockTrueOffsets());
+      BlockVector pv(loffsets), Jpv(loffsets);
+      for (int s = 0; s < 2; s++)
+      {
+         pfes[s]->Dof_TrueDof_Matrix()->Mult(bv.GetBlock(s), pv.GetBlock(s));
+      }
+      J_loc.Mult(pv, Jpv);
+      for (int s = 0; s < 2; s++)
+      {
+         pfes[s]->Dof_TrueDof_Matrix()->MultTranspose(Jpv.GetBlock(s),
+                                                      bJv.GetBlock(s));
+      }
+   }
+   const real_t fd_norm = ParNorm(pfes_u, fd);
+   Jv -= fd;
+   return ParNorm(pfes_u, Jv)/fd_norm;
+}
+
+} // namespace timedep_nonlinearform
+
+TEST_CASE("ParTimeDepNonlinearForm gradient", "[TimeDepNLForm][Parallel]")
+{
+   const real_t tol = 1e-6;
+
+   SECTION("H1")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+      ParMesh pmesh(MPI_COMM_WORLD, mesh);
+      mesh.Clear();
+      H1_FECollection fec(2, 2);
+      ParFiniteElementSpace pfes(&pmesh, &fec);
+      REQUIRE(ParallelGradientError(pfes, false) < tol);
+      REQUIRE(ParallelGradientError(pfes, true) < tol);
+   }
+
+   SECTION("NURBS")
+   {
+      Mesh mesh = MakeNURBSMesh(3);
+      ParMesh pmesh(MPI_COMM_WORLD, mesh);
+      mesh.Clear();
+      ParFiniteElementSpace pfes(&pmesh, pmesh.GetNodes()->OwnFEC());
+      REQUIRE(ParallelGradientError(pfes, false) < tol);
+      REQUIRE(ParallelGradientError(pfes, true) < tol);
+   }
+}
+
+TEST_CASE("ParBlockTimeDepNonlinearForm gradient",
+          "[TimeDepNLForm][Parallel]")
+{
+   const real_t tol = 1e-6;
+
+   Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   H1_FECollection fec_u(2, 2), fec_v(1, 2);
+   ParFiniteElementSpace pfes_u(&pmesh, &fec_u), pfes_v(&pmesh, &fec_v);
+   REQUIRE(ParallelBlockGradientError(pfes_u, pfes_v, false) < tol);
+   REQUIRE(ParallelBlockGradientError(pfes_u, pfes_v, true) < tol);
+}
+
+TEST_CASE("ParTimeDepNonlinearForm state/rate convention",
+          "[TimeDepNLForm][Parallel]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   H1_FECollection fec(2, 2);
+   ParFiniteElementSpace pfes(&pmesh, &fec);
+
+   ParTimeDepNonlinearForm form(&pfes);
+   ConventionIntegrator *integ = new ConventionIntegrator;
+   form.AddTimeDepDomainIntegrator(integ);
+
+   const int n = pfes.GetTrueVSize(), seed = 10*Mpi::WorldRank();
+   const Vector x0 = RandomVector(n, seed + 1), k = RandomVector(n, seed + 2);
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+
+   Vector m(n), y(n), ref(n);
+   integ->mode = 2;
+   form.Mult(k, m);
+
+   integ->mode = 0;
+   form.Mult(k, y);
+   add(x0, dt, k, ref);
+   ref *= m;
+   ref -= y;
+   REQUIRE(GlobalLpNorm(infinity(), ref.Normlinf(), MPI_COMM_WORLD)
+           == MFEM_Approx(0.0));
+
+   integ->mode = 1;
+   form.Mult(k, y);
+   ref = k;
+   ref *= m;
+   ref -= y;
+   REQUIRE(GlobalLpNorm(infinity(), ref.Normlinf(), MPI_COMM_WORLD)
+           == MFEM_Approx(0.0));
+}
+
+#endif // MFEM_USE_MPI
