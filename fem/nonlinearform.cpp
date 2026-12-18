@@ -2183,6 +2183,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
             vdofs.Append (vdofs2);
 
             x.GetSubVector(vdofs, el_x);
+            dx.GetSubVector(vdofs, el_dx);
 
             fe1 = fes->GetFE(tr->Elem1No);
             fe2 = fes->GetFE(tr->Elem2No);
@@ -3115,13 +3116,14 @@ void BlockTimeDepNonlinearForm::ComputeGradientBlocked(const BlockVector &bx,
       }
    }
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       FaceElementTransformations *tr;
 
       for (int i = 0; i < mesh->GetNumFaces(); ++i)
       {
          tr = mesh->GetInteriorFaceTransformations(i);
+         if (tr == NULL) { continue; }
 
          for (int s=0; s < fes.Size(); ++s)
          {

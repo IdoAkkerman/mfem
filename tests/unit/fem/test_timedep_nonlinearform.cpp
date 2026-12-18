@@ -363,6 +363,199 @@ void CheckMarkers(FesT &fes, SumT sum)
    REQUIRE(sum(r) == MFEM_Approx(1.5*RateDensity(c0 + dt*k0, k0)));
 }
 
+/** Shape functions of the jump on a face: s = (shape1, -shape2) on interior
+    (and shared) faces and s = shape1 on boundary faces. */
+void CalcJumpShape(const FiniteElement &el1, const FiniteElement &el2,
+                   FaceElementTransformations &Tr, const IntegrationPoint &ip,
+                   Vector &shape2, Vector &s)
+{
+   Tr.SetAllIntPoints(&ip);
+   const int nd1 = el1.GetDof();
+   const int nd2 = (Tr.Elem2No >= 0) ? el2.GetDof() : 0;
+   s.SetSize(nd1 + nd2);
+   Vector shape1(s.GetData(), nd1);
+   el1.CalcShape(Tr.GetElement1IntPoint(), shape1);
+   if (nd2 > 0)
+   {
+      shape2.SetSize(nd2);
+      el2.CalcShape(Tr.GetElement2IntPoint(), shape2);
+      for (int i = 0; i < nd2; i++) { s(nd1 + i) = -shape2(i); }
+   }
+}
+
+const IntegrationRule &GetFaceRule(const FiniteElement &el1,
+                                   const FiniteElement &el2,
+                                   FaceElementTransformations &Tr)
+{
+   const int order = std::max(el1.GetOrder(), el2.GetOrder());
+   return IntRules.Get(Tr.GetGeometryType(), 3*order + 2);
+}
+
+/** Face residual in terms of the jumps [u] and [k] of the state and the rate
+    (on boundary faces: their traces):
+
+       R_i = <[phi_i], g>,  g = (1 + [u]^2) [k] + [k]^3 + [u],
+
+    with gradient dR_i/dk_j = <[phi_i], dg [phi_j]>,
+    dg = 2 [u] dt [k] + 1 + [u]^2 + 3 [k]^2 + dt. */
+class FaceRateIntegrator : public TimeDepNonlinearFormIntegrator
+{
+   Vector shape2, s;
+
+public:
+   static real_t Density(real_t u, real_t k)
+   { return (1.0 + u*u)*k + k*k*k + u; }
+
+   void AssembleFaceVector(const FiniteElement &el1, const FiniteElement &el2,
+                           FaceElementTransformations &Tr,
+                           const Vector &elfun, const Vector &elrate,
+                           Vector &elvect) override
+   {
+      const IntegrationRule &ir = GetFaceRule(el1, el2, Tr);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         CalcJumpShape(el1, el2, Tr, ip, shape2, s);
+         if (q == 0) { elvect.SetSize(s.Size()); elvect = 0.0; }
+         const real_t ju = s*elfun, jk = s*elrate;
+         elvect.Add(ip.weight*Tr.Weight()*Density(ju, jk), s);
+      }
+   }
+
+   void AssembleFaceGrad(const FiniteElement &el1, const FiniteElement &el2,
+                         FaceElementTransformations &Tr,
+                         const Vector &elfun, const Vector &elrate,
+                         DenseMatrix &elmat) override
+   {
+      const IntegrationRule &ir = GetFaceRule(el1, el2, Tr);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         CalcJumpShape(el1, el2, Tr, ip, shape2, s);
+         if (q == 0) { elmat.SetSize(s.Size()); elmat = 0.0; }
+         const real_t ju = s*elfun, jk = s*elrate;
+         const real_t dg = 2.0*ju*dt*jk + 1.0 + ju*ju + 3.0*jk*jk + dt;
+         AddMult_a_VVt(ip.weight*Tr.Weight()*dg, s, elmat);
+      }
+   }
+};
+
+/** Two-field face residual in terms of the jumps (traces on boundary faces):
+
+       R_u = <[phi], (1 + [v]^2) [ku] + [ku]^3 + [u]>,
+       R_v = <[psi], [kv] + [ku] [kv] + [v]>. */
+class BlockFaceRateIntegrator : public BlockTimeDepNonlinearFormIntegrator
+{
+   Vector shape2, s_u, s_v;
+
+   void CalcShapes(const Array<const FiniteElement *> &el1,
+                   const Array<const FiniteElement *> &el2,
+                   FaceElementTransformations &Tr, const IntegrationPoint &ip)
+   {
+      CalcJumpShape(*el1[0], *el2[0], Tr, ip, shape2, s_u);
+      CalcJumpShape(*el1[1], *el2[1], Tr, ip, shape2, s_v);
+   }
+
+   const IntegrationRule &GetRule(const Array<const FiniteElement *> &el1,
+                                  FaceElementTransformations &Tr)
+   {
+      const int order = std::max(el1[0]->GetOrder(), el1[1]->GetOrder());
+      return IntRules.Get(Tr.GetGeometryType(), 3*order + 2);
+   }
+
+public:
+   void AssembleFaceVector(const Array<const FiniteElement *> &el1,
+                           const Array<const FiniteElement *> &el2,
+                           FaceElementTransformations &Tr,
+                           const Array<const Vector *> &elfun,
+                           const Array<const Vector *> &elrate,
+                           const Array<Vector *> &elvect) override
+   {
+      const IntegrationRule &ir = GetRule(el1, Tr);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         CalcShapes(el1, el2, Tr, ip);
+         if (q == 0)
+         {
+            elvect[0]->SetSize(s_u.Size()); *elvect[0] = 0.0;
+            elvect[1]->SetSize(s_v.Size()); *elvect[1] = 0.0;
+         }
+         const real_t w = ip.weight*Tr.Weight();
+         const real_t ju = s_u*(*elfun[0]), jku = s_u*(*elrate[0]);
+         const real_t jv = s_v*(*elfun[1]), jkv = s_v*(*elrate[1]);
+         elvect[0]->Add(w*((1.0 + jv*jv)*jku + jku*jku*jku + ju), s_u);
+         elvect[1]->Add(w*(jkv + jku*jkv + jv), s_v);
+      }
+   }
+
+   void AssembleFaceGrad(const Array<const FiniteElement *> &el1,
+                         const Array<const FiniteElement *> &el2,
+                         FaceElementTransformations &Tr,
+                         const Array<const Vector *> &elfun,
+                         const Array<const Vector *> &elrate,
+                         const Array2D<DenseMatrix *> &elmats) override
+   {
+      const IntegrationRule &ir = GetRule(el1, Tr);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         CalcShapes(el1, el2, Tr, ip);
+         const int nu = s_u.Size(), nv = s_v.Size();
+         if (q == 0)
+         {
+            elmats(0,0)->SetSize(nu, nu); *elmats(0,0) = 0.0;
+            elmats(0,1)->SetSize(nu, nv); *elmats(0,1) = 0.0;
+            elmats(1,0)->SetSize(nv, nu); *elmats(1,0) = 0.0;
+            elmats(1,1)->SetSize(nv, nv); *elmats(1,1) = 0.0;
+         }
+         const real_t w = ip.weight*Tr.Weight();
+         const real_t jku = s_u*(*elrate[0]);
+         const real_t jv = s_v*(*elfun[1]), jkv = s_v*(*elrate[1]);
+         AddMult_a_VVt(w*(1.0 + jv*jv + 3.0*jku*jku + dt), s_u, *elmats(0,0));
+         AddMult_a_VWt(w*2.0*jv*dt*jku, s_u, s_v, *elmats(0,1));
+         AddMult_a_VWt(w*jkv, s_v, s_u, *elmats(1,0));
+         AddMult_a_VVt(w*(1.0 + jku + dt), s_v, *elmats(1,1));
+      }
+   }
+};
+
+/// Gradient error with domain and interior face terms.
+real_t SerialFaceGradientError(FiniteElementSpace &fes)
+{
+   TimeDepNonlinearForm form(&fes);
+   form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
+   form.AddTimeDepInteriorFaceIntegrator(new FaceRateIntegrator);
+
+   const int n = fes.GetTrueVSize();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, 1));
+   Vector k = RandomVector(n, 2), v = RandomVector(n, 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   Jv -= fd;
+   return Jv.Norml2()/fd.Norml2();
+}
+
+/// Block version of SerialFaceGradientError().
+real_t SerialBlockFaceGradientError(FiniteElementSpace &fes_u,
+                                    FiniteElementSpace &fes_v)
+{
+   Array<FiniteElementSpace *> fes({&fes_u, &fes_v});
+   BlockTimeDepNonlinearForm form(fes);
+   form.AddTimeDepDomainIntegrator(new BlockRateNonlinearIntegrator);
+   form.AddTimeDepInteriorFaceIntegrator(new BlockFaceRateIntegrator);
+
+   const int n = form.Width();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, 1));
+   Vector k = RandomVector(n, 2), v = RandomVector(n, 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   Jv -= fd;
+   return Jv.Norml2()/fd.Norml2();
+}
+
 } // namespace timedep_nonlinearform
 
 using namespace timedep_nonlinearform;
@@ -451,6 +644,26 @@ TEST_CASE("TimeDepNonlinearForm attribute markers", "[TimeDepNLForm]")
    FiniteElementSpace fes(&mesh, &fec);
    CheckMarkers<TimeDepNonlinearForm>(fes, [](const Vector &r)
    { return r.Sum(); });
+}
+
+TEST_CASE("TimeDepNonlinearForm interior face gradient", "[TimeDepNLForm]")
+{
+   const real_t tol = 1e-6;
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+
+   SECTION("Scalar")
+   {
+      L2_FECollection fec(1, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      REQUIRE(SerialFaceGradientError(fes) < tol);
+   }
+
+   SECTION("Block")
+   {
+      L2_FECollection fec_u(2, 2), fec_v(1, 2);
+      FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
+      REQUIRE(SerialBlockFaceGradientError(fes_u, fes_v) < tol);
+   }
 }
 
 #ifdef MFEM_USE_MPI
