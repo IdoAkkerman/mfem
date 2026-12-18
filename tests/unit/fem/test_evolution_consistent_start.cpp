@@ -388,11 +388,11 @@ TEST_CASE("BlockEvolution consistent start", "[ConsistentStart]")
 
 #ifdef MFEM_USE_MPI
 
-// Note: the parallel GetGradient of TimeDepNonlinearForm on this branch does
-// not prolongate the rate before reading element values (fixed by L0, see
-// reproductions-overview.md section 6). With dt = 0 the state is x0 and the
-// heat integrator's Jacobian does not depend on the rate, so these tests are
-// not affected by that bug.
+// Note: on this branch TimeDepNonlinearForm::GetGradient(dx) ignores dx and
+// assembles with the stored state as the rate argument (fixed by L0, see
+// reproductions-overview.md section 6). With dt = 0 the state is still x0, and
+// the heat integrator's Jacobian does not depend on the rate, so these tests
+// (serial and parallel) are not affected by that bug.
 
 TEST_CASE("ParEvolution consistent start", "[ConsistentStart][Parallel]")
 {
