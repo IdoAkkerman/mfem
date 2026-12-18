@@ -3344,6 +3344,21 @@ void Evolution::ImplicitSolve(const real_t dt, const Vector &u0,
    form->ConservativeFlux(dudt, bdr_flux);
 }
 
+// Compute the rate at a given state: zero, or consistent with R(x,k) = 0
+void Evolution::Mult(const Vector &x, Vector &k) const
+{
+   k = 0.0;
+   if (!consistent_start) { return; }
+   form->SetTimeAndStep(t, 0.0);   // state = x0 + 0*k = x
+   form->SetInitialSolution(x);
+   Vector zero;
+   solver.Mult(zero, k);           // Newton; R is linear in k -> 1 iteration
+   MFEM_VERIFY(solver.GetConverged(),
+               "Evolution::Mult: consistent start did not converge. Is dR/drate "
+               "singular (DAE, e.g. pressure) or does an integrator use dt in a "
+               "coefficient (e.g. tau ~ 1/dt^2)?");
+}
+
 
 // BlockEvolution Constructor
 BlockEvolution::BlockEvolution(BlockTimeDepNonlinearForm &bform_,
@@ -3364,6 +3379,21 @@ void BlockEvolution::ImplicitSolve(const real_t dt, const Vector &u0,
    dudt = 0.0;
    solver.Mult(zero, dudt);
    bform->ConservativeFlux(dudt, bdr_flux);
+}
+
+// Compute the rate at a given state: zero, or consistent with R(x,k) = 0
+void BlockEvolution::Mult(const Vector &x, Vector &k) const
+{
+   k = 0.0;
+   if (!consistent_start) { return; }
+   bform->SetTimeAndStep(t, 0.0);   // state = x0 + 0*k = x
+   bform->SetInitialSolution(x);
+   Vector zero;
+   solver.Mult(zero, k);           // Newton; R is linear in k -> 1 iteration
+   MFEM_VERIFY(solver.GetConverged(),
+               "BlockEvolution::Mult: consistent start did not converge. Is dR/drate "
+               "singular (DAE, e.g. pressure) or does an integrator use dt in a "
+               "coefficient (e.g. tau ~ 1/dt^2)?");
 }
 
 }
