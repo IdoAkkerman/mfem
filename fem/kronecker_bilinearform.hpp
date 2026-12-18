@@ -16,6 +16,7 @@
 #include "../general/array.hpp"
 #include "../linalg/densemat.hpp"
 #include "../linalg/kronecker.hpp"
+#include "../linalg/vector.hpp"
 #include "bilinearform_ext.hpp"
 #include <vector>
 
@@ -90,9 +91,9 @@ protected:
    Array<int> lex_to_mfem;
 
 #ifndef MFEM_THREAD_SAFE
-   // Host-only scratch storage kept outside MFEM's MemoryManager.
-   mutable std::vector<real_t> x_lex_buf;
-   mutable std::vector<real_t> y_lex_buf;
+   // Host-only scratch vectors reused across operator applications.
+   mutable Vector x_lex_buf;
+   mutable Vector y_lex_buf;
 #endif
 
    // Shared implementation for Mult, MultTranspose, AddMult, AddMultTranspose.
@@ -128,6 +129,9 @@ public:
                          Vector &x, Vector &b,
                          OperatorHandle &A, Vector &X, Vector &B,
                          int copy_interior = 0) override;
+
+   void RecoverFEMSolution(const Vector &X, const Vector &b,
+                           Vector &x) override;
 
    void Mult(const Vector &x, Vector &y) const override;
    void MultTranspose(const Vector &x, Vector &y) const override;

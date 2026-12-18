@@ -18,9 +18,7 @@
 #include "operator.hpp"
 #include "vector.hpp"
 
-#include <cstddef>
 #include <initializer_list>
-#include <vector>
 
 namespace mfem
 {
@@ -32,19 +30,20 @@ class BandMatrix;
 /// @f$ A_0 \otimes A_1 \otimes \dots \otimes A_{d-1} @f$.
 ///
 /// Factor @f$ A_{d-1} @f$ acts along the innermost (stride-1) index and
-/// @f$ A_0 @f$ acts along the outermost index. This operator is non-owning:
-/// all factor matrices must outlive the KroneckerProductOperator and keep
-/// constant dimensions. The mode contraction algorithm follows Mika et al.
-/// (2026), with contractions ordered automatically to reduce work and bound
-/// intermediate scratch memory to max(height, width).
+/// @f$ A_0 @f$ acts along the outermost index. Supported factor types are
+/// DenseMatrix and BandMatrix. This operator is non-owning: all factor
+/// matrices must outlive the KroneckerProductOperator and keep constant
+/// dimensions. The mode contraction algorithm follows Mika et al. (2026), with
+/// contractions ordered automatically to reduce work and bound intermediate
+/// scratch memory to max(height, width).
 ///
-/// Input and output vectors (as well as DenseMatrix factors) may reside on
-/// either host or device and are synchronized automatically through MFEM's
-/// memory manager; the underlying factor Mult(), MultABt(), and MultAtB()
-/// calls execute on the host. When MFEM is built with MFEM_THREAD_SAFE,
-/// Mult() and MultTranspose() use local scratch buffers and are safe for
-/// concurrent host calls on the same instance; otherwise scratch buffers are
-/// reused across calls.
+/// Input and output vectors (as well as DenseMatrix and BandMatrix factors)
+/// may reside on either host or device and are synchronized automatically
+/// through MFEM's memory manager; the underlying factor Mult(), MultABt(), and
+/// MultAtB() calls execute on the host. When MFEM is built with
+/// MFEM_THREAD_SAFE, Mult() and MultTranspose() use local scratch buffers and
+/// are safe for concurrent host calls on the same instance; otherwise scratch
+/// buffers are reused across calls.
 ///
 /// @par Reference
 /// M. Ł. Mika, R. R. Hiemstra, and D. Schillinger, "Matrix-Free Inexact
@@ -53,49 +52,23 @@ class BandMatrix;
 /// https://doi.org/10.1007/s10915-026-03253-4
 class KroneckerProductOperator : public Operator
 {
-public:
-   /// Non-owning handle to a supported Kronecker factor matrix.
-   struct Factor
-   {
-      /// Concrete matrix type used to dispatch mode-product kernels.
-      enum class Kind
-      {
-         Dense,
-         Band
-      };
-
-      const Operator *op;
-      Kind kind;
-
-      Factor() = default;
-      Factor(std::nullptr_t) = delete;
-
-      /// Wrap a non-owning DenseMatrix factor @a A (must be non-null).
-      Factor(const DenseMatrix *A);
-
-      /// Wrap a non-owning BandMatrix factor @a A (must be non-null).
-      Factor(const BandMatrix *A);
-   };
-
 private:
-   // Precomputed tensor extents for a single mode contraction step.
-   struct ModeStep
-   {
-      size_t mode;
-      int outer;
-      int inner;
-   };
+   Array<const Operator *> factors;
 
-   std::vector<Factor> factors;
-   std::vector<ModeStep> fwd_plan;
-   std::vector<ModeStep> trans_plan;
+   // Precomputed contraction plans for forward and transpose applications.
+   Array<int> fwd_mode;
+   Array<int> fwd_outer;
+   Array<int> fwd_inner;
+   Array<int> trans_mode;
+   Array<int> trans_outer;
+   Array<int> trans_inner;
 
 #ifndef MFEM_THREAD_SAFE
    // Reusable host ping-pong scratch buffers for intermediate tensors.
-   mutable std::vector<real_t> X;
-   mutable std::vector<real_t> Out;
+   mutable Vector X;
+   mutable Vector Out;
 
-   // Allocate scratch buffers sized to max(height, width).
+   // Allocate host scratch buffers sized to max(height, width).
    void InitScratch();
 #endif
 
@@ -106,12 +79,15 @@ private:
    void MultImpl(const Vector &x, Vector &y, bool transpose) const;
 
 public:
-   /// Construct from an explicit initializer list of factors, e.g. {&A, &B}.
+   /// Construct from an initializer list of non-owning factor pointers
+   /// (DenseMatrix* or BandMatrix*), e.g. {&A, &B}.
    explicit KroneckerProductOperator(
-      std::initializer_list<Factor> factor_list);
+      std::initializer_list<const Operator *> factor_list);
 
-   /// Construct from a runtime array of mixed or homogeneous factors.
-   explicit KroneckerProductOperator(const Array<Factor> &factor_list);
+   /// Construct from a runtime array of mixed or homogeneous factor pointers
+   /// (DenseMatrix* or BandMatrix*).
+   explicit KroneckerProductOperator(
+      const Array<const Operator *> &factor_list);
 
    /// Construct from an array of non-owning DenseMatrix pointers.
    explicit KroneckerProductOperator(
@@ -143,27 +119,27 @@ public:
    void MultTranspose(const Vector &x, Vector &y) const override;
 
    /// Return the number of Kronecker factors.
-   int NumFactors() const { return static_cast<int>(factors.size()); }
+   int NumFactors() const { return factors.Size(); }
 
    /// Return the height of factor @a i.
    int GetHeight(int i) const
    {
       MFEM_ASSERT(i >= 0 && i < NumFactors(), "Factor index out of range.");
-      return factors[static_cast<size_t>(i)].op->Height();
+      return factors[i]->Height();
    }
 
    /// Return the width of factor @a i.
    int GetWidth(int i) const
    {
       MFEM_ASSERT(i >= 0 && i < NumFactors(), "Factor index out of range.");
-      return factors[static_cast<size_t>(i)].op->Width();
+      return factors[i]->Width();
    }
 
    /// Return a const reference to factor @a i.
    const Operator &GetFactor(int i) const
    {
       MFEM_ASSERT(i >= 0 && i < NumFactors(), "Factor index out of range.");
-      return *factors[static_cast<size_t>(i)].op;
+      return *factors[i];
    }
 };
 

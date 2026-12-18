@@ -10,7 +10,7 @@
 // CONTRIBUTING.md for details.
 
 #include "unit_tests.hpp"
-#include "../linalg/kronecker.hpp"
+#include "linalg/kronecker.hpp"
 #include "mfem.hpp"
 
 #include <algorithm>
@@ -126,6 +126,14 @@ real_t RelativeDiffL2(const Vector &actual, const Vector &expected)
    diff -= expected;
    const real_t denom = expected.Norml2();
    return (denom > real_t(0.0)) ? (diff.Norml2() / denom) : diff.Norml2();
+}
+
+real_t RelativeDiffF(const DenseMatrix &actual, const DenseMatrix &expected)
+{
+   DenseMatrix diff(actual);
+   diff -= expected;
+   const real_t denom = expected.FNorm();
+   return (denom > real_t(0.0)) ? (diff.FNorm() / denom) : diff.FNorm();
 }
 
 void CheckOp(const char *label, const Operator &op, const DenseMatrix &ref,
@@ -248,6 +256,20 @@ TEST_CASE("KroneckerProductOperator Mult and MultTranspose",
                  op, DenseKronAll({B0_ref, D1, B2_ref}), 214,
                  RelativeTol(300));
       }
+
+      // Banded outer + non-unit rectangular Dense middle + banded inner:
+      // covers Dense (outer>1, inner>1) with non-unit input and output dims
+      // and asymmetric outer/inner extents.
+      {
+         DenseMatrix B0_ref, B2_ref;
+         const BandMatrix B0 = MakeRandomBand(4, 1, 221, B0_ref);
+         const DenseMatrix D1 = MakeRandomDense(3, 2, 222);
+         const BandMatrix B2 = MakeRandomBand(5, 2, 223, B2_ref);
+         const KroneckerProductOperator op({&B0, &D1, &B2});
+         CheckOp("Band(4x4, bw=1), Dense(3x2), Band(5x5, bw=2)",
+                 op, DenseKronAll({B0_ref, D1, B2_ref}), 224,
+                 RelativeTol(300));
+      }
    }
 }
 
@@ -262,7 +284,7 @@ TEST_CASE("KroneckerProductOperator API and Semantics",
       const BandMatrix B0 = MakeRandomBand(4, 1, 303, B0_ref);
       const BandMatrix B1 = MakeRandomBand(3, 1, 304, B1_ref);
 
-      Array<KroneckerProductOperator::Factor> mixed;
+      Array<const Operator *> mixed;
       mixed.Append(&D0);
       mixed.Append(&B0);
       const KroneckerProductOperator op_mixed(mixed);
@@ -273,7 +295,7 @@ TEST_CASE("KroneckerProductOperator API and Semantics",
       REQUIRE(op_mixed.GetWidth(1) == 4);
       REQUIRE(&op_mixed.GetFactor(0) == &D0);
       REQUIRE(&op_mixed.GetFactor(1) == &B0);
-      CheckOp("Array<Factor>", op_mixed, DenseKron(D0, B0_ref),
+      CheckOp("Array<const Operator *>", op_mixed, DenseKron(D0, B0_ref),
               310, RelativeTol(200));
 
       Array<const DenseMatrix *> dense_arr;
@@ -375,11 +397,45 @@ TEST_CASE("KroneckerProductOperator API and Semantics",
    }
 
 #ifdef MFEM_USE_EXCEPTIONS
-   SECTION("Zero-dimension factor")
+   SECTION("Invalid factor inputs")
    {
-      const DenseMatrix Z(0, 3);
       const DenseMatrix B = MakeRandomDense(4, 5, 350);
-      REQUIRE_THROWS_AS(KroneckerProductOperator({&Z, &B}), ErrorException);
+
+      // Empty factor lists across all constructor overloads.
+      const std::initializer_list<const Operator *> empty_init{};
+      REQUIRE_THROWS_AS(KroneckerProductOperator(empty_init), ErrorException);
+
+      const Array<const Operator *> empty_ops;
+      REQUIRE_THROWS_AS(KroneckerProductOperator(empty_ops), ErrorException);
+
+      const Array<const DenseMatrix *> empty_dense;
+      REQUIRE_THROWS_AS(KroneckerProductOperator(empty_dense), ErrorException);
+
+      const Array<const BandMatrix *> empty_band;
+      REQUIRE_THROWS_AS(KroneckerProductOperator(empty_band), ErrorException);
+
+      // Null factor pointers.
+      const Operator *null_op = nullptr;
+      REQUIRE_THROWS_AS(KroneckerProductOperator({null_op, &B}),
+                        ErrorException);
+
+      Array<const DenseMatrix *> null_dense;
+      null_dense.Append(&B);
+      null_dense.Append(nullptr);
+      REQUIRE_THROWS_AS(KroneckerProductOperator(null_dense), ErrorException);
+
+      // Zero-height and zero-width factors.
+      const DenseMatrix zero_h(0, 3);
+      REQUIRE_THROWS_AS(KroneckerProductOperator({&zero_h, &B}),
+                        ErrorException);
+
+      const DenseMatrix zero_w(3, 0);
+      REQUIRE_THROWS_AS(KroneckerProductOperator({&B, &zero_w}),
+                        ErrorException);
+
+      // Unsupported Operator subclass.
+      const IdentityOperator id(3);
+      REQUIRE_THROWS_AS(KroneckerProductOperator({&id, &B}), ErrorException);
    }
 #endif
 
@@ -392,33 +448,96 @@ TEST_CASE("KroneckerProductOperator API and Semantics",
       const DenseMatrix C = MakeRandomDense(3, 5, 362);
       const KroneckerProductOperator op({&A, &B, &C});
 
-      const Vector x = MakeRandomVector(op.Width(), 363);
-      const Vector z = MakeRandomVector(op.Height(), 364);
-      Vector y_ref(op.Height()), w_ref(op.Width());
-      op.Mult(x, y_ref);
-      op.MultTranspose(z, w_ref);
-
       constexpr int num_tasks = 8;
+      std::vector<Vector> xs(num_tasks);
+      std::vector<Vector> zs(num_tasks);
+      std::vector<Vector> ys_ref(num_tasks);
+      std::vector<Vector> ws_ref(num_tasks);
+      for (int t = 0; t < num_tasks; ++t)
+      {
+         const size_t idx = static_cast<size_t>(t);
+         xs[idx] = MakeRandomVector(op.Width(), 363 + 2 * t);
+         zs[idx] = MakeRandomVector(op.Height(), 364 + 2 * t);
+         ys_ref[idx].SetSize(op.Height());
+         ws_ref[idx].SetSize(op.Width());
+         op.Mult(xs[idx], ys_ref[idx]);
+         op.MultTranspose(zs[idx], ws_ref[idx]);
+         xs[idx].HostRead();
+         zs[idx].HostRead();
+      }
+
       std::vector<real_t> fwd_err(num_tasks, real_t(1.0));
       std::vector<real_t> trans_err(num_tasks, real_t(1.0));
 
       #pragma omp parallel for
       for (int t = 0; t < num_tasks; ++t)
       {
+         const size_t idx = static_cast<size_t>(t);
          Vector y(op.Height()), w(op.Width());
-         op.Mult(x, y);
-         op.MultTranspose(z, w);
-         fwd_err[static_cast<size_t>(t)] = RelativeDiffL2(y, y_ref);
-         trans_err[static_cast<size_t>(t)] = RelativeDiffL2(w, w_ref);
+         y = kSentinel;
+         w = -kSentinel;
+         op.Mult(xs[idx], y);
+         op.MultTranspose(zs[idx], w);
+         fwd_err[idx] = RelativeDiffL2(y, ys_ref[idx]);
+         trans_err[idx] = RelativeDiffL2(w, ws_ref[idx]);
       }
 
       const real_t tol = RelativeTol(10);
       for (int t = 0; t < num_tasks; ++t)
       {
+         const size_t idx = static_cast<size_t>(t);
          CAPTURE(t);
-         REQUIRE(fwd_err[static_cast<size_t>(t)] <= tol);
-         REQUIRE(trans_err[static_cast<size_t>(t)] <= tol);
+         REQUIRE(fwd_err[idx] <= tol);
+         REQUIRE(trans_err[idx] <= tol);
       }
    }
 #endif
+}
+
+TEST_CASE("BandMatrix Mult, MultAtB, and MultABt", "[Linalg][BandMatrix]")
+{
+   constexpr int n = 5;
+   const int bw = GENERATE(0, 1, 2, n - 1);
+   const int k = GENERATE(1, 3);
+   CAPTURE(n, bw, k);
+
+   DenseMatrix B_ref;
+   const BandMatrix B = MakeRandomBand(n, bw, 400 + 10 * bw + k, B_ref);
+   const DenseMatrix X_left = MakeRandomDense(n, k, 500 + 10 * bw + k);
+   const DenseMatrix X_right = MakeRandomDense(k, n, 600 + 10 * bw + k);
+   const real_t tol = RelativeTol(200);
+
+   DenseMatrix Y_left(n, k), Y_left_ref(n, k);
+   Y_left = kSentinel;
+   Mult(B, X_left, Y_left);
+   Mult(B_ref, X_left, Y_left_ref);
+   {
+      INFO("Mult(BandMatrix, DenseMatrix, DenseMatrix)");
+      REQUIRE(RelativeDiffF(Y_left, Y_left_ref) <= tol);
+   }
+
+   Y_left = -kSentinel;
+   MultAtB(B, X_left, Y_left);
+   MultAtB(B_ref, X_left, Y_left_ref);
+   {
+      INFO("MultAtB(BandMatrix, DenseMatrix, DenseMatrix)");
+      REQUIRE(RelativeDiffF(Y_left, Y_left_ref) <= tol);
+   }
+
+   DenseMatrix Y_right(k, n), Y_right_ref(k, n);
+   Y_right = kSentinel;
+   Mult(X_right, B, Y_right);
+   Mult(X_right, B_ref, Y_right_ref);
+   {
+      INFO("Mult(DenseMatrix, BandMatrix, DenseMatrix)");
+      REQUIRE(RelativeDiffF(Y_right, Y_right_ref) <= tol);
+   }
+
+   Y_right = -kSentinel;
+   MultABt(X_right, B, Y_right);
+   MultABt(X_right, B_ref, Y_right_ref);
+   {
+      INFO("MultABt(DenseMatrix, BandMatrix, DenseMatrix)");
+      REQUIRE(RelativeDiffF(Y_right, Y_right_ref) <= tol);
+   }
 }

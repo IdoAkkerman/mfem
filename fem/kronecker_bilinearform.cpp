@@ -10,6 +10,7 @@
 // CONTRIBUTING.md for details.
 
 #include "kronecker_bilinearform.hpp"
+#include "../general/error.hpp"
 #include "../linalg/handle.hpp"
 #include "../linalg/operator.hpp"
 #include "../mesh/mesh.hpp"
@@ -22,7 +23,6 @@
 #include "fe/fe_nurbs.hpp"
 #include "fe_coll.hpp"
 #include "fespace.hpp"
-#include "general/error.hpp"
 #include "geom.hpp"
 #include "gridfunc.hpp"
 #include "intrules.hpp"
@@ -33,11 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#ifdef MFEM_THREAD_SAFE
-#include <memory>
-#endif
 #include <typeinfo>
-#include <vector>
 
 namespace mfem
 {
@@ -45,19 +41,16 @@ namespace mfem
 namespace
 {
 
+// Precision-aware relative tolerance safe for both double and float.
+constexpr real_t base_tol = real_t(64) * std::numeric_limits<real_t>::epsilon();
+
 // Validate BilinearForm before BilinearFormExtension dereferences it.
-BilinearForm *ValidateBilinearForm(BilinearForm *bilinear_form)
+BilinearForm *ValidateBilinearForm(BilinearForm *form)
 {
-   MFEM_VERIFY(bilinear_form != nullptr && bilinear_form->FESpace() != nullptr,
+   MFEM_VERIFY(form != nullptr && form->FESpace() != nullptr,
                "KroneckerBilinearFormExtension requires a non-null "
                "BilinearForm with a valid FESpace.");
-   return bilinear_form;
-}
-
-// Precision-aware tolerance safe for both double and float.
-real_t BaseTolerance()
-{
-   return real_t(64) * std::numeric_limits<real_t>::epsilon();
+   return form;
 }
 
 // Compute the product of >0 integers with overflow checking.
@@ -67,7 +60,7 @@ int CheckedPositiveIntProduct(const Array<int> &axis_sizes)
    int product = 1;
    for (int axis = 0; axis < axis_sizes.Size(); ++axis)
    {
-      MFEM_VERIFY(axis_sizes[axis] > 0, "dims[i] must be > 0.")
+      MFEM_VERIFY(axis_sizes[axis] > 0, "Tensor dimension must be > 0.");
       MFEM_VERIFY(product <= max_int_value / axis_sizes[axis],
                   "Integer overflow in Kronecker tensor dimension product.");
       product *= axis_sizes[axis];
@@ -196,7 +189,7 @@ void BuildLexToGlobalDofMap(const Mesh &mesh,
    lex_to_global_dof.UseDevice(false);
    lex_to_global_dof.SetSize(total_global_dofs);
    lex_to_global_dof = -1;
-   int *lex_to_global_ptr = lex_to_global_dof.HostWrite();
+   int *lex_to_global_ptr = lex_to_global_dof.HostReadWrite();
 
    Array<int> elem_global_dofs;
    for (int elem_id = 0; elem_id < mesh.GetNE(); ++elem_id)
@@ -208,7 +201,7 @@ void BuildLexToGlobalDofMap(const Mesh &mesh,
       const int *local_lex_to_fe_dof = nullptr;
       if (!grid_layout.is_nurbs_space)
       {
-         const auto *tensor_fe =
+         const TensorBasisElement *tensor_fe =
             dynamic_cast<const TensorBasisElement *>(fe_space.GetFE(elem_id));
          MFEM_VERIFY(tensor_fe != nullptr,
                      "H1 element is not a TensorBasisElement.");
@@ -318,7 +311,6 @@ void ExtractH1TensorLayout(const Mesh &mesh,
       }
    }
 
-   const real_t base_tol = BaseTolerance();
    Array<real_t> unique_grid_coords[3];
    real_t axis_tol[3] = {real_t(0), real_t(0), real_t(0)};
    Array<int> num_elems_per_axis(num_axes);
@@ -471,7 +463,7 @@ void VerifyConstantPositiveNURBSWeights(const NURBSExtension &nurbs_ext)
    const real_t reference_weight = weights_ptr[0];
    MFEM_VERIFY(std::isfinite(reference_weight) && reference_weight > real_t(0),
                "NURBS weights must be finite and strictly positive.");
-   const real_t weight_tol = BaseTolerance() * reference_weight;
+   const real_t weight_tol = base_tol * reference_weight;
    for (int weight_idx = 1; weight_idx < num_weights; ++weight_idx)
    {
       MFEM_VERIFY(std::abs(weights_ptr[weight_idx] - reference_weight) <=
@@ -498,7 +490,7 @@ void ExtractSinglePatchNURBSTensorLayout(const Mesh &mesh,
                "Single-patch NURBS mesh must have dim KnotVectors.");
    VerifyConstantPositiveNURBSWeights(nurbs_ext);
 
-   const auto *first_nurbs_fe =
+   const NURBSFiniteElement *first_nurbs_fe =
       dynamic_cast<const NURBSFiniteElement *>(fe_space.GetFE(0));
    MFEM_VERIFY(first_nurbs_fe != nullptr &&
                first_nurbs_fe->KnotVectors().Size() == num_axes,
@@ -539,7 +531,7 @@ void ExtractSinglePatchNURBSTensorLayout(const Mesh &mesh,
    }
    for (int elem_id = 0; elem_id < total_elems; ++elem_id)
    {
-      const auto *nurbs_fe =
+      const NURBSFiniteElement *nurbs_fe =
          dynamic_cast<const NURBSFiniteElement *>(fe_space.GetFE(elem_id));
       MFEM_VERIFY(nurbs_fe != nullptr && nurbs_fe->GetIJK() != nullptr,
                   "Expected NURBSFiniteElement in NURBS Kronecker assembly.");
@@ -632,7 +624,6 @@ void ValidateSeparableNURBSGeometry(const Mesh &mesh,
 
    const real_t *node_coords_ptr = mesh_nodes->HostRead();
    const int *geom_lex_to_global_ptr = geom_lex_to_global_dof.HostRead();
-   const real_t base_tol = BaseTolerance();
 
    Array<int> lex_stride_per_axis(num_axes);
    lex_stride_per_axis[0] = 1;
@@ -648,7 +639,7 @@ void ValidateSeparableNURBSGeometry(const Mesh &mesh,
       const int num_cp_on_axis = geom_layout.global_dofs_per_axis[axis];
       MFEM_VERIFY(num_cp_on_axis >= 2,
                   "Degenerate NURBS control net along axis.");
-      Array<real_t> ref_1d_coords(num_cp_on_axis);
+      Vector ref_1d_coords(num_cp_on_axis);
       real_t min_coord = std::numeric_limits<real_t>::max();
       real_t max_coord = std::numeric_limits<real_t>::lowest();
       for (int cp_idx_on_axis = 0;
@@ -663,7 +654,7 @@ void ValidateSeparableNURBSGeometry(const Mesh &mesh,
          MFEM_VERIFY(std::isfinite(coord_val),
                      "Non-finite NURBS control coordinate in Kronecker "
                      "assembly.");
-         ref_1d_coords[cp_idx_on_axis] = coord_val;
+         ref_1d_coords(cp_idx_on_axis) = coord_val;
          min_coord = std::min(min_coord, coord_val);
          max_coord = std::max(max_coord, coord_val);
       }
@@ -684,7 +675,7 @@ void ValidateSeparableNURBSGeometry(const Mesh &mesh,
            ++cp_idx_on_axis)
       {
          const real_t step_diff =
-            ref_1d_coords[cp_idx_on_axis] - ref_1d_coords[cp_idx_on_axis - 1];
+            ref_1d_coords(cp_idx_on_axis) - ref_1d_coords(cp_idx_on_axis - 1);
          MFEM_VERIFY(step_diff > monotonicity_tol,
                      "NURBS control coordinates along each axis must be "
                      "strictly increasing.");
@@ -699,7 +690,7 @@ void ValidateSeparableNURBSGeometry(const Mesh &mesh,
             nodes_fe_space->DofToVDof(geom_lex_to_global_ptr[lex_idx], axis);
          const real_t deviation =
             std::abs(node_coords_ptr[node_vdof] -
-                     ref_1d_coords[cp_idx_on_axis]);
+                     ref_1d_coords(cp_idx_on_axis));
          MFEM_VERIFY(deviation <= separability_tol,
                      "NURBS geometry is not an axis-aligned separable "
                      "tensor-product patch.");
@@ -740,11 +731,10 @@ void Assemble1DAxisMatrices(Mesh &mesh,
 
    Vector elem_shape_vals(total_local_dofs);
    DenseMatrix elem_shape_grads(total_local_dofs, num_axes);
-   Array<real_t> basis_1d_vals(num_local_1d_dofs);
-   Array<real_t> basis_1d_derivs(num_local_1d_dofs);
-   Array<real_t> jacobian_diag_at_qpts;
+   Vector basis_1d_vals(num_local_1d_dofs);
+   Vector basis_1d_derivs(num_local_1d_dofs);
+   Vector jacobian_diag_at_qpts;
 
-   const real_t base_tol = BaseTolerance();
    const Array<int> &slice_elem_ids =
       grid_layout.axis_slice_elements[target_axis];
    for (int slice_pos = 0; slice_pos < slice_elem_ids.Size(); ++slice_pos)
@@ -766,6 +756,8 @@ void Assemble1DAxisMatrices(Mesh &mesh,
          IntRules.Get(Geometry::SEGMENT, quad_order);
       const int num_quad_pts = quad_rule_1d.GetNPoints();
       jacobian_diag_at_qpts.SetSize(num_quad_pts);
+      const real_t geom_order_scale =
+         static_cast<real_t>(std::max(1, elem_trans->Order()));
 
       for (int qpt_idx = 0; qpt_idx < num_quad_pts; ++qpt_idx)
       {
@@ -779,8 +771,6 @@ void Assemble1DAxisMatrices(Mesh &mesh,
                         "Non-positive diagonal Jacobian in Kronecker "
                         "assembly.");
          }
-         const real_t geom_order_scale =
-            static_cast<real_t>(std::max(1, elem_trans->Order()));
          for (int row = 0; row < num_axes; ++row)
          {
             // J(r, c) = sum_a x_{a,r} dN_a/dxi_c cancels O(coord_scale[r])
@@ -800,7 +790,7 @@ void Assemble1DAxisMatrices(Mesh &mesh,
                }
             }
          }
-         jacobian_diag_at_qpts[qpt_idx] = jacobian(target_axis, target_axis);
+         jacobian_diag_at_qpts(qpt_idx) = jacobian(target_axis, target_axis);
       }
 
       const FiniteElement *elem_fe = fe_space.GetFE(elem_id);
@@ -809,7 +799,7 @@ void Assemble1DAxisMatrices(Mesh &mesh,
       const int *local_lex_to_fe_dof = nullptr;
       if (!grid_layout.is_nurbs_space)
       {
-         const auto *tensor_fe =
+         const TensorBasisElement *tensor_fe =
             dynamic_cast<const TensorBasisElement *>(elem_fe);
          MFEM_VERIFY(tensor_fe != nullptr,
                      "H1 element is not a TensorBasisElement.");
@@ -849,8 +839,8 @@ void Assemble1DAxisMatrices(Mesh &mesh,
                                      ? local_lex_to_fe_dof[local_lex_idx]
                                      : local_lex_idx;
             const real_t shape_val = elem_shape_vals(local_fe_idx);
-            basis_1d_vals[local_1d_idx] += shape_val;
-            basis_1d_derivs[local_1d_idx] +=
+            basis_1d_vals(local_1d_idx) += shape_val;
+            basis_1d_derivs(local_1d_idx) +=
                elem_shape_grads(local_fe_idx, target_axis);
             shape_sum += shape_val;
             shape_abs_sum += std::abs(shape_val);
@@ -861,7 +851,7 @@ void Assemble1DAxisMatrices(Mesh &mesh,
                      "1D Kronecker extraction requires partition-of-unity "
                      "tensor-product basis functions.");
 
-         const real_t jacobian_axis_scale = jacobian_diag_at_qpts[qpt_idx];
+         const real_t jacobian_axis_scale = jacobian_diag_at_qpts(qpt_idx);
          const real_t mass_quad_weight =
             quad_pt_1d.weight * jacobian_axis_scale;
          const real_t stiff_quad_weight =
@@ -870,18 +860,18 @@ void Assemble1DAxisMatrices(Mesh &mesh,
          {
             const int row_global = global_1d_dof_offset + row_local;
             const real_t weighted_basis_row =
-               mass_quad_weight * basis_1d_vals[row_local];
+               mass_quad_weight * basis_1d_vals(row_local);
             const real_t weighted_deriv_row =
-               stiff_quad_weight * basis_1d_derivs[row_local];
+               stiff_quad_weight * basis_1d_derivs(row_local);
             for (int col_local = row_local;
                  col_local < num_local_1d_dofs;
                  ++col_local)
             {
                const int col_global = global_1d_dof_offset + col_local;
                mass_1d_out(row_global, col_global) +=
-                  weighted_basis_row * basis_1d_vals[col_local];
+                  weighted_basis_row * basis_1d_vals(col_local);
                stiffness_1d_out(row_global, col_global) +=
-                  weighted_deriv_row * basis_1d_derivs[col_local];
+                  weighted_deriv_row * basis_1d_derivs(col_local);
             }
          }
       }
@@ -901,8 +891,8 @@ void Assemble1DAxisMatrices(Mesh &mesh,
 } // namespace
 
 KroneckerBilinearFormExtension::KroneckerBilinearFormExtension(
-   BilinearForm *bilinear_form)
-   : BilinearFormExtension(ValidateBilinearForm(bilinear_form))
+   BilinearForm *form)
+   : BilinearFormExtension(ValidateBilinearForm(form))
 {
 }
 
@@ -925,6 +915,7 @@ void KroneckerBilinearFormExtension::Assemble()
                "Parallel FE spaces are not supported in Kronecker assembly.");
 #endif
    MFEM_VERIFY(fe_space->GetProlongationMatrix() == nullptr &&
+               fe_space->GetRestrictionMatrix() == nullptr &&
                fe_space->GetConformingProlongation() == nullptr &&
                fe_space->GetConformingRestriction() == nullptr,
                "Periodic, constrained, or parallel FE spaces are not "
@@ -966,7 +957,7 @@ void KroneckerBilinearFormExtension::Assemble()
       // BoundaryMassIntegrator or custom overrides) are rejected.
       if (typeid(*integrator) == typeid(DiffusionIntegrator))
       {
-         const auto *diff_integrator =
+         const DiffusionIntegrator *diff_integrator =
             static_cast<const DiffusionIntegrator *>(integrator);
          const CoefficientBase *coeff_base =
             diff_integrator->GetCoefficientBase();
@@ -976,18 +967,20 @@ void KroneckerBilinearFormExtension::Assemble()
          }
          else
          {
-            const auto *const_coeff =
+            const ConstantCoefficient *const_coeff =
                dynamic_cast<const ConstantCoefficient *>(coeff_base);
             MFEM_VERIFY(const_coeff != nullptr &&
                         typeid(*coeff_base) == typeid(ConstantCoefficient),
                         "KroneckerBilinearFormExtension requires a constant "
                         "scalar coefficient in DiffusionIntegrator.");
+            MFEM_VERIFY(std::isfinite(const_coeff->constant),
+                        "DiffusionIntegrator coefficient must be finite.");
             diff_coeff += const_coeff->constant;
          }
       }
       else if (typeid(*integrator) == typeid(MassIntegrator))
       {
-         const auto *mass_integrator =
+         const MassIntegrator *mass_integrator =
             static_cast<const MassIntegrator *>(integrator);
          const Coefficient *mass_q = mass_integrator->GetCoefficient();
          if (mass_q == nullptr)
@@ -996,12 +989,14 @@ void KroneckerBilinearFormExtension::Assemble()
          }
          else
          {
-            const auto *const_coeff =
+            const ConstantCoefficient *const_coeff =
                dynamic_cast<const ConstantCoefficient *>(mass_q);
             MFEM_VERIFY(const_coeff != nullptr &&
                         typeid(*mass_q) == typeid(ConstantCoefficient),
                         "KroneckerBilinearFormExtension requires a constant "
                         "scalar coefficient in MassIntegrator.");
+            MFEM_VERIFY(std::isfinite(const_coeff->constant),
+                        "MassIntegrator coefficient must be finite.");
             mass_coeff += const_coeff->constant;
          }
       }
@@ -1011,6 +1006,8 @@ void KroneckerBilinearFormExtension::Assemble()
                     "DiffusionIntegrator and MassIntegrator only.");
       }
    }
+   MFEM_VERIFY(std::isfinite(diff_coeff) && std::isfinite(mass_coeff),
+               "Summed Kronecker integrator coefficients must be finite.");
 
    Mesh &mesh = *fe_space->GetMesh();
    dim = mesh.Dimension();
@@ -1026,7 +1023,7 @@ void KroneckerBilinearFormExtension::Assemble()
       ExtractSinglePatchNURBSTensorLayout(
          mesh, *fe_space, *fe_space->GetNURBSext(), grid_layout);
    }
-   else if (const auto *h1_fe_coll =
+   else if (const H1_FECollection *h1_fe_coll =
                dynamic_cast<const H1_FECollection *>(fe_space->FEColl()))
    {
       MFEM_VERIFY(!fe_space->IsVariableOrder(),
@@ -1076,7 +1073,7 @@ void KroneckerBilinearFormExtension::Assemble()
       kron_ops.reserve(static_cast<std::size_t>(dim));
       for (int stiffness_axis = 0; stiffness_axis < dim; ++stiffness_axis)
       {
-         Array<KroneckerProductOperator::Factor> kron_factors(dim);
+         Array<const DenseMatrix *> kron_factors(dim);
          for (int factor_pos = 0; factor_pos < dim; ++factor_pos)
          {
             const int axis = dim - 1 - factor_pos;
@@ -1091,8 +1088,7 @@ void KroneckerBilinearFormExtension::Assemble()
             {
                factor_mat = &M_1d[static_cast<std::size_t>(axis)];
             }
-            kron_factors[factor_pos] =
-               KroneckerProductOperator::Factor(factor_mat);
+            kron_factors[factor_pos] = factor_mat;
          }
          kron_ops.emplace_back(kron_factors);
       }
@@ -1102,13 +1098,11 @@ void KroneckerBilinearFormExtension::Assemble()
       K0_shifted.Clear();
       outer_scale = mass_coeff;
       other_term_scale = real_t(0);
-      Array<KroneckerProductOperator::Factor> kron_factors(dim);
+      Array<const DenseMatrix *> kron_factors(dim);
       for (int factor_pos = 0; factor_pos < dim; ++factor_pos)
       {
          const int axis = dim - 1 - factor_pos;
-         const DenseMatrix *factor_mat = &M_1d[static_cast<std::size_t>(axis)];
-         kron_factors[factor_pos] =
-            KroneckerProductOperator::Factor(factor_mat);
+         kron_factors[factor_pos] = &M_1d[static_cast<std::size_t>(axis)];
       }
       kron_ops.emplace_back(kron_factors);
    }
@@ -1120,65 +1114,52 @@ void KroneckerBilinearFormExtension::Assemble()
    }
 
 #ifndef MFEM_THREAD_SAFE
-   const std::size_t num_total_dofs = static_cast<std::size_t>(height);
-   if (kron_ops.empty())
-   {
-      x_lex_buf.clear();
-      y_lex_buf.clear();
-   }
-   else
+   if (!kron_ops.empty())
    {
       if (!identity_perm)
       {
-         x_lex_buf.resize(num_total_dofs);
+         x_lex_buf.UseDevice(false);
+         x_lex_buf.SetSize(height);
       }
-      else
-      {
-         x_lex_buf.clear();
-      }
-      y_lex_buf.resize(num_total_dofs);
+      y_lex_buf.UseDevice(false);
+      y_lex_buf.SetSize(height);
    }
 #endif
 
    assembled = true;
 }
 
-void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag_out) const
+void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag) const
 {
    MFEM_VERIFY(assembled,
                "KroneckerBilinearFormExtension::Assemble() must be called "
                "before AssembleDiagonal().");
-   MFEM_VERIFY(diag_out.Size() == height, "Diagonal vector size mismatch.");
+   MFEM_VERIFY(diag.Size() == height, "Diagonal vector size mismatch.");
    MFEM_ASSERT(dim >= 1 && dim <= 3 && height > 0,
                "Invalid assembled Kronecker state.");
 
    if (diff_coeff == real_t(0) && mass_coeff == real_t(0))
    {
-      diag_out = real_t(0);
+      diag = real_t(0);
       return;
    }
 
-   // Pre-extract 1D diagonals into host-only scratch outside MemoryManager.
-   std::vector<real_t> mass_1d_diag[3];
-   std::vector<real_t> stiff_1d_diag[3];
+   Vector mass_1d_diag[3];
+   Vector stiff_1d_diag[3];
+   const real_t *m_diag[3] = {nullptr, nullptr, nullptr};
+   const real_t *k_diag[3] = {nullptr, nullptr, nullptr};
    int dofs_per_axis[3] = {1, 1, 1};
    for (int axis = 0; axis < dim; ++axis)
    {
       const std::size_t axis_sz = static_cast<std::size_t>(axis);
-      const int num_dofs_on_axis = M_1d[axis_sz].Height();
-      dofs_per_axis[axis] = num_dofs_on_axis;
-      mass_1d_diag[axis].resize(static_cast<std::size_t>(num_dofs_on_axis));
-      stiff_1d_diag[axis].resize(static_cast<std::size_t>(num_dofs_on_axis));
-      for (int dof_1d = 0; dof_1d < num_dofs_on_axis; ++dof_1d)
-      {
-         mass_1d_diag[axis][static_cast<std::size_t>(dof_1d)] =
-            M_1d[axis_sz](dof_1d, dof_1d);
-         stiff_1d_diag[axis][static_cast<std::size_t>(dof_1d)] =
-            K_1d[axis_sz](dof_1d, dof_1d);
-      }
+      M_1d[axis_sz].GetDiag(mass_1d_diag[axis]);
+      K_1d[axis_sz].GetDiag(stiff_1d_diag[axis]);
+      dofs_per_axis[axis] = M_1d[axis_sz].Height();
+      m_diag[axis] = mass_1d_diag[axis].HostRead();
+      k_diag[axis] = stiff_1d_diag[axis].HostRead();
    }
 
-   real_t *diag_out_ptr = diag_out.HostWrite();
+   real_t *diag_ptr = diag.HostWrite();
    const int *lex_to_global_ptr = lex_to_mfem.HostRead();
    int global_lex_idx = 0;
    for (int coord_z = 0; coord_z < dofs_per_axis[2]; ++coord_z)
@@ -1189,12 +1170,7 @@ void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag_out) const
               coord_x < dofs_per_axis[0];
               ++coord_x, ++global_lex_idx)
          {
-            const std::size_t axis_coords[3] =
-            {
-               static_cast<std::size_t>(coord_x),
-               static_cast<std::size_t>(coord_y),
-               static_cast<std::size_t>(coord_z)
-            };
+            const int axis_coords[3] = {coord_x, coord_y, coord_z};
 
             real_t diag_entry = real_t(0);
             if (diff_coeff != real_t(0))
@@ -1208,8 +1184,8 @@ void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag_out) const
                   for (int axis = 0; axis < dim; ++axis)
                   {
                      term_prod *= (axis == stiffness_axis)
-                                  ? stiff_1d_diag[axis][axis_coords[axis]]
-                                  : mass_1d_diag[axis][axis_coords[axis]];
+                                  ? k_diag[axis][axis_coords[axis]]
+                                  : m_diag[axis][axis_coords[axis]];
                   }
                   diff_diag_sum += term_prod;
                }
@@ -1220,11 +1196,11 @@ void KroneckerBilinearFormExtension::AssembleDiagonal(Vector &diag_out) const
                real_t mass_diag_prod = real_t(1);
                for (int axis = 0; axis < dim; ++axis)
                {
-                  mass_diag_prod *= mass_1d_diag[axis][axis_coords[axis]];
+                  mass_diag_prod *= m_diag[axis][axis_coords[axis]];
                }
                diag_entry += mass_coeff * mass_diag_prod;
             }
-            diag_out_ptr[lex_to_global_ptr[global_lex_idx]] = diag_entry;
+            diag_ptr[lex_to_global_ptr[global_lex_idx]] = diag_entry;
          }
       }
    }
@@ -1280,134 +1256,132 @@ void KroneckerBilinearFormExtension::FormLinearSystem(
    A.Reset(system_op, system_op != this);
 }
 
-void KroneckerBilinearFormExtension::MultImpl(const Vector &x,
-                                              Vector &y,
-                                              bool use_transpose,
-                                              bool accumulate_into_y,
-                                              real_t caller_scale) const
+void KroneckerBilinearFormExtension::RecoverFEMSolution(
+   const Vector &X, const Vector &b, Vector &x)
 {
    MFEM_VERIFY(assembled,
                "KroneckerBilinearFormExtension::Assemble() must be called "
-               "before Mult().");
+               "before RecoverFEMSolution().");
+   Operator::RecoverFEMSolution(X, b, x);
+}
+
+void KroneckerBilinearFormExtension::MultImpl(const Vector &x,
+                                              Vector &y,
+                                              bool transpose,
+                                              bool add,
+                                              real_t scale) const
+{
+   MFEM_VERIFY(assembled,
+               "KroneckerBilinearFormExtension::Assemble() must be called "
+               "before applying the operator.");
    MFEM_VERIFY(x.Size() == width && y.Size() == height,
                "Vector size mismatch in KroneckerBilinearFormExtension.");
    MFEM_ASSERT(height > 0, "Invalid assembled Kronecker height.");
 
-   const real_t combined_output_scale = caller_scale * outer_scale;
-   if (kron_ops.empty() || combined_output_scale == real_t(0))
+   const real_t combined_scale = scale * outer_scale;
+   if (kron_ops.empty() || combined_scale == real_t(0))
    {
-      if (!accumulate_into_y)
+      if (!add)
       {
          y = real_t(0);
       }
       return;
    }
 
-   const std::size_t num_total_dofs = static_cast<std::size_t>(height);
-   real_t *x_lex_raw_ptr = nullptr;
-   real_t *y_lex_raw_ptr = nullptr;
 #ifdef MFEM_THREAD_SAFE
-   std::unique_ptr<real_t[]> x_lex_thread_buf(
-      identity_perm ? nullptr : new real_t[num_total_dofs]);
-   std::unique_ptr<real_t[]> y_lex_thread_buf(new real_t[num_total_dofs]);
-   x_lex_raw_ptr = x_lex_thread_buf.get();
-   y_lex_raw_ptr = y_lex_thread_buf.get();
+   Vector x_lex_local;
+   Vector y_lex_local(height);
+   y_lex_local.UseDevice(false);
+   if (!identity_perm)
+   {
+      x_lex_local.UseDevice(false);
+      x_lex_local.SetSize(height);
+   }
+   Vector &x_lex = x_lex_local;
+   Vector &y_lex = y_lex_local;
 #else
    if (!identity_perm)
    {
-      if (x_lex_buf.size() != num_total_dofs)
-      {
-         x_lex_buf.resize(num_total_dofs);
-      }
-      x_lex_raw_ptr = x_lex_buf.data();
+      x_lex_buf.SetSize(height);
    }
-   if (y_lex_buf.size() != num_total_dofs)
-   {
-      y_lex_buf.resize(num_total_dofs);
-   }
-   y_lex_raw_ptr = y_lex_buf.data();
+   y_lex_buf.SetSize(height);
+   Vector &x_lex = x_lex_buf;
+   Vector &y_lex = y_lex_buf;
 #endif
 
    // Always synchronize x to host before entering host Kronecker kernels,
    // including the identity-permutation path.
    const real_t *x_ptr = x.HostRead();
-   Vector x_lex_view;
    const Vector *kron_input_vec = &x;
    const int *lex_to_global_ptr = nullptr;
    if (!identity_perm)
    {
       lex_to_global_ptr = lex_to_mfem.HostRead();
+      real_t *x_lex_ptr = x_lex.HostWrite();
       for (int lex_idx = 0; lex_idx < height; ++lex_idx)
       {
-         x_lex_raw_ptr[lex_idx] = x_ptr[lex_to_global_ptr[lex_idx]];
+         x_lex_ptr[lex_idx] = x_ptr[lex_to_global_ptr[lex_idx]];
       }
-      x_lex_view.SetDataAndSize(x_lex_raw_ptr, height);
-      kron_input_vec = &x_lex_view;
+      kron_input_vec = &x_lex;
    }
 
-   // Accumulate all terms into y_lex_raw_ptr before touching y so x and y may
-   // freely alias or overlap without relying on KroneckerProductOperator
-   // scratch behavior.
-   Vector y_lex_view(y_lex_raw_ptr, height);
-   if (use_transpose)
+   // Accumulate all terms into y_lex before touching y so x and y may freely
+   // alias or overlap without relying on KroneckerProductOperator scratch
+   // behavior.
+   if (transpose)
    {
-      kron_ops[0].MultTranspose(*kron_input_vec, y_lex_view);
+      kron_ops[0].MultTranspose(*kron_input_vec, y_lex);
       for (std::size_t term_idx = 1; term_idx < kron_ops.size(); ++term_idx)
       {
          kron_ops[term_idx].AddMultTranspose(
-            *kron_input_vec, y_lex_view, other_term_scale);
+            *kron_input_vec, y_lex, other_term_scale);
       }
    }
    else
    {
-      kron_ops[0].Mult(*kron_input_vec, y_lex_view);
+      kron_ops[0].Mult(*kron_input_vec, y_lex);
       for (std::size_t term_idx = 1; term_idx < kron_ops.size(); ++term_idx)
       {
          kron_ops[term_idx].AddMult(
-            *kron_input_vec, y_lex_view, other_term_scale);
+            *kron_input_vec, y_lex, other_term_scale);
       }
    }
 
-   const real_t *y_lex_ptr = y_lex_view.HostRead();
    if (identity_perm)
    {
-      if (accumulate_into_y)
+      if (add)
+      {
+         y.Add(combined_scale, y_lex);
+      }
+      else if (combined_scale == real_t(1))
+      {
+         y = y_lex;
+      }
+      else
+      {
+         y.Set(combined_scale, y_lex);
+      }
+   }
+   else
+   {
+      const real_t *y_lex_ptr = y_lex.HostRead();
+      if (add)
       {
          real_t *y_ptr = y.HostReadWrite();
-         for (int dof_idx = 0; dof_idx < height; ++dof_idx)
+         for (int lex_idx = 0; lex_idx < height; ++lex_idx)
          {
-            y_ptr[dof_idx] += combined_output_scale * y_lex_ptr[dof_idx];
+            y_ptr[lex_to_global_ptr[lex_idx]] +=
+               combined_scale * y_lex_ptr[lex_idx];
          }
-      }
-      else if (combined_output_scale == real_t(1))
-      {
-         std::copy_n(y_lex_ptr, height, y.HostWrite());
       }
       else
       {
          real_t *y_ptr = y.HostWrite();
-         for (int dof_idx = 0; dof_idx < height; ++dof_idx)
+         for (int lex_idx = 0; lex_idx < height; ++lex_idx)
          {
-            y_ptr[dof_idx] = combined_output_scale * y_lex_ptr[dof_idx];
+            y_ptr[lex_to_global_ptr[lex_idx]] =
+               combined_scale * y_lex_ptr[lex_idx];
          }
-      }
-   }
-   else if (accumulate_into_y)
-   {
-      real_t *y_ptr = y.HostReadWrite();
-      for (int lex_idx = 0; lex_idx < height; ++lex_idx)
-      {
-         y_ptr[lex_to_global_ptr[lex_idx]] +=
-            combined_output_scale * y_lex_ptr[lex_idx];
-      }
-   }
-   else
-   {
-      real_t *y_ptr = y.HostWrite();
-      for (int lex_idx = 0; lex_idx < height; ++lex_idx)
-      {
-         y_ptr[lex_to_global_ptr[lex_idx]] =
-            combined_output_scale * y_lex_ptr[lex_idx];
       }
    }
 }
@@ -1462,24 +1436,23 @@ void KroneckerBilinearFormExtension::Update()
    K0_shifted.Clear();
    lex_to_mfem.DeleteAll();
 #ifndef MFEM_THREAD_SAFE
-   x_lex_buf.clear();
-   y_lex_buf.clear();
+   x_lex_buf.Destroy();
+   y_lex_buf.Destroy();
 #endif
 }
 
-const DenseMatrix &KroneckerBilinearFormExtension::GetMass1D(int axis) const
+const DenseMatrix &KroneckerBilinearFormExtension::GetMass1D(int d) const
 {
-   MFEM_VERIFY(assembled && axis >= 0 && axis < dim,
+   MFEM_VERIFY(assembled && d >= 0 && d < dim,
                "Invalid axis index or unassembled Kronecker extension.");
-   return M_1d[static_cast<std::size_t>(axis)];
+   return M_1d[static_cast<std::size_t>(d)];
 }
 
-const DenseMatrix &KroneckerBilinearFormExtension::GetStiffness1D(
-   int axis) const
+const DenseMatrix &KroneckerBilinearFormExtension::GetStiffness1D(int d) const
 {
-   MFEM_VERIFY(assembled && axis >= 0 && axis < dim,
+   MFEM_VERIFY(assembled && d >= 0 && d < dim,
                "Invalid axis index or unassembled Kronecker extension.");
-   return K_1d[static_cast<std::size_t>(axis)];
+   return K_1d[static_cast<std::size_t>(d)];
 }
 
 real_t KroneckerBilinearFormExtension::GetDiffusionCoefficient() const
