@@ -1689,7 +1689,8 @@ void TimeDepNonlinearForm::SetTimeStep(const real_t &dt_)
 
 void TimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
 {
-   x0 = x0_;
+   // The state x = x0 + dt*P*dx lives on the local dofs.
+   x0 = Prolongate(x0_);
    x.SetSize(x0.Size());
 }
 
@@ -2047,14 +2048,16 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    // In parallel, the result is in 'py' which is an alias for 'aux2'.
 }
 
-Operator &TimeDepNonlinearForm::GetGradient(const Vector &dx,
+Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
                                             bool finalize) const
 {
-   add(x0,dt,dx,x);
+   const Vector &dx = Prolongate(tdx);
+
+   add(x0,dt,dx,x);   // x = x0 + dt*dx
    if (ext)
    {
       hGrad.Clear();
-      Operator &grad = ext->GetGradient(Prolongate(x)); //(px, pdx);
+      Operator &grad = ext->GetGradient(x);
       Operator *Gop;
       grad.FormSystemOperator(ess_tdof_list, Gop);
       hGrad.Reset(Gop);

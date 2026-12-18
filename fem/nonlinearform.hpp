@@ -532,12 +532,15 @@ public:
        vectors, i.e. their size must be fes->GetTrueVSize(). */
    void Mult(const Vector &dx, Vector &y) const override;
 
+   /** @brief Compute the gradient Operator of the TimeDepNonlinearForm with
+       respect to the rate, at the true-dof rate @a dx. */
+   /** The integrators are evaluated at the state x0 + dt*dx and the rate
+       @a dx, as in Mult(). */
+   Operator &GetGradient(const Vector &dx) const override
+   { return GetGradient(dx, true); }
 
-
-   Operator &GetGradient(const Vector &dx) const override { return GetGradient(x, true); }
-
-   /** @brief Compute the gradient Operator of the TimeDepNonlinearForm corresponding
-       to the state @a x with optional finalization and elimintaion. */
+   /** @brief Compute the gradient Operator of the TimeDepNonlinearForm at the
+       true-dof rate @a dx, with optional finalization and elimination. */
    /** @see GetGradient(const Vector &) */
    Operator &GetGradient(const Vector &dx, bool finalize) const override;
 

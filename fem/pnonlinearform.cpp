@@ -874,7 +874,7 @@ const SparseMatrix &ParTimeDepNonlinearForm::GetLocalGradient(
    MFEM_VERIFY(TimeDepNonlinearForm::ext == nullptr,
                "this method is not supported yet with partial assembly");
 
-   TimeDepNonlinearForm::GetGradient(x); // (re)assemble Grad, no b.c.
+   TimeDepNonlinearForm::GetGradient(dx); // (re)assemble Grad, no b.c.
 
    return *Grad;
 }
