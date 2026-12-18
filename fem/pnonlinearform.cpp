@@ -1125,24 +1125,16 @@ void ParBlockTimeDepNonlinearForm::SetEssentialTrueDofs(
 
 real_t ParBlockTimeDepNonlinearForm::GetEnergy(const Vector &dx) const
 {
-   add(x0,dt,dx,x);   // x = x0 + dt*dx
-
-   // xs_true is not modified, so const_cast is okay
-   xs_true.Update(const_cast<Vector &>(x), block_trueOffsets);
    xs.Update(block_offsets);
-
-   for (int s = 0; s < fes.Size(); ++s)
-   {
-      fes[s]->GetProlongationMatrix()->Mult(xs_true.GetBlock(s), xs.GetBlock(s));
-   }
-
-   dxs_true.Update(const_cast<Vector &>(dx), block_trueOffsets);
    dxs.Update(block_offsets);
-
+   // dxs_true is not modified, so const_cast is okay
+   dxs_true.Update(const_cast<Vector &>(dx), block_trueOffsets);
    for (int s = 0; s < fes.Size(); ++s)
    {
       fes[s]->GetProlongationMatrix()->Mult(dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+
+   add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
 
    real_t enloc = BlockTimeDepNonlinearForm::GetEnergyBlocked(xs, dxs);
    real_t englo = 0.0;

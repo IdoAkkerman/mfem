@@ -2388,7 +2388,7 @@ real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
       vdofs[i] = new Array<int>;
    }
 
-   if (dnfi.Size())
+   if (tdnfi.Size())
    {
       // Which attributes need to be processed?
       Array<int> attr_marker(mesh->attributes.Size() ?
@@ -2496,12 +2496,12 @@ real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
       delete vdofs[i];
    }
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from interior face terms");
    }
 
-   if (bfnfi.Size())
+   if (tbfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from boundary face terms");
    }
@@ -2512,9 +2512,12 @@ real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
 real_t BlockTimeDepNonlinearForm::GetEnergy(const Vector &dx) const
 {
    add(x0,dt,dx,x);   // x = x0 + dt*dx
-   xs.Update(const_cast<Vector&>(x), block_offsets);
-   dxs.Update(const_cast<Vector&>(dx), block_offsets);
-   return GetEnergyBlocked(xs, dxs);
+
+   BlockVector bx(x, block_trueOffsets);
+   BlockVector bdx(const_cast<Vector&>(dx), block_trueOffsets);
+   const BlockVector &pbx = Prolongate(bx);
+   const BlockVector &pbdx = ProlongateRate(bdx);
+   return GetEnergyBlocked(pbx, pbdx);
 }
 
 void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,

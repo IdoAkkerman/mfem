@@ -116,6 +116,29 @@ class BlockRateNonlinearIntegrator : public BlockTimeDepNonlinearFormIntegrator
    }
 
 public:
+   /// Energy (u + 2 ku + 3 v + 4 kv, 1), linear but distinct in each argument.
+   real_t GetElementEnergy(const Array<const FiniteElement *> &el,
+                           ElementTransformation &Tr,
+                           const Array<const Vector *> &elfun,
+                           const Array<const Vector *> &elrate) override
+   {
+      shape_u.SetSize(el[0]->GetDof());
+      shape_v.SetSize(el[1]->GetDof());
+      real_t energy = 0.0;
+      const IntegrationRule &ir = GetRule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         el[0]->CalcPhysShape(Tr, shape_u);
+         el[1]->CalcPhysShape(Tr, shape_v);
+         energy += ip.weight*Tr.Weight()*
+                   (shape_u*(*elfun[0]) + 2.0*(shape_u*(*elrate[0])) +
+                    3.0*(shape_v*(*elfun[1])) + 4.0*(shape_v*(*elrate[1])));
+      }
+      return energy;
+   }
+
    void AssembleElementVector(const Array<const FiniteElement *> &el,
                               ElementTransformation &Tr,
                               const Array<const Vector *> &elfun,
@@ -611,6 +634,27 @@ void CheckBlockBdr(Array<FesT *> &fes, SumT sum)
    REQUIRE(sum(r.GetBlock(1)) == MFEM_Approx(4.0*((1.0 + u*u)*kv + ku*kv)));
 }
 
+/** Energy of BlockRateNonlinearIntegrator for constant states and rates on
+    the unit square: u + 2 ku + 3 v + 4 kv, with u = cu + dt ku and
+    v = cv + dt kv. GetEnergy is global in parallel. */
+template <typename FormT, typename FesT>
+void CheckBlockEnergy(Array<FesT *> &fes)
+{
+   FormT form(fes);
+   form.AddTimeDepDomainIntegrator(new BlockRateNonlinearIntegrator);
+
+   const real_t cu = 0.3, cv = -0.2, ku = -0.7, kv = 0.4;
+   const real_t u = cu + dt*ku, v = cv + dt*kv;
+   BlockVector x0(form.GetBlockTrueOffsets()), k(form.GetBlockTrueOffsets());
+   x0.GetBlock(0) = cu;
+   x0.GetBlock(1) = cv;
+   k.GetBlock(0) = ku;
+   k.GetBlock(1) = kv;
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+   REQUIRE(form.GetEnergy(k) == MFEM_Approx(u + 2.0*ku + 3.0*v + 4.0*kv));
+}
+
 } // namespace timedep_nonlinearform
 
 using namespace timedep_nonlinearform;
@@ -744,6 +788,27 @@ TEST_CASE("TimeDepNonlinearForm boundary faces", "[TimeDepNLForm]")
       FiniteElementSpace fes_v(&mesh, &fec_v);
       Array<FiniteElementSpace *> spaces({&fes, &fes_v});
       CheckBlockBdr<BlockTimeDepNonlinearForm>(spaces, sum);
+   }
+}
+
+TEST_CASE("BlockTimeDepNonlinearForm energy", "[TimeDepNLForm]")
+{
+   H1_FECollection fec_u(2, 2), fec_v(1, 2);
+
+   SECTION("H1, conforming")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+      FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
+      Array<FiniteElementSpace *> spaces({&fes_u, &fes_v});
+      CheckBlockEnergy<BlockTimeDepNonlinearForm>(spaces);
+   }
+
+   SECTION("H1, nonconforming (constrained)")
+   {
+      Mesh mesh = MakeNCMesh(4);
+      FiniteElementSpace fes_u(&mesh, &fec_u), fes_v(&mesh, &fec_v);
+      Array<FiniteElementSpace *> spaces({&fes_u, &fes_v});
+      CheckBlockEnergy<BlockTimeDepNonlinearForm>(spaces);
    }
 }
 
@@ -936,6 +1001,17 @@ TEST_CASE("ParTimeDepNonlinearForm boundary faces",
 
    Array<ParFiniteElementSpace *> spaces({&pfes, &pfes_v});
    CheckBlockBdr<ParBlockTimeDepNonlinearForm>(spaces, ParSum);
+}
+
+TEST_CASE("ParBlockTimeDepNonlinearForm energy", "[TimeDepNLForm][Parallel]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   H1_FECollection fec_u(2, 2), fec_v(1, 2);
+   ParFiniteElementSpace pfes_u(&pmesh, &fec_u), pfes_v(&pmesh, &fec_v);
+   Array<ParFiniteElementSpace *> spaces({&pfes_u, &pfes_v});
+   CheckBlockEnergy<ParBlockTimeDepNonlinearForm>(spaces);
 }
 
 #endif // MFEM_USE_MPI
