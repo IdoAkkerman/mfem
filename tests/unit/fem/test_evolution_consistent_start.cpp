@@ -378,7 +378,10 @@ TEST_CASE("BlockEvolution consistent start", "[ConsistentStart]")
       evol.SetConsistentStart();
       evol.SetTime(0.0);
 #ifdef MFEM_USE_EXCEPTIONS
-      REQUIRE_THROWS(evol.Mult(x0, k));
+      // The MFEM_VERIFY in BlockEvolution::Mult must fire (not some other
+      // error on the way).
+      REQUIRE_THROWS_WITH(evol.Mult(x0, k),
+                          Catch::Contains("consistent start did not converge"));
 #else
       // MFEM_VERIFY aborts without exceptions; nothing to check here.
       SUCCEED("Skipped: requires MFEM_USE_EXCEPTIONS");
