@@ -199,27 +199,30 @@ void KroneckerPreconditioner::Mult(const Vector &x, Vector &y) const
       xf_data[k] = x_data[fmap[k]];
    }
 
+   // Copy essential entries before y.HostWrite() so MakeRef aliasing is safe.
+   const int *ess = ess_tdof_list.HostRead();
+   const int n_ess = ess_tdof_list.Size();
+   std::vector<real_t> x_ess(static_cast<std::size_t>(n_ess));
+   for (int i = 0; i < n_ess; i++)
+   {
+      x_ess[static_cast<std::size_t>(i)] = x_data[ess[i]];
+   }
+
    if (n_free > 0)
    {
       fd_solver.Mult(x_free, y_free);
    }
 
-   // Scatter the solution into y. The free entries of x have already been
-   // copied, so x and y may be the same vector.
+   // Scatter free entries and identity on essential entries into y.
    const real_t *yf_data = y_free.HostRead();
-   real_t *y_data = (&x == &y) ? y.HostReadWrite() : y.HostWrite();
+   real_t *y_data = y.HostWrite();
    for (int k = 0; k < n_free; k++)
    {
       y_data[fmap[k]] = yf_data[k];
    }
-
-   // Identity on the essential entries.
-   const int *ess = ess_tdof_list.HostRead();
-   const int n_ess = ess_tdof_list.Size();
    for (int i = 0; i < n_ess; i++)
    {
-      const int idx = ess[i];
-      y_data[idx] = x_data[idx];
+      y_data[ess[i]] = x_ess[static_cast<std::size_t>(i)];
    }
 }
 

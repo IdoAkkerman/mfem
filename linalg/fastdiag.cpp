@@ -32,7 +32,7 @@ void FastDiagonalizationSolver::Init()
 FastDiagonalizationSolver::FastDiagonalizationSolver(
    const DenseMatrix &Qx_, const Vector &lx_,
    const DenseMatrix &Qy_, const Vector &ly_,
-   double alpha_, double beta_, const Array<int> &lex2glob_, int N)
+   real_t alpha_, real_t beta_, const Array<int> &lex2glob_, int N)
    : Solver(N), alpha(alpha_), beta(beta_),
      Qx(Qx_), Qy(Qy_), lx(lx_), ly(ly_), lex2glob(lex2glob_)
 {
@@ -42,7 +42,7 @@ FastDiagonalizationSolver::FastDiagonalizationSolver(
 #ifdef MFEM_USE_LAPACK
 FastDiagonalizationSolver::FastDiagonalizationSolver(
    DenseMatrix Kx, DenseMatrix Mx, DenseMatrix Ky, DenseMatrix My,
-   double alpha_, double beta_, const Array<int> &lex2glob_, int N)
+   real_t alpha_, real_t beta_, const Array<int> &lex2glob_, int N)
    : Solver(N), alpha(alpha_), beta(beta_), lex2glob(lex2glob_)
 {
    // Solves K q = lambda M q with Q^T M Q = I (LAPACK dsygv)
@@ -54,32 +54,49 @@ FastDiagonalizationSolver::FastDiagonalizationSolver(
 
 void FastDiagonalizationSolver::Mult(const Vector &b, Vector &x) const
 {
-   // 1. Essential DOFs: identity
-   x = b;
+   MFEM_VERIFY(b.Size() == width && x.Size() == height,
+               "Incompatible vector sizes in FastDiagonalizationSolver::Mult.");
 
-   // 2. Gather interior block (column-major, so F's memory is vec(F))
-   double *f = F.GetData();
-   for (int k = 0; k < nx*ny; k++) { f[k] = b[lex2glob[k]]; }
+   const int n_int = nx * ny;
+   const real_t *b_ptr = b.HostRead();
+   const int *l2g = lex2glob.HostRead();
 
-   // 3. Transform: Y = Qx^T F Qy
+   // 1. Gather interior block (column-major, so F's memory is vec(F))
+   real_t *f_in = F.HostWrite();
+   for (int k = 0; k < n_int; k++) { f_in[k] = b_ptr[l2g[k]]; }
+
+   // 2. Transform: Y = Qx^T F Qy
    MultAtB(Qx, F, T);
    mfem::Mult(T, Qy, Y);
 
-   // 4. Divide entrywise by alpha*lambda_i + beta*mu_j
+   // 3. Divide entrywise by alpha*lambda_i + beta*mu_j
+   const real_t *lx_ptr = lx.HostRead();
+   const real_t *ly_ptr = ly.HostRead();
+   real_t *y_ptr = Y.HostReadWrite();
    for (int j = 0; j < ny; j++)
    {
+      const real_t b_ly = beta * ly_ptr[j];
       for (int i = 0; i < nx; i++)
       {
-         Y(i, j) /= alpha*lx(i) + beta*ly(j);
+         const real_t denom = alpha * lx_ptr[i] + b_ly;
+         MFEM_VERIFY(denom != real_t(0),
+                     "Zero eigenvalue denominator in FastDiagonalizationSolver.");
+         y_ptr[i + j * nx] /= denom;
       }
    }
 
-   // 5. Transform back: F = Qx Y Qy^T
+   // 4. Transform back: F = Qx Y Qy^T
    mfem::Mult(Qx, Y, T);
    mfem::MultABt(T, Qy, F);
 
-   // 6. Scatter
-   for (int k = 0; k < nx*ny; k++) { x[lex2glob[k]] = f[k]; }
+   // 5. Copy essential DOFs (identity) and scatter interior block
+   if (&x != &b && n_int < height)
+   {
+      x = b;
+   }
+   const real_t *f_out = F.HostRead();
+   real_t *x_ptr = (n_int < height) ? x.HostReadWrite() : x.HostWrite();
+   for (int k = 0; k < n_int; k++) { x_ptr[l2g[k]] = f_out[k]; }
 }
 
 } // namespace mfem

@@ -1,0 +1,459 @@
+[defaults]
+out_dir = "plots"
+tables_dir = "tables"
+dpi = 300
+theme = "paper"
+font_family = "serif"
+font_size = 10.0
+palette = "okabe_ito"
+grid = "both"
+legend_loc = "best"
+
+[label_maps.series]
+legacy = "Legacy (SparseMatrix)"
+kronecker = "Kronecker (Matrix-Free)"
+
+# =============================================================================
+# 1. Operator Assembly Cost & Scaling
+# =============================================================================
+
+[[plots]]
+name = "asm01_operator_assembly_vs_dofs"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "scaling"]
+title = "Operator Assembly Time vs. Free DoFs (Affine Square, $k$-refinement)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Operator assembly time (s)"
+xscale = "log"
+yscale = "log"
+reference_slopes = [1.0]
+slope_var = "N"
+facet_order = [2, 4, 6]
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    operator_assembly AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND assembly IN ('legacy', 'kronecker')
+  AND operator_assembly > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "asm02_operator_assembly_vs_order"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "order"]
+title = "Operator Assembly Time vs. Polynomial Order $p$ (Affine Square)"
+xlabel = "Polynomial order ($p$)"
+ylabel = "Operator assembly time (s)"
+xscale = "linear"
+yscale = "log"
+xticks = "from_data"
+facet_order = [3, 4, 5]
+facet_title_template = "Refinement $r = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    p AS x,
+    operator_assembly AS y,
+    assembly AS series,
+    ref_levels AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND assembly IN ('legacy', 'kronecker')
+  AND operator_assembly > 0
+ORDER BY ref_levels, assembly, p
+"""
+
+[[plots]]
+name = "asm03_assembly_speedup_vs_dofs"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "speedup"]
+title = "Kronecker Operator Assembly Speedup over Legacy (Affine Square)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Assembly speedup ($T_{\\mathrm{legacy}} / T_{\\mathrm{kronecker}}$)"
+xscale = "log"
+yscale = "linear"
+ylim = [0, "auto"]
+hlines = [{ val = 1.0, label = "1x break-even", color = "gray", linestyle = "--" }]
+series_order = ["p=2", "p=4", "p=6"]
+sql = """
+SELECT
+    l.num_free_dofs AS x,
+    l.operator_assembly / k.operator_assembly AS y,
+    'p=' || l.p AS series
+FROM runs_ok l
+JOIN runs_ok k
+  ON l.mesh_name = k.mesh_name
+ AND l.p = k.p
+ AND l.ref_levels = k.ref_levels
+ AND l.solver = k.solver
+ AND l.prec = k.prec
+ AND l.ref_strategy = k.ref_strategy
+ AND l.rtol = k.rtol
+WHERE l.mesh_name = 'square_affine'
+  AND l.assembly = 'legacy'
+  AND k.assembly = 'kronecker'
+  AND l.solver = 'cg'
+  AND l.prec = 'kronecker-fd'
+  AND l.ref_strategy = 'k'
+  AND l.rtol = 1e-10
+  AND l.operator_assembly > 0
+  AND k.operator_assembly > 0
+ORDER BY l.p, l.num_free_dofs
+"""
+
+[[plots]]
+name = "asm04_assembly_time_per_dof"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "scaling"]
+title = "Operator Assembly Time per Free DoF (Affine Square)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Assembly time per free DoF (s/DoF)"
+xscale = "log"
+yscale = "log"
+facet_order = [2, 4, 6]
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    assembly_time_per_free_dof AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND assembly IN ('legacy', 'kronecker')
+  AND assembly_time_per_free_dof > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+# =============================================================================
+# 2. End-to-End Total Time & Solve Time Comparison
+# =============================================================================
+
+[[plots]]
+name = "asm05_total_time_vs_dofs"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "total"]
+title = "End-to-End Wall Time: Legacy vs. Kronecker Assembly (Kronecker-FD)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Total wall time (s)"
+xscale = "log"
+yscale = "log"
+reference_slopes = [1.0]
+slope_var = "N"
+facet_order = [2, 4, 6]
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    total_time_sec AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND assembly IN ('legacy', 'kronecker')
+  AND total_time_sec > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "asm06_total_time_speedup_vs_dofs"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "speedup", "total"]
+title = "End-to-End Wall Time Speedup: Kronecker over Legacy Assembly"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Total speedup ($T_{\\mathrm{legacy}} / T_{\\mathrm{kronecker}}$)"
+xscale = "log"
+yscale = "linear"
+ylim = [0, "auto"]
+hlines = [{ val = 1.0, label = "1x break-even", color = "gray", linestyle = "--" }]
+series_order = ["p=2", "p=4", "p=6"]
+sql = """
+SELECT
+    l.num_free_dofs AS x,
+    l.total_time_sec / k.total_time_sec AS y,
+    'p=' || l.p AS series
+FROM runs_ok l
+JOIN runs_ok k
+  ON l.mesh_name = k.mesh_name
+ AND l.p = k.p
+ AND l.ref_levels = k.ref_levels
+ AND l.solver = k.solver
+ AND l.prec = k.prec
+ AND l.ref_strategy = k.ref_strategy
+ AND l.rtol = k.rtol
+WHERE l.mesh_name = 'square_affine'
+  AND l.assembly = 'legacy'
+  AND k.assembly = 'kronecker'
+  AND l.solver = 'cg'
+  AND l.prec = 'kronecker-fd'
+  AND l.ref_strategy = 'k'
+  AND l.rtol = 1e-10
+  AND l.total_time_sec > 0
+  AND k.total_time_sec > 0
+ORDER BY l.p, l.num_free_dofs
+"""
+
+[[plots]]
+name = "asm07_solve_time_vs_dofs"
+kind = "line"
+subdir = "assembly"
+tags = ["assembly", "solve"]
+title = "Krylov Solve Time: Legacy vs. Kronecker Assembly (Kronecker-FD)"
+xlabel = "Free DoFs ($N$)"
+ylabel = "Solve time (s)"
+xscale = "log"
+yscale = "log"
+facet_order = [2, 4, 6]
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    solve AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND solver = 'cg'
+  AND prec = 'kronecker-fd'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND assembly IN ('legacy', 'kronecker')
+  AND solve > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+# =============================================================================
+# 3. Stage Breakdowns (Absolute & Percentage Share)
+# =============================================================================
+
+[[plots]]
+name = "asm08_stage_breakdown_abs"
+kind = "stacked"
+subdir = "assembly"
+tags = ["assembly", "breakdown"]
+title = "Wall-Time Breakdown (Seconds): Legacy vs. Kronecker Assembly"
+xlabel = "Refinement level"
+ylabel = "Wall time (s)"
+normalize = false
+annotate_totals = true
+annotate_dofs = true
+x_order = ["r=3", "r=4", "r=5"]
+series_order = ["legacy", "kronecker"]
+facet_order = [2, 4, 6]
+facet_title_template = "Order $p = {value}$"
+stage_order = ["operator_assembly", "prec_univariate", "prec_eigendecomp", "prec_fd_construct", "prec_other_setup", "solve"]
+sql = """
+WITH base AS (
+    SELECT *
+    FROM runs_ok
+    WHERE mesh_name = 'square_affine'
+      AND solver = 'cg'
+      AND prec = 'kronecker-fd'
+      AND ref_strategy = 'k'
+      AND rtol = 1e-10
+      AND assembly IN ('legacy', 'kronecker')
+)
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'operator_assembly' AS stage, MAX(0.0, COALESCE(operator_assembly, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_univariate' AS stage, MAX(0.0, COALESCE(prec_univariate_assembly, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_eigendecomp' AS stage, MAX(0.0, COALESCE(prec_eigendecomp, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_fd_construct' AS stage, MAX(0.0, COALESCE(prec_fd_construct, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_other_setup' AS stage, MAX(0.0, COALESCE(prec_other_setup, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'solve' AS stage, MAX(0.0, COALESCE(solve, 0.0)) AS y, num_free_dofs AS dofs FROM base
+"""
+
+[plots.stage_labels]
+operator_assembly = { label = "Operator Assembly", color = "blue" }
+prec_univariate = { label = "1D Kronecker Factors", color = "sky" }
+prec_eigendecomp = { label = "1D Eigendecomp", color = "orange" }
+prec_fd_construct = { label = "FD Construction", color = "purple" }
+prec_other_setup = { label = "Other Prec Setup", color = "vermillion" }
+solve = { label = "Krylov Solve", color = "green" }
+
+[[plots]]
+name = "asm09_stage_breakdown_pct"
+kind = "stacked"
+subdir = "assembly"
+tags = ["assembly", "breakdown"]
+title = "Wall-Time Stage Share (%): Legacy vs. Kronecker Assembly"
+xlabel = "Refinement level"
+ylabel = "Share of wall time (%)"
+normalize = true
+annotate_totals = true
+annotate_dofs = true
+x_order = ["r=3", "r=4", "r=5"]
+series_order = ["legacy", "kronecker"]
+facet_order = [2, 4, 6]
+facet_title_template = "Order $p = {value}$"
+stage_order = ["operator_assembly", "prec_univariate", "prec_eigendecomp", "prec_fd_construct", "prec_other_setup", "solve"]
+sql = """
+WITH base AS (
+    SELECT *
+    FROM runs_ok
+    WHERE mesh_name = 'square_affine'
+      AND solver = 'cg'
+      AND prec = 'kronecker-fd'
+      AND ref_strategy = 'k'
+      AND rtol = 1e-10
+      AND assembly IN ('legacy', 'kronecker')
+)
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'operator_assembly' AS stage, MAX(0.0, COALESCE(operator_assembly, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_univariate' AS stage, MAX(0.0, COALESCE(prec_univariate_assembly, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_eigendecomp' AS stage, MAX(0.0, COALESCE(prec_eigendecomp, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_fd_construct' AS stage, MAX(0.0, COALESCE(prec_fd_construct, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'prec_other_setup' AS stage, MAX(0.0, COALESCE(prec_other_setup, 0.0)) AS y, num_free_dofs AS dofs FROM base
+UNION ALL
+SELECT 'r=' || ref_levels AS x, assembly AS series, p AS facet, 'solve' AS stage, MAX(0.0, COALESCE(solve, 0.0)) AS y, num_free_dofs AS dofs FROM base
+"""
+
+[plots.stage_labels]
+operator_assembly = { label = "Operator Assembly", color = "blue" }
+prec_univariate = { label = "1D Kronecker Factors", color = "sky" }
+prec_eigendecomp = { label = "1D Eigendecomp", color = "orange" }
+prec_fd_construct = { label = "FD Construction", color = "purple" }
+prec_other_setup = { label = "Other Prec Setup", color = "vermillion" }
+solve = { label = "Krylov Solve", color = "green" }
+
+# =============================================================================
+# 4. Booktabs Summary Tables (Time & Speedup)
+# =============================================================================
+
+[[plots]]
+name = "table_operator_assembly_speedup"
+kind = "table"
+subdir = "assembly"
+tags = ["assembly", "table"]
+title = "Operator Assembly Time and Speedup: Legacy vs. Kronecker (Affine Square)"
+row_group_header = "Order"
+row_header = "Assembly"
+value_fmt = "time_and_speedup"
+highlight_best = "min"
+write_markdown = true
+row_group_order = ["p=2", "p=4", "p=6"]
+row_order = ["legacy", "kronecker"]
+col_order = ["r=3", "r=4", "r=5"]
+sql = """
+WITH base AS (
+    SELECT
+        p,
+        ref_levels,
+        assembly,
+        operator_assembly,
+        status,
+        converged
+    FROM runs_ok
+    WHERE mesh_name = 'square_affine'
+      AND solver = 'cg'
+      AND prec = 'kronecker-fd'
+      AND ref_strategy = 'k'
+      AND rtol = 1e-10
+      AND assembly IN ('legacy', 'kronecker')
+)
+SELECT
+    'p=' || b.p AS row_group,
+    b.assembly AS row_key,
+    'r=' || b.ref_levels AS col_key,
+    b.operator_assembly AS val,
+    CASE
+        WHEN b.operator_assembly > 0 AND ref.operator_assembly IS NOT NULL
+        THEN ref.operator_assembly / b.operator_assembly
+    END AS secondary_val,
+    b.status,
+    b.converged
+FROM base b
+LEFT JOIN base ref
+  ON ref.p = b.p
+ AND ref.ref_levels = b.ref_levels
+ AND ref.assembly = 'legacy'
+ORDER BY b.p, b.assembly, b.ref_levels
+"""
+
+[[plots]]
+name = "table_total_time_assembly_speedup"
+kind = "table"
+subdir = "assembly"
+tags = ["assembly", "table"]
+title = "End-to-End Total Wall Time and Speedup: Legacy vs. Kronecker (Affine Square)"
+row_group_header = "Order"
+row_header = "Assembly"
+value_fmt = "time_and_speedup"
+highlight_best = "min"
+write_markdown = true
+row_group_order = ["p=2", "p=4", "p=6"]
+row_order = ["legacy", "kronecker"]
+col_order = ["r=3", "r=4", "r=5"]
+sql = """
+WITH base AS (
+    SELECT
+        p,
+        ref_levels,
+        assembly,
+        total_time_sec,
+        status,
+        converged
+    FROM runs_ok
+    WHERE mesh_name = 'square_affine'
+      AND solver = 'cg'
+      AND prec = 'kronecker-fd'
+      AND ref_strategy = 'k'
+      AND rtol = 1e-10
+      AND assembly IN ('legacy', 'kronecker')
+)
+SELECT
+    'p=' || b.p AS row_group,
+    b.assembly AS row_key,
+    'r=' || b.ref_levels AS col_key,
+    b.total_time_sec AS val,
+    CASE
+        WHEN b.total_time_sec > 0 AND ref.total_time_sec IS NOT NULL
+        THEN ref.total_time_sec / b.total_time_sec
+    END AS secondary_val,
+    b.status,
+    b.converged
+FROM base b
+LEFT JOIN base ref
+  ON ref.p = b.p
+ AND ref.ref_levels = b.ref_levels
+ AND ref.assembly = 'legacy'
+ORDER BY b.p, b.assembly, b.ref_levels
+"""

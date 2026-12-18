@@ -102,6 +102,7 @@ struct TensorGridLayout
 {
    int num_axes = 0;
    bool is_nurbs_space = false;
+   real_t axis_coord_scale[3] = {real_t(0), real_t(0), real_t(0)};
    Array<int> poly_degree_per_axis;     // Polynomial degree per axis.
    Array<int> global_dofs_per_axis;     // Global 1D DOF count per axis.
    Array<int> axis_slice_elements[3];   // 1D element strip along each axis.
@@ -345,6 +346,7 @@ void ExtractH1TensorLayout(const Mesh &mesh,
       const real_t coord_scale =
          std::max(axis_span, std::max(std::abs(sorted_axis_coords[0]),
                                       std::abs(sorted_axis_coords.Last())));
+      grid_layout.axis_coord_scale[axis] = coord_scale;
       axis_tol[axis] = base_tol * coord_scale;
 
       Array<real_t> &axis_grid_lines = unique_grid_coords[axis];
@@ -596,7 +598,8 @@ void ExtractSinglePatchNURBSTensorLayout(const Mesh &mesh,
 
 // Verify that a single-patch NURBS mesh has an axis-aligned separable control
 // net: x_d(I_0, ..., I_{dim-1}) = P_d(I_d) with strictly increasing P_d.
-void ValidateSeparableNURBSGeometry(const Mesh &mesh)
+void ValidateSeparableNURBSGeometry(const Mesh &mesh,
+                                    real_t axis_coord_scale_out[3])
 {
    const int num_axes = mesh.Dimension();
    MFEM_VERIFY(num_axes >= 1 && num_axes <= 3 &&
@@ -672,6 +675,7 @@ void ValidateSeparableNURBSGeometry(const Mesh &mesh)
       const real_t coord_scale =
          std::max(axis_span,
                   std::max(std::abs(min_coord), std::abs(max_coord)));
+      axis_coord_scale_out[axis] = coord_scale;
       const real_t separability_tol = base_tol * coord_scale;
 
       // Require strictly increasing control coordinates (positive orientation).
@@ -775,10 +779,17 @@ void Assemble1DAxisMatrices(Mesh &mesh,
                         "Non-positive diagonal Jacobian in Kronecker "
                         "assembly.");
          }
+         const real_t geom_order_scale =
+            static_cast<real_t>(std::max(1, elem_trans->Order()));
          for (int row = 0; row < num_axes; ++row)
          {
-            // J(r, c) = dx_r / dxi_c shares the physical scale of J(r, r).
-            const real_t off_diag_tol = base_tol * jacobian(row, row);
+            // J(r, c) = sum_a x_{a,r} dN_a/dxi_c cancels O(coord_scale[r])
+            // values weighted by O(p_geom) reference derivatives, so roundoff
+            // does not shrink with element size J(r, r).
+            const real_t off_diag_tol =
+               base_tol * std::max(jacobian(row, row),
+                                   grid_layout.axis_coord_scale[row] *
+                                   geom_order_scale);
             for (int col = 0; col < num_axes; ++col)
             {
                if (row != col)
@@ -1011,7 +1022,7 @@ void KroneckerBilinearFormExtension::Assemble()
    {
       MFEM_VERIFY(fe_space->GetNURBSext() != nullptr,
                   "NURBSFECollection space has null NURBSExtension.");
-      ValidateSeparableNURBSGeometry(mesh);
+      ValidateSeparableNURBSGeometry(mesh, grid_layout.axis_coord_scale);
       ExtractSinglePatchNURBSTensorLayout(
          mesh, *fe_space, *fe_space->GetNURBSext(), grid_layout);
    }

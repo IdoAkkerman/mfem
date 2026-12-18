@@ -40,14 +40,15 @@ square_affine = "meshes/square-nurbs.mesh"
 square_deformed = "meshes/square-nurbs-deformed.mesh"
 square_dist = "meshes/square-nurbs-distorted.mesh"
 
+# Factual geometric separability flag (constant weights + axis-aligned control net).
 [mesh_metadata.square_affine]
-distortion = 0.0
+separable = true
 
 [mesh_metadata.square_deformed]
-distortion = 0.25
+separable = false
 
 [mesh_metadata.square_dist]
-distortion = 0.5
+separable = false
 
 [defaults]
 problem = "const-1"
@@ -106,3 +107,8 @@ order = "2..6:2"
 ref_levels = "3..5"
 assembly = ["legacy", "kronecker"]
 prec = "kronecker-fd"
+
+# Permanent mathematical restriction: --assembly kronecker requires separable B-spline meshes.
+[[sweeps.exclude]]
+separable = false
+assembly = "kronecker"

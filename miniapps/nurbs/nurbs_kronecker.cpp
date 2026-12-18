@@ -12,7 +12,6 @@
 #include "mfem.hpp"
 
 #include "fem/kronecker_bilinearform.hpp"
-#include "linalg/densemat_gen_eigensystem.hpp"
 #include "linalg/fastdiag.hpp"
 #include "linalg/kronecker_preconditioner.hpp"
 
@@ -343,6 +342,232 @@ void ExtractFreeUnivariateFactors(const KroneckerBilinearFormExtension &kext,
          }
       }
    }
+}
+
+bool IsSeparableConstantWeightNURBS(const Mesh &mesh)
+{
+   const int dim = mesh.Dimension();
+   if (dim < 1 || dim > 3 || mesh.SpaceDimension() != dim)
+   {
+      return false;
+   }
+   const NURBSExtension *nurbs_ext = mesh.NURBSExt();
+   const GridFunction *nodes = mesh.GetNodes();
+   if (nurbs_ext == nullptr || nodes == nullptr ||
+       nodes->FESpace() == nullptr ||
+       nodes->FESpace()->GetNURBSext() == nullptr ||
+       nurbs_ext->GetNP() != 1 || nurbs_ext->GetNKV() != dim)
+   {
+      return false;
+   }
+
+   const real_t base_tol = real_t(64) * std::numeric_limits<real_t>::epsilon();
+
+   // Check constant strictly positive weights on both mesh and nodal extensions.
+   const NURBSExtension *weight_exts[2] =
+   {
+      nurbs_ext, nodes->FESpace()->GetNURBSext()
+   };
+   for (int e = 0; e < 2; ++e)
+   {
+      const Vector &w = weight_exts[e]->GetWeights();
+      if (w.Size() <= 0) { return false; }
+      const real_t *wp = w.HostRead();
+      const real_t w0 = wp[0];
+      if (!std::isfinite(static_cast<double>(w0)) || w0 <= real_t(0))
+      {
+         return false;
+      }
+      const real_t wtol = base_tol * w0;
+      for (int i = 1; i < w.Size(); ++i)
+      {
+         if (std::abs(wp[i] - w0) > wtol) { return false; }
+      }
+   }
+
+   const FiniteElementSpace *nodes_fes = nodes->FESpace();
+   const auto *first_nfe =
+      dynamic_cast<const NURBSFiniteElement *>(nodes_fes->GetFE(0));
+   if (first_nfe == nullptr || first_nfe->KnotVectors().Size() != dim)
+   {
+      return false;
+   }
+
+   int n_cp[3] = {1, 1, 1};
+   int p_axis[3] = {0, 0, 0};
+   int total_cp = 1;
+   for (int d = 0; d < dim; ++d)
+   {
+      const KnotVector *kv = first_nfe->KnotVectors()[d];
+      if (kv == nullptr) { return false; }
+      p_axis[d] = kv->GetOrder();
+      n_cp[d] = kv->GetNCP();
+      if (n_cp[d] < 2) { return false; }
+      total_cp *= n_cp[d];
+   }
+   if (total_cp != nodes_fes->GetNDofs()) { return false; }
+
+   std::vector<int> lex_to_dof(static_cast<size_t>(total_cp), -1);
+   Array<int> dofs;
+   int local_total = 1;
+   for (int d = 0; d < dim; ++d) { local_total *= (p_axis[d] + 1); }
+
+   for (int elem = 0; elem < mesh.GetNE(); ++elem)
+   {
+      const auto *nfe =
+         dynamic_cast<const NURBSFiniteElement *>(nodes_fes->GetFE(elem));
+      if (nfe == nullptr || nfe->GetIJK() == nullptr) { return false; }
+      const int *ijk = nfe->GetIJK();
+      nodes_fes->GetElementDofs(elem, dofs);
+      if (dofs.Size() != local_total) { return false; }
+      for (int loc = 0; loc < local_total; ++loc)
+      {
+         int rem = loc;
+         int lex = 0;
+         int stride = 1;
+         for (int d = 0; d < dim; ++d)
+         {
+            const int nloc = p_axis[d] + 1;
+            const int c = ijk[d] + (rem % nloc);
+            rem /= nloc;
+            if (c < 0 || c >= n_cp[d]) { return false; }
+            lex += c * stride;
+            stride *= n_cp[d];
+         }
+         lex_to_dof[static_cast<size_t>(lex)] = dofs[loc];
+      }
+   }
+
+   const real_t *coords = nodes->HostRead();
+   int strides[3] = {1, n_cp[0], n_cp[0] * n_cp[1]};
+   for (int d = 0; d < dim; ++d)
+   {
+      std::vector<real_t> ref_1d(static_cast<size_t>(n_cp[d]));
+      real_t min_c = std::numeric_limits<real_t>::max();
+      real_t max_c = std::numeric_limits<real_t>::lowest();
+      for (int i = 0; i < n_cp[d]; ++i)
+      {
+         const int dof = lex_to_dof[static_cast<size_t>(i * strides[d])];
+         if (dof < 0) { return false; }
+         const real_t v = coords[nodes_fes->DofToVDof(dof, d)];
+         if (!std::isfinite(static_cast<double>(v))) { return false; }
+         ref_1d[static_cast<size_t>(i)] = v;
+         min_c = std::min(min_c, v);
+         max_c = std::max(max_c, v);
+      }
+      const real_t span = max_c - min_c;
+      if (!std::isfinite(static_cast<double>(span)) || span <= real_t(0))
+      {
+         return false;
+      }
+      const real_t mono_tol = base_tol * span;
+      const real_t sep_tol =
+         base_tol * std::max(span, std::max(std::abs(min_c), std::abs(max_c)));
+      for (int i = 1; i < n_cp[d]; ++i)
+      {
+         if (ref_1d[static_cast<size_t>(i)] -
+             ref_1d[static_cast<size_t>(i - 1)] <= mono_tol)
+         {
+            return false;
+         }
+      }
+      for (int lex = 0; lex < total_cp; ++lex)
+      {
+         const int dof = lex_to_dof[static_cast<size_t>(lex)];
+         if (dof < 0) { return false; }
+         const int idx_d = (lex / strides[d]) % n_cp[d];
+         const real_t v = coords[nodes_fes->DofToVDof(dof, d)];
+         if (std::abs(v - ref_1d[static_cast<size_t>(idx_d)]) > sep_tol)
+         {
+            return false;
+         }
+      }
+   }
+   return true;
+}
+
+// Build a parametric-domain [0,1]^d B-spline copy of phys_mesh with identical
+// topology and knot vectors, unit weights, and Greville abscissae control
+// points (exact identity map x(xi) = xi) for Sangalli-Tani FD preconditioning.
+std::unique_ptr<Mesh> BuildParametricProxyMesh(const Mesh &phys_mesh)
+{
+   auto proxy = std::make_unique<Mesh>(phys_mesh);
+   const int dim = proxy->Dimension();
+
+   NURBSExtension *mesh_nurbs = proxy->NURBSExt();
+   GridFunction *nodes = proxy->GetNodes();
+   MFEM_VERIFY(mesh_nurbs != nullptr && nodes != nullptr &&
+               nodes->FESpace() != nullptr,
+               "BuildParametricProxyMesh requires a valid NURBS mesh.");
+
+   mesh_nurbs->GetWeights() = real_t(1.0);
+   FiniteElementSpace *nodes_fes = nodes->FESpace();
+   if (nodes_fes->GetNURBSext() != nullptr &&
+       nodes_fes->GetNURBSext() != mesh_nurbs)
+   {
+      nodes_fes->GetNURBSext()->GetWeights() = real_t(1.0);
+   }
+
+   const auto *first_nfe =
+      dynamic_cast<const NURBSFiniteElement *>(nodes_fes->GetFE(0));
+   MFEM_VERIFY(first_nfe != nullptr && first_nfe->KnotVectors().Size() == dim,
+               "Expected NURBSFiniteElement on parametric proxy mesh.");
+
+   std::vector<std::vector<real_t>> greville(static_cast<size_t>(dim));
+   int p_axis[3] = {0, 0, 0};
+   int local_total = 1;
+   for (int d = 0; d < dim; ++d)
+   {
+      const KnotVector *kv = first_nfe->KnotVectors()[d];
+      MFEM_VERIFY(kv != nullptr, "Null KnotVector on parametric proxy mesh.");
+      const int p_d = kv->GetOrder();
+      const int n_d = kv->GetNCP();
+      MFEM_VERIFY(p_d >= 1 && n_d >= 2 && kv->Size() == n_d + p_d + 1,
+                  "Invalid KnotVector size along axis " << d << ".");
+      p_axis[d] = p_d;
+      local_total *= (p_d + 1);
+
+      greville[static_cast<size_t>(d)].resize(static_cast<size_t>(n_d));
+      for (int i = 0; i < n_d; ++i)
+      {
+         real_t sum = real_t(0);
+         for (int k = 1; k <= p_d; ++k)
+         {
+            sum += (*kv)[i + k];
+         }
+         greville[static_cast<size_t>(d)][static_cast<size_t>(i)] =
+            sum / static_cast<real_t>(p_d);
+      }
+   }
+
+   real_t *nodes_ptr = nodes->HostWrite();
+   Array<int> dofs;
+   for (int elem = 0; elem < proxy->GetNE(); ++elem)
+   {
+      const auto *nfe =
+         dynamic_cast<const NURBSFiniteElement *>(nodes_fes->GetFE(elem));
+      MFEM_VERIFY(nfe != nullptr && nfe->GetIJK() != nullptr,
+                  "Invalid NURBSFiniteElement during proxy construction.");
+      const int *ijk = nfe->GetIJK();
+      nodes_fes->GetElementDofs(elem, dofs);
+      MFEM_VERIFY(dofs.Size() == local_total,
+                  "Unexpected element DoF count on parametric proxy mesh.");
+      for (int loc = 0; loc < local_total; ++loc)
+      {
+         const int dof = dofs[loc];
+         int rem = loc;
+         for (int d = 0; d < dim; ++d)
+         {
+            const int nloc = p_axis[d] + 1;
+            const int c = ijk[d] + (rem % nloc);
+            rem /= nloc;
+            nodes_ptr[nodes_fes->DofToVDof(dof, d)] =
+               greville[static_cast<size_t>(d)][static_cast<size_t>(c)];
+         }
+      }
+   }
+
+   return proxy;
 }
 #endif
 
@@ -882,6 +1107,8 @@ int main(int argc, char *argv[])
                   "Preconditioner 'kronecker-fd' requires a 2D mesh (got dim = "
                   << dim << ").");
 
+      std::unique_ptr<Mesh> param_mesh;
+      std::unique_ptr<FiniteElementSpace> param_fespace;
       std::unique_ptr<BilinearForm> a_kron_prec;
       std::vector<DenseMatrix> K_free;
       std::vector<DenseMatrix> M_free;
@@ -893,9 +1120,33 @@ int main(int argc, char *argv[])
          kext = dynamic_cast<const KroneckerBilinearFormExtension *>(
                    a.GetExtension());
       }
-      else
+      else if (IsSeparableConstantWeightNURBS(mesh))
       {
          a_kron_prec = std::make_unique<BilinearForm>(&fespace);
+         a_kron_prec->SetAssemblyLevel(AssemblyLevel::KRONECKER);
+         a_kron_prec->AddDomainIntegrator(new DiffusionIntegrator(one));
+         a_kron_prec->Assemble();
+         kext = dynamic_cast<const KroneckerBilinearFormExtension *>(
+                   a_kron_prec->GetExtension());
+      }
+      else
+      {
+         // Non-separable or rational NURBS patch: assemble univariate 1D
+         // B-spline factors on a parametric-domain Greville proxy mesh.
+         param_mesh = BuildParametricProxyMesh(mesh);
+         const FiniteElementCollection *param_fec =
+            param_mesh->GetNodalFESpace()->FEColl();
+         param_fespace =
+            std::make_unique<FiniteElementSpace>(param_mesh.get(), param_fec);
+         MFEM_VERIFY(param_fespace->GetTrueVSize() == fespace.GetTrueVSize(),
+                     "Parametric proxy TrueVSize mismatch.");
+         Array<int> param_ess_tdof_list;
+         param_fespace->GetEssentialTrueDofs(ess_bdr, param_ess_tdof_list);
+         MFEM_VERIFY(param_ess_tdof_list == ess_tdof_list,
+                     "Parametric proxy essential DoF list does not match "
+                     "physical space.");
+
+         a_kron_prec = std::make_unique<BilinearForm>(param_fespace.get());
          a_kron_prec->SetAssemblyLevel(AssemblyLevel::KRONECKER);
          a_kron_prec->AddDomainIntegrator(new DiffusionIntegrator(one));
          a_kron_prec->Assemble();
@@ -928,10 +1179,12 @@ int main(int argc, char *argv[])
       for (int d = 0; d < dim; ++d)
       {
          const size_t du = static_cast<size_t>(d);
-         DenseMatrixGenEigensystem eigsys(K_free[du], M_free[du]);
-         eigsys.Eval();
-         eigvecs[du] = eigsys.Eigenvectors();
-         eigvals[du] = eigsys.Eigenvalues();
+         const int n_d = K_free[du].Height();
+         eigvals[du].SetSize(n_d);
+         eigvecs[du].SetSize(n_d, n_d);
+         const BandMatrix K_band(K_free[du]);
+         const BandMatrix M_band(M_free[du]);
+         K_band.Eigensystem(M_band, eigvals[du], eigvecs[du]);
       }
       const auto t_eig_end = Clock::now();
       timings.prec_eigendecomp = ElapsedSeconds(t_eig_start, t_eig_end);
@@ -964,9 +1217,10 @@ int main(int argc, char *argv[])
       {
          id_ptr[i] = i;
       }
+      // 2D Laplacian is M_y (x) K_x + K_y (x) M_x => alpha = 1.0, beta = 1.0.
       fd_solver = std::make_unique<FastDiagonalizationSolver>(
                      eigvecs[0], eigvals[0], eigvecs[1], eigvals[1],
-                     1.0, 0.0, id_lex2glob, n_free);
+                     1.0, 1.0, id_lex2glob, n_free);
       prec = std::make_unique<KroneckerPreconditioner>(
                 stats.num_tdofs, ess_tdof_list, full_sizes_1d,
                 free_dofs_1d, tensor_to_tdof, *fd_solver);
