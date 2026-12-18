@@ -9,14 +9,11 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-#include "unit_tests.hpp"
-#include "../linalg/kronecker.hpp"
 #include "mfem.hpp"
+#include "unit_tests.hpp"
 
-#include <algorithm>
-#include <initializer_list>
 #include <limits>
-#include <utility>
+#include <memory>
 #include <vector>
 
 using namespace mfem;
@@ -24,85 +21,90 @@ using namespace mfem;
 namespace
 {
 
-constexpr real_t kSentinel = real_t(999.25);
+const real_t tol = 1e3 * std::numeric_limits<real_t>::epsilon();
 
-real_t RelativeTol(int scale_factor = 100)
+Vector RandomVector(int n, int seed)
 {
-   return real_t(scale_factor) * std::numeric_limits<real_t>::epsilon();
-}
-
-Vector MakeVector(std::initializer_list<real_t> vals)
-{
-   Vector v(static_cast<int>(vals.size()));
-   std::copy(vals.begin(), vals.end(), v.HostWrite());
-   return v;
-}
-
-DenseMatrix MakeDenseMatrix(int h, int w,
-                            std::initializer_list<real_t> row_vals)
-{
-   DenseMatrix M(h, w);
-   auto it = row_vals.begin();
-   for (int i = 0; i < h; ++i)
-   {
-      for (int j = 0; j < w; ++j)
-      {
-         M(i, j) = *it++;
-      }
-   }
-   return M;
-}
-
-Vector MakeRandomVector(int size, int seed)
-{
-   Vector v(size);
+   Vector v(n);
    v.Randomize(seed);
-   v -= real_t(0.5);
+   v -= 0.5;
    return v;
 }
 
-DenseMatrix MakeRandomDense(int h, int w, int seed)
+DenseMatrix RandomDense(int h, int w, int seed)
 {
-   DenseMatrix M(h, w);
-   Vector view(M.HostWrite(), h * w);
-   view.Randomize(seed);
-   view -= real_t(0.5);
-   return M;
+   DenseMatrix A(h, w);
+   Vector v(A.HostWrite(), h*w);
+   v.Randomize(seed);
+   v -= 0.5;
+   return A;
 }
 
-BandMatrix MakeRandomBand(int n, int bandwidth, int seed, DenseMatrix &ref)
+BandMatrix RandomBand(int h, int w, int bw, int seed)
 {
-   const DenseMatrix raw = MakeRandomDense(n, n, seed);
-   ref.SetSize(n, n);
-   ref = real_t(0.0);
-   BandMatrix B(n, bandwidth);
-   for (int i = 0; i < n; ++i)
+   const DenseMatrix R = RandomDense(h, w, seed);
+   BandMatrix B(h, w, bw);
+   B = 0.0;
+   for (int i = 0; i < h; i++)
    {
-      const int j_begin = std::max(0, i - bandwidth);
-      const int j_end = std::min(n, i + bandwidth + 1);
-      for (int j = j_begin; j < j_end; ++j)
+      for (int j = std::max(0, i - bw); j <= std::min(w - 1, i + bw); j++)
       {
-         ref(i, j) = raw(i, j);
-         B.Elem(i, j) = raw(i, j);
+         B.Elem(i, j) = R(i, j);
       }
    }
    return B;
 }
 
+SparseMatrix RandomSparse(int h, int w, int seed)
+{
+   const DenseMatrix R = RandomDense(h, w, seed);
+   SparseMatrix S(h, w);
+   for (int i = 0; i < h; i++)
+   {
+      for (int j = 0; j < w; j++)
+      {
+         if ((i + 2*j) % 3 != 0) { S.Set(i, j, R(i, j)); }
+      }
+   }
+   S.Finalize();
+   return S;
+}
+
+DenseMatrix ToDense(const Matrix &A)
+{
+   // Elem() reads the data on the host, which may be on the device.
+   if (auto *Ad = dynamic_cast<const DenseMatrix *>(&A)) { Ad->HostRead(); }
+   if (auto *Ab = dynamic_cast<const BandMatrix *>(&A)) { Ab->HostRead(); }
+   if (auto *As = dynamic_cast<const SparseMatrix *>(&A))
+   {
+      As->HostReadI();
+      As->HostReadJ();
+      As->HostReadData();
+   }
+   DenseMatrix D(A.Height(), A.Width());
+   for (int i = 0; i < A.Height(); i++)
+   {
+      for (int j = 0; j < A.Width(); j++) { D(i, j) = A.Elem(i, j); }
+   }
+   return D;
+}
+
+// Reference Kronecker product A (x) B.
 DenseMatrix DenseKron(const DenseMatrix &A, const DenseMatrix &B)
 {
-   const int ha = A.Height(), wa = A.Width();
+   A.HostRead();
+   B.HostRead();
    const int hb = B.Height(), wb = B.Width();
-   DenseMatrix C(ha * hb, wa * wb);
-   for (int ia = 0; ia < ha; ++ia)
+   DenseMatrix C(A.Height()*hb, A.Width()*wb);
+   for (int ia = 0; ia < A.Height(); ia++)
    {
-      for (int ib = 0; ib < hb; ++ib)
+      for (int ja = 0; ja < A.Width(); ja++)
       {
-         for (int ja = 0; ja < wa; ++ja)
+         for (int ib = 0; ib < hb; ib++)
          {
-            for (int jb = 0; jb < wb; ++jb)
+            for (int jb = 0; jb < wb; jb++)
             {
-               C(ia * hb + ib, ja * wb + jb) = A(ia, ja) * B(ib, jb);
+               C(ia*hb + ib, ja*wb + jb) = A(ia, ja) * B(ib, jb);
             }
          }
       }
@@ -110,321 +112,313 @@ DenseMatrix DenseKron(const DenseMatrix &A, const DenseMatrix &B)
    return C;
 }
 
-DenseMatrix DenseKronAll(const std::vector<DenseMatrix> &mats)
+// Reference for KroneckerProductOperator(factors): A_{d-1} (x) ... (x) A_0.
+DenseMatrix Reference(const std::vector<const Matrix *> &factors)
 {
-   DenseMatrix acc = mats[0];
-   for (size_t k = 1; k < mats.size(); ++k)
+   DenseMatrix C = ToDense(*factors[0]);
+   for (size_t k = 1; k < factors.size(); k++)
    {
-      acc = DenseKron(acc, mats[k]);
+      C = DenseKron(ToDense(*factors[k]), C);
    }
-   return acc;
+   return C;
 }
 
-real_t RelativeDiffL2(const Vector &actual, const Vector &expected)
+real_t RelError(const Vector &y, const Vector &y_ref)
 {
-   Vector diff(actual);
-   diff -= expected;
-   const real_t denom = expected.Norml2();
-   return (denom > real_t(0.0)) ? (diff.Norml2() / denom) : diff.Norml2();
+   Vector diff(y);
+   diff -= y_ref;
+   return diff.Normlinf() / std::max(y_ref.Normlinf(), real_t(1.0));
 }
 
-void CheckOp(const char *label, const Operator &op, const DenseMatrix &ref,
-             int seed, real_t tol)
+// Compare Mult, MultTranspose and ToSparseMatrix with the reference matrix.
+void CheckAgainstReference(const KroneckerProductOperator &op,
+                           const DenseMatrix &ref, int seed)
 {
-   CAPTURE(label);
    REQUIRE(op.Height() == ref.Height());
    REQUIRE(op.Width() == ref.Width());
 
-   const Vector x = MakeRandomVector(op.Width(), seed);
+   const Vector x = RandomVector(op.Width(), seed);
    Vector y(op.Height()), y_ref(op.Height());
-   y = kSentinel;
+   y = 999.0;
    op.Mult(x, y);
    ref.Mult(x, y_ref);
-   {
-      INFO("Mult");
-      REQUIRE(RelativeDiffL2(y, y_ref) <= tol);
-   }
+   REQUIRE(RelError(y, y_ref) <= tol);
 
-   const Vector z = MakeRandomVector(op.Height(), seed + 1);
+   const Vector z = RandomVector(op.Height(), seed + 1);
    Vector w(op.Width()), w_ref(op.Width());
-   w = -kSentinel;
+   w = 999.0;
    op.MultTranspose(z, w);
    ref.MultTranspose(z, w_ref);
-   {
-      INFO("MultTranspose");
-      REQUIRE(RelativeDiffL2(w, w_ref) <= tol);
-   }
+   REQUIRE(RelError(w, w_ref) <= tol);
+
+   std::unique_ptr<SparseMatrix> S(op.ToSparseMatrix());
+   DenseMatrix S_dense = ToDense(*S);
+   S_dense -= ref;
+   REQUIRE(S_dense.MaxMaxNorm() <= tol);
 }
+
+// Compare a TensorMult override with the default Matrix implementation.
+void CheckTensorMult(const Matrix &A, int I, int O, int seed)
+{
+   const int M = A.Height(), N = A.Width();
+
+   // Compare with the default implementation applied to a DenseMatrix copy,
+   // which does not depend on the Mult of the type being tested.
+   const DenseMatrix A_dense = ToDense(A);
+
+   const Vector x = RandomVector(I*N*O, seed);
+   Vector y(I*M*O), y_ref(I*M*O);
+   A.TensorMult(I, O, x, y);
+   A_dense.Matrix::TensorMult(I, O, x, y_ref);
+   REQUIRE(RelError(y, y_ref) <= tol);
+
+   const Vector z = RandomVector(I*M*O, seed + 1);
+   Vector w(I*N*O), w_ref(I*N*O);
+   A.TensorMultTranspose(I, O, z, w);
+   A_dense.Matrix::TensorMultTranspose(I, O, z, w_ref);
+   REQUIRE(RelError(w, w_ref) <= tol);
+}
+
+// A DenseMatrix that counts how often it is deleted.
+struct CountedDenseMatrix : public DenseMatrix
+{
+   int &deleted;
+   CountedDenseMatrix(const DenseMatrix &A, int &deleted_)
+      : DenseMatrix(A), deleted(deleted_) { }
+   ~CountedDenseMatrix() override { deleted++; }
+};
 
 } // namespace
 
-TEST_CASE("KroneckerProductOperator Mult and MultTranspose",
-          "[Linalg][KroneckerProductOperator]")
+TEST_CASE("Matrix::TensorMult", "[KroneckerProductOperator][GPU]")
 {
-   SECTION("Golden rectangular action via base Operator")
+   const int sizes[][2] = {{1, 1}, {1, 7}, {4, 1}, {3, 5}};
+
+   SECTION("DenseMatrix")
    {
-      const DenseMatrix A = MakeDenseMatrix(2, 3,
-      {
-         real_t(1), real_t(2), real_t(-1),
-         real_t(3), real_t(0), real_t(4)
-      });
-      const DenseMatrix B = MakeDenseMatrix(2, 2,
-      {
-         real_t(2), real_t(-3),
-         real_t(5), real_t(7)
-      });
-      const Vector x = MakeVector(
-      {
-         real_t(1), real_t(2), real_t(3), real_t(-1), real_t(4), real_t(5)
-      });
-      const Vector exp_y = MakeVector(
-      {
-         real_t(21), real_t(-20), real_t(-40), real_t(277)
-      });
-      const Vector z = MakeVector(
-      {
-         real_t(1), real_t(-2), real_t(3), real_t(4)
-      });
-      const Vector exp_w = MakeVector(
-      {
-         real_t(70), real_t(40), real_t(-16),
-         real_t(-34), real_t(112), real_t(93)
-      });
-
-      const KroneckerProductOperator kron_op({&A, &B});
-      const Operator &op = kron_op;
-      REQUIRE(op.Height() == 4);
-      REQUIRE(op.Width() == 6);
-
-      Vector y(4), w(6);
-      y = kSentinel;
-      w = -kSentinel;
-      op.Mult(x, y);
-      op.MultTranspose(z, w);
-
-      const real_t tol = RelativeTol(10);
-      REQUIRE(RelativeDiffL2(y, exp_y) <= tol);
-      REQUIRE(RelativeDiffL2(w, exp_w) <= tol);
+      const DenseMatrix A = RandomDense(4, 6, 1);
+      int seed = 10;
+      for (auto &s : sizes) { CheckTensorMult(A, s[0], s[1], seed++); }
    }
 
+   SECTION("BandMatrix")
+   {
+      // Bandwidths 1 to 4 have compile-time specializations, 5 does not.
+      int seed = 20;
+      for (int bw = 1; bw <= 5; bw++)
+      {
+         CAPTURE(bw);
+         const BandMatrix square = RandomBand(13, 13, bw, seed++);
+         const BandMatrix tall = RandomBand(15, 8, bw, seed++);
+         const BandMatrix wide = RandomBand(6, 12, bw, seed++);
+         for (const BandMatrix *B : {&square, &tall, &wide})
+         {
+            CAPTURE(B->Height(), B->Width());
+            for (auto &s : sizes) { CheckTensorMult(*B, s[0], s[1], seed++); }
+
+            // BandMatrix::Mult uses the same kernel as TensorMult with I = 1.
+            const Vector x = RandomVector(B->Width(), seed++);
+            Vector y(B->Height()), y_ref(B->Height());
+            B->Mult(x, y);
+            ToDense(*B).Mult(x, y_ref);
+            REQUIRE(RelError(y, y_ref) <= tol);
+         }
+      }
+   }
+}
+
+TEST_CASE("KroneckerProductOperator ordering",
+          "[KroneckerProductOperator][GPU]")
+{
+   // Factor 0 varies fastest: the operator {A, B} is the matrix B (x) A.
+   DenseMatrix A(2, 2), B(3, 2);
+   A(0, 0) = 1.0; A(0, 1) = 2.0;
+   A(1, 0) = 3.0; A(1, 1) = 4.0;
+   B(0, 0) = 1.0; B(0, 1) = 0.0;
+   B(1, 0) = 0.0; B(1, 1) = 10.0;
+   B(2, 0) = 100.0; B(2, 1) = 0.0;
+   KroneckerProductOperator op({&A, &B});
+
+   // x(i_A, i_B) = x[i_A + 2*i_B]; only i_B = 1 is nonzero.
+   Vector x(4);
+   x = 0.0;
+   x(2) = 1.0;
+   x(3) = 1.0;
+   Vector y(6);
+   op.Mult(x, y);
+   y.HostReadWrite();
+
+   // y(i_A, i_B) = sum B(i_B, 1) * A(i_A, :) * (1, 1).
+   const real_t expected[6] = {0.0, 0.0, 30.0, 70.0, 0.0, 0.0};
+   for (int i = 0; i < 6; i++) { REQUIRE(y(i) == MFEM_Approx(expected[i])); }
+
+   CheckAgainstReference(op, DenseKron(B, A), 1);
+}
+
+TEST_CASE("KroneckerProductOperator products",
+          "[KroneckerProductOperator][GPU]")
+{
    SECTION("Single factor")
    {
-      const DenseMatrix A = MakeRandomDense(5, 3, 101);
-      const KroneckerProductOperator op_d({&A});
-      CheckOp("N=1 Dense", op_d, A, 102, RelativeTol(100));
-
-      DenseMatrix B_ref;
-      const BandMatrix B = MakeRandomBand(5, 1, 103, B_ref);
-      const KroneckerProductOperator op_b({&B});
-      CheckOp("N=1 Band", op_b, B_ref, 104, RelativeTol(100));
+      const DenseMatrix A = RandomDense(4, 3, 1);
+      KroneckerProductOperator op({&A});
+      CheckAgainstReference(op, A, 2);
    }
 
-   SECTION("Mixed factors and contraction reordering")
+   SECTION("Square dense factors")
    {
-      // Expanding outer + banded middle + shrinking inner:
-      // naive order exceeds max(height, width), exercising Smith's-rule
-      // reordering and hitting Dense (outer=1, inner>1), Dense (outer>1,
-      // inner=1), and Band (outer>1, inner>1, bw=2).
-      {
-         const DenseMatrix D0 = MakeRandomDense(6, 2, 201);
-         DenseMatrix B1_ref;
-         const BandMatrix B1 = MakeRandomBand(4, 2, 202, B1_ref);
-         const DenseMatrix D2 = MakeRandomDense(2, 5, 203);
-         const KroneckerProductOperator op({&D0, &B1, &D2});
-         CheckOp("Dense(6x2), Band(4x4, bw=2), Dense(2x5)",
-                 op, DenseKronAll({D0, B1_ref, D2}), 204, RelativeTol(300));
-      }
+      const DenseMatrix A = RandomDense(3, 3, 3);
+      const DenseMatrix B = RandomDense(4, 4, 4);
+      const DenseMatrix C = RandomDense(2, 2, 5);
+      KroneckerProductOperator op({&A, &B, &C});
+      CheckAgainstReference(op, Reference({&A, &B, &C}), 6);
+   }
 
-      // Diagonal outer + unit-output middle + banded inner:
-      // covers Band (outer=1, inner>1, bw=0), Dense (outer>1, inner>1) with
-      // a unit extent, and Band (outer>1, inner=1, bw=2).
-      {
-         DenseMatrix B0_ref, B2_ref;
-         const BandMatrix B0 = MakeRandomBand(4, 0, 211, B0_ref);
-         const DenseMatrix D1 = MakeRandomDense(1, 4, 212);
-         const BandMatrix B2 = MakeRandomBand(4, 2, 213, B2_ref);
-         const KroneckerProductOperator op({&B0, &D1, &B2});
-         CheckOp("Band(4x4, bw=0), Dense(1x4), Band(4x4, bw=2)",
-                 op, DenseKronAll({B0_ref, D1, B2_ref}), 214,
-                 RelativeTol(300));
-      }
+   SECTION("Rectangular factors, reordered steps")
+   {
+      // Factor 0 shrinks, factor 1 expands, factor 2 is square.
+      const DenseMatrix A = RandomDense(2, 5, 7);
+      const DenseMatrix B = RandomDense(6, 3, 8);
+      const DenseMatrix C = RandomDense(4, 4, 9);
+      KroneckerProductOperator op({&A, &B, &C});
+      CheckAgainstReference(op, Reference({&A, &B, &C}), 10);
+   }
+
+   SECTION("Mixed dense, band and sparse factors")
+   {
+      const DenseMatrix A = RandomDense(3, 4, 11);
+      const BandMatrix B = RandomBand(5, 5, 1, 12);
+      const SparseMatrix C = RandomSparse(4, 3, 13);
+      const BandMatrix D = RandomBand(2, 3, 1, 14);
+      KroneckerProductOperator op({&A, &B, &C, &D});
+      CheckAgainstReference(op, Reference({&A, &B, &C, &D}), 15);
    }
 }
 
-TEST_CASE("KroneckerProductOperator API and Semantics",
-          "[Linalg][KroneckerProductOperator]")
+TEST_CASE("KroneckerProductOperator in place",
+          "[KroneckerProductOperator][GPU]")
 {
-   SECTION("Constructors and accessors")
+   const DenseMatrix A = RandomDense(3, 3, 1);
+   const BandMatrix B = RandomBand(4, 4, 1, 2);
+
+   for (int d = 1; d <= 2; d++)
    {
-      const DenseMatrix D0 = MakeRandomDense(3, 2, 301);
-      const DenseMatrix D1 = MakeRandomDense(2, 4, 302);
-      DenseMatrix B0_ref, B1_ref;
-      const BandMatrix B0 = MakeRandomBand(4, 1, 303, B0_ref);
-      const BandMatrix B1 = MakeRandomBand(3, 1, 304, B1_ref);
+      CAPTURE(d);
+      std::unique_ptr<KroneckerProductOperator> op(
+         d == 1 ? new KroneckerProductOperator({&A})
+         : new KroneckerProductOperator({&A, &B}));
 
-      Array<KroneckerProductOperator::Factor> mixed;
-      mixed.Append(&D0);
-      mixed.Append(&B0);
-      const KroneckerProductOperator op_mixed(mixed);
-      REQUIRE(op_mixed.NumFactors() == 2);
-      REQUIRE(op_mixed.GetHeight(0) == 3);
-      REQUIRE(op_mixed.GetWidth(0) == 2);
-      REQUIRE(op_mixed.GetHeight(1) == 4);
-      REQUIRE(op_mixed.GetWidth(1) == 4);
-      REQUIRE(&op_mixed.GetFactor(0) == &D0);
-      REQUIRE(&op_mixed.GetFactor(1) == &B0);
-      CheckOp("Array<Factor>", op_mixed, DenseKron(D0, B0_ref),
-              310, RelativeTol(200));
+      const Vector x = RandomVector(op->Width(), 3);
+      Vector y_ref(op->Height());
+      op->Mult(x, y_ref);
+      Vector y(x);
+      op->Mult(y, y);
+      REQUIRE(RelError(y, y_ref) <= tol);
 
-      Array<const DenseMatrix *> dense_arr;
-      dense_arr.Append(&D0);
-      dense_arr.Append(&D1);
-      const KroneckerProductOperator op_dense(dense_arr);
-      CheckOp("Array<const DenseMatrix *>", op_dense, DenseKron(D0, D1),
-              311, RelativeTol(200));
+      op->MultTranspose(x, y_ref);
+      y = x;
+      op->MultTranspose(y, y);
+      REQUIRE(RelError(y, y_ref) <= tol);
+   }
+}
 
-      Array<const BandMatrix *> band_arr;
-      band_arr.Append(&B0);
-      band_arr.Append(&B1);
-      const KroneckerProductOperator op_band(band_arr);
-      CheckOp("Array<const BandMatrix *>", op_band, DenseKron(B0_ref, B1_ref),
-              312, RelativeTol(200));
+TEST_CASE("KroneckerProductOperator diagonal",
+          "[KroneckerProductOperator][GPU]")
+{
+   const DenseMatrix A = RandomDense(3, 3, 1);
+   const BandMatrix B = RandomBand(4, 4, 2, 2);
+   const DenseMatrix C = RandomDense(2, 2, 3);
+   KroneckerProductOperator op({&A, &B, &C});
+
+   const DenseMatrix ref = Reference({&A, &B, &C});
+   Vector diag(op.Height());
+   op.AssembleDiagonal(diag);
+   for (int i = 0; i < op.Height(); i++)
+   {
+      REQUIRE(diag(i) == MFEM_Approx(ref(i, i)));
+   }
+}
+
+TEST_CASE("KroneckerProductOperator constructors",
+          "[KroneckerProductOperator][GPU]")
+{
+   DenseMatrix A = RandomDense(3, 2, 1);
+   DenseMatrix B = RandomDense(2, 4, 2);
+   const DenseMatrix ref = Reference({&A, &B});
+
+   SECTION("Array of const Matrix pointers")
+   {
+      Array<const Matrix *> factors({&A, &B});
+      KroneckerProductOperator op(factors);
+      REQUIRE(op.NumFactors() == 2);
+      REQUIRE(&op.GetFactor(1) == &B);
+      CheckAgainstReference(op, ref, 3);
    }
 
-   SECTION("Non-owning factor mutation")
+   SECTION("Array of DenseMatrix pointers")
    {
-      DenseMatrix A = MakeRandomDense(3, 2, 320);
-      DenseMatrix B_ref;
-      BandMatrix B = MakeRandomBand(4, 1, 321, B_ref);
-      const KroneckerProductOperator op({&A, &B});
-
-      CheckOp("before mutation", op, DenseKron(A, B_ref),
-              322, RelativeTol(200));
-
-      A *= real_t(-2.0);
-      A(0, 1) += real_t(3.5);
-      B_ref(1, 2) += real_t(4.0);
-      B.Elem(1, 2) = B_ref(1, 2);
-
-      CheckOp("after mutation", op, DenseKron(A, B_ref),
-              322, RelativeTol(200));
+      Array<DenseMatrix *> factors({&A, &B});
+      KroneckerProductOperator op(factors);
+      CheckAgainstReference(op, ref, 4);
    }
 
-   SECTION("Copy, move, and repeatability")
+   SECTION("Array of const BandMatrix pointers")
    {
-      const DenseMatrix A = MakeRandomDense(4, 3, 330);
-      DenseMatrix B_ref;
-      const BandMatrix B = MakeRandomBand(5, 1, 331, B_ref);
-      const DenseMatrix ref = DenseKron(A, B_ref);
-
-      KroneckerProductOperator src({&A, &B});
-      KroneckerProductOperator copy_ctor(src);
-      KroneckerProductOperator copy_assign({&A});
-      copy_assign = src;
-
-      KroneckerProductOperator move_ctor(std::move(src));
-      REQUIRE(src.Height() == 0);
-      REQUIRE(src.Width() == 0);
-
-      CheckOp("copy ctor", copy_ctor, ref, 332, RelativeTol(200));
-      CheckOp("copy assign", copy_assign, ref, 333, RelativeTol(200));
-      CheckOp("move ctor", move_ctor, ref, 334, RelativeTol(200));
-
-      KroneckerProductOperator move_assign({&A});
-      move_assign = std::move(copy_ctor);
-      REQUIRE(copy_ctor.Height() == 0);
-      REQUIRE(copy_ctor.Width() == 0);
-      CheckOp("move assign", move_assign, ref, 335, RelativeTol(200));
-
-      // Interleaved calls must not leak scratch state.
-      const Vector x1 = MakeRandomVector(move_assign.Width(), 336);
-      const Vector x2 = MakeRandomVector(move_assign.Width(), 337);
-      const Vector z1 = MakeRandomVector(move_assign.Height(), 338);
-      Vector y1(move_assign.Height()), y2(move_assign.Height());
-      Vector y1_again(move_assign.Height()), w1(move_assign.Width());
-      move_assign.Mult(x1, y1);
-      move_assign.MultTranspose(z1, w1);
-      move_assign.Mult(x2, y2);
-      move_assign.Mult(x1, y1_again);
-      REQUIRE(RelativeDiffL2(y1_again, y1) <= RelativeTol(10));
+      const BandMatrix C = RandomBand(4, 4, 1, 5);
+      const BandMatrix D = RandomBand(3, 3, 1, 6);
+      Array<const BandMatrix *> factors({&C, &D});
+      KroneckerProductOperator op(factors);
+      CheckAgainstReference(op, Reference({&C, &D}), 7);
    }
 
-   SECTION("In-place aliasing")
+   SECTION("Factors are referenced, not copied")
    {
-      const DenseMatrix R24 = MakeRandomDense(2, 4, 340);
-      DenseMatrix B_ref;
-      const BandMatrix B = MakeRandomBand(3, 1, 341, B_ref);
-      const DenseMatrix R42 = MakeRandomDense(4, 2, 342);
-      const KroneckerProductOperator op({&R24, &B, &R42});
-
-      const int n = op.Width();
-      const Vector x = MakeRandomVector(n, 343);
-      Vector y_ref(n), w_ref(n);
-      op.Mult(x, y_ref);
-      op.MultTranspose(x, w_ref);
-
-      Vector buf(x);
-      op.Mult(buf, buf);
-      REQUIRE(RelativeDiffL2(buf, y_ref) <= RelativeTol(300));
-
-      buf = x;
-      Vector view;
-      view.MakeRef(buf, 0, n);
-      op.MultTranspose(buf, view);
-      REQUIRE(RelativeDiffL2(view, w_ref) <= RelativeTol(300));
+      KroneckerProductOperator op({&A, &B});
+      A(0, 0) += 1.0;
+      CheckAgainstReference(op, Reference({&A, &B}), 8);
    }
+}
 
-   SECTION("Zero-dimension factor")
+TEST_CASE("KroneckerProductOperator ownership", "[KroneckerProductOperator]")
+{
+   int deleted = 0;
+   const DenseMatrix A = RandomDense(2, 2, 1);
    {
-      const DenseMatrix Z(0, 3);
-      const DenseMatrix B = MakeRandomDense(4, 5, 350);
-      const KroneckerProductOperator op({&Z, &B});
-      REQUIRE(op.Height() == 0);
-      REQUIRE(op.Width() == 15);
+      auto *owned = new CountedDenseMatrix(A, deleted);
+      CountedDenseMatrix not_owned(A, deleted);
+      const Array<bool> own({true, false});
+      KroneckerProductOperator op({owned, &not_owned}, own);
+      REQUIRE(deleted == 0);
+   }
+   // The owned factor is deleted by the operator, the other one goes out of
+   // scope.
+   REQUIRE(deleted == 2);
+
+   deleted = 0;
+   {
+      CountedDenseMatrix not_owned(A, deleted);
+      KroneckerProductOperator op({&not_owned});
+   }
+   REQUIRE(deleted == 1);
+}
+
 #ifdef MFEM_USE_EXCEPTIONS
-      const Vector x = MakeRandomVector(15, 351);
-      Vector y(0), z(0), w(15);
-      REQUIRE_THROWS_AS(op.Mult(x, y), ErrorException);
-      REQUIRE_THROWS_AS(op.MultTranspose(z, w), ErrorException);
-#endif
-   }
+TEST_CASE("KroneckerProductOperator errors", "[KroneckerProductOperator]")
+{
+   const DenseMatrix A = RandomDense(2, 3, 1);
+   const DenseMatrix empty(0, 3);
 
-#if defined(MFEM_THREAD_SAFE) && defined(MFEM_USE_OPENMP)
-   SECTION("Concurrent calls under MFEM_THREAD_SAFE")
-   {
-      const DenseMatrix A = MakeRandomDense(6, 4, 360);
-      DenseMatrix B_ref;
-      const BandMatrix B = MakeRandomBand(5, 2, 361, B_ref);
-      const DenseMatrix C = MakeRandomDense(3, 5, 362);
-      const KroneckerProductOperator op({&A, &B, &C});
+   REQUIRE_THROWS_AS(KroneckerProductOperator({&A, &empty}), ErrorException);
+   REQUIRE_THROWS_AS(KroneckerProductOperator({&A}, Array<bool>({true, false})),
+                     ErrorException);
 
-      const Vector x = MakeRandomVector(op.Width(), 363);
-      const Vector z = MakeRandomVector(op.Height(), 364);
-      Vector y_ref(op.Height()), w_ref(op.Width());
-      op.Mult(x, y_ref);
-      op.MultTranspose(z, w_ref);
-
-      constexpr int num_tasks = 8;
-      std::vector<real_t> fwd_err(num_tasks, real_t(1.0));
-      std::vector<real_t> trans_err(num_tasks, real_t(1.0));
-
-      #pragma omp parallel for
-      for (int t = 0; t < num_tasks; ++t)
-      {
-         Vector y(op.Height()), w(op.Width());
-         op.Mult(x, y);
-         op.MultTranspose(z, w);
-         fwd_err[static_cast<size_t>(t)] = RelativeDiffL2(y, y_ref);
-         trans_err[static_cast<size_t>(t)] = RelativeDiffL2(w, w_ref);
-      }
-
-      const real_t tol = RelativeTol(10);
-      for (int t = 0; t < num_tasks; ++t)
-      {
-         CAPTURE(t);
-         REQUIRE(fwd_err[static_cast<size_t>(t)] <= tol);
-         REQUIRE(trans_err[static_cast<size_t>(t)] <= tol);
-      }
-   }
+   KroneckerProductOperator op({&A, &A});
+   Vector y(op.Height());
+   REQUIRE_THROWS_AS(op.AssembleDiagonal(y), ErrorException);
+#ifdef MFEM_DEBUG
+   // The vector sizes are only checked in debug builds.
+   Vector x(op.Width() + 1);
+   REQUIRE_THROWS_AS(op.Mult(x, y), ErrorException);
 #endif
 }
+#endif

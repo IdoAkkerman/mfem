@@ -14,157 +14,146 @@
 
 #include "../config/config.hpp"
 #include "../general/array.hpp"
-#include "../general/error.hpp"
+#include "matrix.hpp"
 #include "operator.hpp"
+#include "sparsemat.hpp"
 #include "vector.hpp"
 
-#include <cstddef>
 #include <initializer_list>
-#include <vector>
 
 namespace mfem
 {
 
-class DenseMatrix;
-class BandMatrix;
+/** @brief Matrix-free Kronecker product of d matrices (factors).
 
-/// Matrix-free operator representing the Kronecker product
-/// @f$ A_0 \otimes A_1 \otimes \dots \otimes A_{d-1} @f$.
-///
-/// Factor @f$ A_{d-1} @f$ acts along the innermost (stride-1) index and
-/// @f$ A_0 @f$ acts along the outermost index. This operator is non-owning:
-/// all factor matrices must outlive the KroneckerProductOperator and keep
-/// constant dimensions. The mode contraction algorithm follows Mika et al.
-/// (2026), with contractions ordered automatically to reduce work and bound
-/// intermediate scratch memory to max(height, width).
-///
-/// Input and output vectors (as well as DenseMatrix factors) may reside on
-/// either host or device and are synchronized automatically through MFEM's
-/// memory manager; the underlying factor Mult(), MultABt(), and MultAtB()
-/// calls execute on the host. When MFEM is built with MFEM_THREAD_SAFE,
-/// Mult() and MultTranspose() use local scratch buffers and are safe for
-/// concurrent host calls on the same instance; otherwise scratch buffers are
-/// reused across calls.
-///
-/// @par Reference
-/// M. Ł. Mika, R. R. Hiemstra, and D. Schillinger, "Matrix-Free Inexact
-/// Preconditioning Techniques for Isogeometric Tensor-Product
-/// Discretizations," Journal of Scientific Computing, 107(3):81, 2026.
-/// https://doi.org/10.1007/s10915-026-03253-4
+    The factors are numbered 0, ..., d-1 and factor 0 acts along the fastest
+    varying index. The operator therefore is the matrix
+
+        A_{d-1} (x) ... (x) A_1 (x) A_0,
+
+    where (x) is the Kronecker product. An entry of a vector is numbered
+    lexicographically, i_0 + n_0*(i_1 + n_1*(i_2 + ...)), where i_k and n_k are
+    the index and the size in direction k. This is the same ordering MFEM uses
+    for tensor-product grids.
+
+    Each factor is applied with Matrix::TensorMult() (or
+    Matrix::TensorMultTranspose()), so DenseMatrix and BandMatrix factors run
+    on the device when it is enabled. Other Matrix types use the slower default
+    implementation on the host.
+
+    Factors that shrink the vector are applied before factors that expand it,
+    so the intermediate vectors are never larger than max(Height(), Width()).
+
+    The factors are not copied: they must outlive the operator and keep their
+    sizes. A factor can be owned by the operator, see the constructors.
+
+    Mult() and MultTranspose() use internal work vectors, unless MFEM is built
+    with MFEM_THREAD_SAFE. The input and output vectors may be the same vector
+    when the operator is square. */
 class KroneckerProductOperator : public Operator
 {
 public:
-   /// Non-owning handle to a supported Kronecker factor matrix.
-   struct Factor
-   {
-      /// Concrete matrix type used to dispatch mode-product kernels.
-      enum class Kind
-      {
-         Dense,
-         Band
-      };
+   /** @brief Construct the Kronecker product of the given @a factors.
 
-      const Operator *op;
-      Kind kind;
+       If @a own is empty, the operator owns none of the factors. Otherwise
+       @a own must have one entry per factor, and the factors with entry true
+       are deleted by the destructor. A factor that appears more than once
+       must be owned at most once. */
+   KroneckerProductOperator(std::initializer_list<const Matrix *> factors,
+                            const Array<bool> &own = Array<bool>());
 
-      Factor() = default;
-      Factor(std::nullptr_t) = delete;
+   /// Construct the Kronecker product of the given @a factors.
+   /** See the constructor from an initializer list for @a own. */
+   KroneckerProductOperator(const Array<const Matrix *> &factors,
+                            const Array<bool> &own = Array<bool>());
 
-      /// Wrap a non-owning DenseMatrix factor @a A (must be non-null).
-      Factor(const DenseMatrix *A);
+   /// Construct the Kronecker product of an array of a Matrix type.
+   /** For example Array<DenseMatrix *> or Array<const BandMatrix *>. The type
+       M must be derived from Matrix. See the constructor from an initializer
+       list for @a own. */
+   template <class M>
+   KroneckerProductOperator(const Array<M *> &factors,
+                            const Array<bool> &own = Array<bool>())
+      : KroneckerProductOperator(ToMatrixArray(factors), own) { }
 
-      /// Wrap a non-owning BandMatrix factor @a A (must be non-null).
-      Factor(const BandMatrix *A);
-   };
+   KroneckerProductOperator(const KroneckerProductOperator &) = delete;
+   KroneckerProductOperator &operator=(const KroneckerProductOperator &) =
+      delete;
 
-private:
-   // Precomputed tensor extents for a single mode contraction step.
-   struct ModeStep
-   {
-      size_t mode;
-      int outer;
-      int inner;
-   };
+   /// Delete the owned factors.
+   ~KroneckerProductOperator() override;
 
-   std::vector<Factor> factors;
-   std::vector<ModeStep> fwd_plan;
-   std::vector<ModeStep> trans_plan;
-
-#ifndef MFEM_THREAD_SAFE
-   // Reusable host ping-pong scratch buffers for intermediate tensors.
-   mutable std::vector<real_t> X;
-   mutable std::vector<real_t> Out;
-
-   // Allocate scratch buffers sized to max(height, width).
-   void InitScratch();
-#endif
-
-   // Validate factors, compute dimensions, build plans, and allocate scratch.
-   void Init();
-
-   // Shared implementation for Mult (transpose = false) and MultTranspose.
-   void MultImpl(const Vector &x, Vector &y, bool transpose) const;
-
-public:
-   /// Construct from an explicit initializer list of factors, e.g. {&A, &B}.
-   explicit KroneckerProductOperator(
-      std::initializer_list<Factor> factor_list);
-
-   /// Construct from a runtime array of mixed or homogeneous factors.
-   explicit KroneckerProductOperator(const Array<Factor> &factor_list);
-
-   /// Construct from an array of non-owning DenseMatrix pointers.
-   explicit KroneckerProductOperator(
-      const Array<const DenseMatrix *> &matrices);
-
-   /// Construct from an array of non-owning BandMatrix pointers.
-   explicit KroneckerProductOperator(
-      const Array<const BandMatrix *> &matrices);
-
-   /// Copy constructor (allocates independent scratch buffers if cached).
-   KroneckerProductOperator(const KroneckerProductOperator &other);
-
-   /// Copy assignment (allocates independent scratch buffers if cached).
-   KroneckerProductOperator &operator=(const KroneckerProductOperator &other);
-
-   /// Move constructor (resets moved-from dimensions to zero).
-   KroneckerProductOperator(KroneckerProductOperator &&other) noexcept;
-
-   /// Move assignment (resets moved-from dimensions to zero).
-   KroneckerProductOperator &operator=(
-      KroneckerProductOperator &&other) noexcept;
-
-   ~KroneckerProductOperator() override = default;
-
-   /// Apply @f$ y = (A_0 \otimes \dots \otimes A_{d-1}) x @f$.
+   /// Compute y = A x, where A is the Kronecker product.
    void Mult(const Vector &x, Vector &y) const override;
 
-   /// Apply @f$ y = (A_0 \otimes \dots \otimes A_{d-1})^T x @f$.
+   /// Compute y = A^T x, where A is the Kronecker product.
    void MultTranspose(const Vector &x, Vector &y) const override;
 
-   /// Return the number of Kronecker factors.
-   int NumFactors() const { return static_cast<int>(factors.size()); }
+   /// Compute the diagonal, the Kronecker product of the factor diagonals.
+   /** All factors must be square. The diagonals of the factors are read with
+       Matrix::Elem() on the host. */
+   void AssembleDiagonal(Vector &diag) const override;
 
-   /// Return the height of factor @a i.
-   int GetHeight(int i) const
+   /// The work vectors and kernels use device memory when it is enabled.
+   MemoryClass GetMemoryClass() const override;
+
+   /// Return the number of factors.
+   int NumFactors() const { return factors.Size(); }
+
+   /// Return factor @a k.
+   const Matrix &GetFactor(int k) const { return *factors[k]; }
+
+   /// Assemble the Kronecker product as a SparseMatrix (caller gets ownership).
+   /** The entries of the factors are read with Matrix::Elem() on the host and
+       zero entries are skipped. Meant for testing and small problems. */
+   SparseMatrix *ToSparseMatrix() const;
+
+private:
+   /// One step of Mult() or MultTranspose().
+   struct Step
    {
-      MFEM_ASSERT(i >= 0 && i < NumFactors(), "Factor index out of range.");
-      return factors[static_cast<size_t>(i)].op->Height();
+      int k; ///< Index of the factor that is applied in this step.
+      int I; ///< Product of the current sizes in the directions before k.
+      int O; ///< Product of the current sizes in the directions after k.
+   };
+
+   /// The factors, not owned unless the corresponding entry of #own is true.
+   Array<const Matrix *> factors;
+   /// For each factor, whether it is deleted by the destructor.
+   Array<bool> own;
+   /// The steps of Mult(), in the order in which they are applied.
+   Array<Step> mult_steps;
+   /// The steps of MultTranspose(), in the order in which they are applied.
+   Array<Step> mult_transpose_steps;
+
+#ifndef MFEM_THREAD_SAFE
+   /// Work vectors of size max(Height(), Width()) for the intermediate
+   /// tensors. Without MFEM_THREAD_SAFE they are reused between calls.
+   mutable Vector work1, work2;
+#endif
+
+   /// Convert an array of pointers to a Matrix type to Array<const Matrix *>.
+   template <class M>
+   static Array<const Matrix *> ToMatrixArray(const Array<M *> &factors)
+   {
+      Array<const Matrix *> result(factors.Size());
+      for (int k = 0; k < factors.Size(); k++) { result[k] = factors[k]; }
+      return result;
    }
 
-   /// Return the width of factor @a i.
-   int GetWidth(int i) const
-   {
-      MFEM_ASSERT(i >= 0 && i < NumFactors(), "Factor index out of range.");
-      return factors[static_cast<size_t>(i)].op->Width();
-   }
+   /// Check the factors, set the ownership flags @a own_ (see the
+   /// constructors), compute the size and the steps, and allocate the work
+   /// vectors.
+   void Init(const Array<bool> &own_);
 
-   /// Return a const reference to factor @a i.
-   const Operator &GetFactor(int i) const
-   {
-      MFEM_ASSERT(i >= 0 && i < NumFactors(), "Factor index out of range.");
-      return *factors[static_cast<size_t>(i)].op;
-   }
+   /// Compute the @a steps of Mult() (or of MultTranspose() if @a transpose).
+   /** Factors that shrink the vector are applied first and factors that
+       expand it last, so the intermediate tensors are never larger than
+       max(Height(), Width()). */
+   void BuildSteps(bool transpose, Array<Step> &steps) const;
+
+   /// Implementation of Mult() and (if @a transpose) MultTranspose().
+   void Apply(bool transpose, const Vector &x, Vector &y) const;
 };
 
 } // namespace mfem

@@ -50,6 +50,27 @@ public:
    /// Finalizes the matrix initialization.
    virtual void Finalize(int) { }
 
+   /** @brief Apply the matrix along the middle index of a 3-index tensor:
+       Y(i,m,o) = sum_n A(m,n) X(i,n,o).
+
+       The vector @a x holds the tensor X of size I x N x O and @a y holds the
+       tensor Y of size I x M x O, where M x N is the size of the matrix. The
+       first index varies fastest. This is the operation used to apply one
+       factor of a Kronecker product, see KroneckerProductOperator.
+
+       The default implementation calls Mult() once for every pair (i,o), on
+       the host. Derived classes can override it with a faster kernel. */
+   virtual void TensorMult(int I, int O, const Vector &x, Vector &y) const;
+
+   /** @brief Apply the transposed matrix along the middle index of a 3-index
+       tensor: Y(i,n,o) = sum_m A(m,n) X(i,m,o).
+
+       The vector @a x holds the tensor X of size I x M x O and @a y holds the
+       tensor Y of size I x N x O. The default implementation calls
+       MultTranspose() once for every pair (i,o), on the host. */
+   virtual void TensorMultTranspose(int I, int O, const Vector &x,
+                                    Vector &y) const;
+
    /// Prints matrix to stream os.
    virtual void Print(std::ostream & os = mfem::out, int width_ = 4) const;
 

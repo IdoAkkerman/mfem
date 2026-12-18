@@ -15,6 +15,8 @@
 #include "bandmatrix.hpp"
 #include "kernels.hpp"
 #include "lapack.hpp"
+#include "dtensor.hpp"
+#include "../general/forall.hpp"
 namespace mfem
 {
 
@@ -175,9 +177,101 @@ BandMatrix &BandMatrix::operator*=(real_t c)
    return *this;
 }
 
+// Entry A(m,n) of a band matrix is stored at data[(n - m + bw) + m*stride],
+// for |n - m| <= bw.
+
+// Dot product of row p of B with x, for a row near the top or bottom of B,
+// where only the entries with column index 0 <= p - bw + j < Q exist. Entry
+// B(p, p-bw+j) is stored at A[b0 + p*stride + j*bj].
+static real_t BandEdgeRowDot(const real_t *A, int bw, int stride, int b0,
+                             int bj, int p, int Q, const real_t *x)
+{
+   const int j_begin = std::max(bw - p, 0);
+   const int j_end = std::min(2*bw, Q - 1 - p + bw);
+   real_t sum = 0.0;
+   for (int j = j_begin; j <= j_end; j++)
+   {
+      sum += A[b0 + p*stride + j*bj] * x[p - bw + j];
+   }
+   return sum;
+}
+
+// Band matrix-vector products y_o = B x_o for o = 0, ..., O-1, on the host,
+// where B = A (or A^T if transpose) has size P x Q and the vectors x_o and y_o
+// are stored one after the other. BW > 0 is the bandwidth known at compile
+// time; BW == 0 means that bw_ is used. The interior rows use the full band,
+// so their inner loop has a fixed length, which the compiler can unroll
+// completely when BW > 0.
+template <int BW>
+static void BandRowDots(const real_t *A, int bw_, int stride_, bool transpose,
+                        int O, const real_t *xp, real_t *yp, int P, int Q)
+{
+   const int bw = BW > 0 ? BW : bw_;
+   const int stride = BW > 0 ? 2*BW + 1 : stride_;
+
+   // Entry B(p, p-bw+j) is A(p, p-bw+j), stored at A[p*stride + j], or for
+   // the transpose A(p-bw+j, p), stored at A[b0 + p*stride + j*(stride-1)].
+   const int b0 = transpose ? 2*bw - bw*stride : 0;
+   const int bj = transpose ? stride - 1 : 1;
+
+   // Rows p_begin <= p < p_end have the full band.
+   const int p_begin = std::min(bw, P);
+   const int p_end = std::max(std::min(P, Q - bw), p_begin);
+
+   for (int o = 0; o < O; o++)
+   {
+      const real_t *x = xp + Q*o;
+      real_t *y = yp + P*o;
+      for (int p = 0; p < p_begin; p++)
+      {
+         y[p] = BandEdgeRowDot(A, bw, stride, b0, bj, p, Q, x);
+      }
+      if (!transpose)
+      {
+         for (int p = p_begin; p < p_end; p++)
+         {
+            const real_t *a = A + p*stride, *xr = x + p - bw;
+            real_t sum = 0.0;
+            for (int j = 0; j <= 2*bw; j++) { sum += a[j] * xr[j]; }
+            y[p] = sum;
+         }
+      }
+      else
+      {
+         for (int p = p_begin; p < p_end; p++)
+         {
+            const real_t *a = A + b0 + p*stride, *xr = x + p - bw;
+            real_t sum = 0.0;
+            for (int j = 0; j <= 2*bw; j++) { sum += a[j*(stride-1)] * xr[j]; }
+            y[p] = sum;
+         }
+      }
+      for (int p = p_end; p < P; p++)
+      {
+         y[p] = BandEdgeRowDot(A, bw, stride, b0, bj, p, Q, x);
+      }
+   }
+}
+
+// Call BandRowDots with the bandwidth as a compile-time constant for the
+// common small bandwidths.
+static void BandRowDots(const real_t *A, int bw, int stride, bool transpose,
+                        int O, const real_t *xp, real_t *yp, int P, int Q)
+{
+   switch (bw)
+   {
+      case 1: BandRowDots<1>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      case 2: BandRowDots<2>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      case 3: BandRowDots<3>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      case 4: BandRowDots<4>(A, bw, stride, transpose, O, xp, yp, P, Q); break;
+      default: BandRowDots<0>(A, bw, stride, transpose, O, xp, yp, P, Q);
+   }
+}
+
 void BandMatrix::Mult(const real_t *x, real_t *y) const
 {
-   kernels::BandMult(height, width, bandwidth, data.HostRead(), x, y);
+   BandRowDots(data.HostRead(), bandwidth, stride, false, 1, x, y, height,
+               width);
 }
 
 void BandMatrix::Mult(const real_t *x, Vector &y) const
@@ -198,8 +292,111 @@ void BandMatrix::Mult(const Vector &x, Vector &y) const
 {
    MFEM_ASSERT(height == y.Size() && width == x.Size(),
                "incompatible dimensions");
+   TensorMult(1, 1, x, y);
+}
 
-   Mult(x.HostRead(), y.HostWrite());
+void BandMatrix::MultTranspose(const Vector &x, Vector &y) const
+{
+   MFEM_ASSERT(width == y.Size() && height == x.Size(),
+               "incompatible dimensions");
+   TensorMultTranspose(1, 1, x, y);
+}
+
+// Host version of BandMatrix::TensorMult (or TensorMultTranspose): Y(i,p,o) =
+// sum_q B(p,q) X(i,q,o), where B = A (or A^T) has size P x Q. The loop over
+// the contiguous index i is innermost so that it vectorizes, and it is split
+// into blocks so that the rows of Y and X that are reused stay in cache.
+static void BandTensorMultHost(const real_t *A, int bw, int stride,
+                               bool transpose, int I, int O,
+                               const real_t *xp, real_t *yp, int P, int Q)
+{
+   if (I == 1)
+   {
+      BandRowDots(A, bw, stride, transpose, O, xp, yp, P, Q);
+      return;
+   }
+
+   const int block = 512;
+   for (int o = 0; o < O; o++)
+   {
+      for (int i0 = 0; i0 < I; i0 += block)
+      {
+         const int len = std::min(block, I - i0);
+         for (int p = 0; p < P; p++)
+         {
+            real_t *y = yp + i0 + I*(p + P*o);
+            for (int i = 0; i < len; i++) { y[i] = 0.0; }
+            const int q_end = std::min(p + bw, Q - 1);
+            for (int q = std::max(p - bw, 0); q <= q_end; q++)
+            {
+               // B(p,q) is A(p,q), or A(q,p) for the transpose.
+               const real_t a = transpose ? A[(p - q + bw) + q*stride] :
+                                A[(q - p + bw) + p*stride];
+               const real_t *x = xp + i0 + I*(q + Q*o);
+               for (int i = 0; i < len; i++) { y[i] += a * x[i]; }
+            }
+         }
+      }
+   }
+}
+
+void BandMatrix::TensorMult(int I, int O, const Vector &x, Vector &y) const
+{
+   const int M = height, N = width, bw = bandwidth, s = stride;
+   MFEM_ASSERT(x.Size() == I*N*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*M*O, "Output vector has the wrong size.");
+
+   if (!Device::Allows(Backend::DEVICE_MASK))
+   {
+      BandTensorMultHost(HostRead(), bw, s, false, I, O, x.HostRead(),
+                         y.HostWrite(), M, N);
+      return;
+   }
+
+   const real_t *A = Read();
+   const auto X = Reshape(x.Read(), I, N, O);
+   auto Y = Reshape(y.Write(), I, M, O);
+   mfem::forall(I, M, O, [=] MFEM_HOST_DEVICE (int i, int m, int o)
+   {
+      const int n_begin = (m - bw > 0) ? m - bw : 0;
+      const int n_end = (m + bw < N - 1) ? m + bw : N - 1;
+      real_t sum = 0.0;
+      for (int n = n_begin; n <= n_end; n++)
+      {
+         sum += A[(n - m + bw) + m*s] * X(i, n, o);
+      }
+      Y(i, m, o) = sum;
+   });
+}
+
+void BandMatrix::TensorMultTranspose(int I, int O, const Vector &x,
+                                     Vector &y) const
+{
+   const int M = height, N = width, bw = bandwidth, s = stride;
+   MFEM_ASSERT(x.Size() == I*M*O, "Input vector has the wrong size.");
+   MFEM_ASSERT(y.Size() == I*N*O, "Output vector has the wrong size.");
+
+   if (!Device::Allows(Backend::DEVICE_MASK))
+   {
+      BandTensorMultHost(HostRead(), bw, s, true, I, O, x.HostRead(),
+                         y.HostWrite(), N, M);
+      return;
+   }
+
+   const real_t *A = Read();
+   const auto X = Reshape(x.Read(), I, M, O);
+   auto Y = Reshape(y.Write(), I, N, O);
+   mfem::forall(I, N, O, [=] MFEM_HOST_DEVICE (int i, int n, int o)
+   {
+      const int m_begin = (n - bw > 0) ? n - bw : 0;
+      const int m_end = (n + bw < M - 1) ? n + bw : M - 1;
+      real_t sum = 0.0;
+      for (int m = m_begin; m <= m_end; m++)
+      {
+         sum += A[(n - m + bw) + m*s] * X(i, m, o);
+      }
+      Y(i, n, o) = sum;
+   });
 }
 
 void BandMatrix::Solve(const Vector &x, Vector &y) const
@@ -311,6 +508,7 @@ void BandMatrix::Invert(real_t tol, int bw)
 
 DenseMatrix BandMatrix::ToDenseMatrix() const
 {
+   HostRead(); // Elem() reads the data on the host
    DenseMatrix dm(height, width);
    for (int j = 0; j < width; j++)
    {
@@ -374,49 +572,83 @@ void BandMatrix::Print(std::ostream &os, int width_) const
    os.flags(old_flags);
 }
 
+// Apply the band matrix B (or B^T if transpose) to the tensor X(I, n, O)
+// stored in the DenseMatrix x, giving the tensor stored in y. A column-major
+// DenseMatrix of size I x n is such a tensor with O = 1, and one of size n x O
+// is such a tensor with I = 1.
+static void BandTensorMult(const BandMatrix &B, bool transpose, int I, int O,
+                           const DenseMatrix &x, DenseMatrix &y)
+{
+   Vector xv, yv; // the entries of x and y, without copying
+   xv.NewMemoryAndSize(x.GetMemory(), x.Height()*x.Width(), false);
+   yv.NewMemoryAndSize(y.GetMemory(), y.Height()*y.Width(), false);
+   if (transpose) { B.TensorMultTranspose(I, O, xv, yv); }
+   else { B.TensorMult(I, O, xv, yv); }
+   // yv may have been written on the device: tell the memory of y about it.
+   yv.GetMemory().SyncAlias(y.GetMemory(), yv.Size());
+}
+
 void Mult(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a)
 {
-   Mult(b.ToDenseMatrix(),c,a);
+   MFEM_ASSERT(a.Height() == b.Height() && a.Width() == c.Width() &&
+               b.Width() == c.Height(), "incompatible dimensions");
+   // a(m, o) = sum_n b(m, n) c(n, o)
+   BandTensorMult(b, false, 1, c.Width(), c, a);
 }
 
 void Mult(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a)
 {
-   Mult(b,c.ToDenseMatrix(),a);
+   MFEM_ASSERT(a.Height() == b.Height() && a.Width() == c.Width() &&
+               b.Width() == c.Height(), "incompatible dimensions");
+   // a(i, m) = sum_n b(i, n) c(n, m)
+   BandTensorMult(c, true, b.Height(), 1, b, a);
 }
 
 void Mult(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
 {
-   Mult(b.ToDenseMatrix(),c.ToDenseMatrix(),a);
+   Mult(b, c.ToDenseMatrix(), a);
 }
 
-void MultAtB(const BandMatrix &a, const DenseMatrix &b, DenseMatrix &AtB)
+void MultABt(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a)
 {
-   MultAtB(a.ToDenseMatrix(), b, AtB);
+   DenseMatrix ct;
+   c.HostRead();
+   ct.Transpose(c);
+   Mult(b, ct, a);
 }
 
-void MultAtB(const DenseMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultABt(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a)
 {
-   MultAtB(a, b.ToDenseMatrix(), AtB);
+   MFEM_ASSERT(a.Height() == b.Height() && a.Width() == c.Height() &&
+               b.Width() == c.Width(), "incompatible dimensions");
+   // a(i, m) = sum_n b(i, n) c(m, n)
+   BandTensorMult(c, false, b.Height(), 1, b, a);
 }
 
-void MultAtB(const BandMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultABt(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
 {
-   MultAtB(a.ToDenseMatrix(), b.ToDenseMatrix(), AtB);
+   MultABt(b.ToDenseMatrix(), c, a);
 }
 
-void MultABt(const BandMatrix &a, const DenseMatrix &b, DenseMatrix &AtB)
+void MultAtB(const BandMatrix &b,  const DenseMatrix &c, DenseMatrix &a)
 {
-   MultABt(a.ToDenseMatrix(), b, AtB);
+   MFEM_ASSERT(a.Height() == b.Width() && a.Width() == c.Width() &&
+               b.Height() == c.Height(), "incompatible dimensions");
+   // a(n, o) = sum_m b(m, n) c(m, o)
+   BandTensorMult(b, true, 1, c.Width(), c, a);
 }
 
-void MultABt(const DenseMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultAtB(const DenseMatrix &b, const BandMatrix &c,  DenseMatrix &a)
 {
-   MultABt(a, b.ToDenseMatrix(), AtB);
+   DenseMatrix bt;
+   b.HostRead();
+   bt.Transpose(b);
+   Mult(bt, c, a);
 }
 
-void MultABt(const BandMatrix &a, const BandMatrix &b, DenseMatrix &AtB)
+void MultAtB(const BandMatrix &b,  const BandMatrix &c,  DenseMatrix &a)
 {
-   MultABt(a.ToDenseMatrix(), b.ToDenseMatrix(), AtB);
+   MultAtB(b, c.ToDenseMatrix(), a);
 }
 
 /// C = A + beta*B

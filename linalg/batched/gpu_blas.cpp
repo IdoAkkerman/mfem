@@ -200,6 +200,23 @@ void GPUBlasBatchedLinAlg::Invert(DenseTensor &A) const
    VerifyBatchedLUInfo(info_array, "Batch matrix inversion failed");
 }
 
+void GPUBlasGemmStridedBatched(bool trans_A, bool trans_B, int m, int n, int k,
+                               real_t alpha, const real_t *A, int ld_A,
+                               int stride_A, const real_t *B, int ld_B,
+                               int stride_B, real_t beta, real_t *C,
+                               int ld_C, int stride_C, int batch)
+{
+   const auto op_A = trans_A ? MFEM_CU_or_HIP(BLAS_OP_T) :
+                     MFEM_CU_or_HIP(BLAS_OP_N);
+   const auto op_B = trans_B ? MFEM_CU_or_HIP(BLAS_OP_T) :
+                     MFEM_CU_or_HIP(BLAS_OP_N);
+   const blasStatus_t status = MFEM_GPUBLAS_PREFIX(gemmStridedBatched)(
+                                  GPUBlas::Handle(), op_A, op_B, m, n, k,
+                                  &alpha, A, ld_A, stride_A, B, ld_B, stride_B,
+                                  &beta, C, ld_C, stride_C, batch);
+   MFEM_VERIFY(status == MFEM_BLAS_SUCCESS, "GPU BLAS error.");
+}
+
 #endif
 
 } // namespace mfem
