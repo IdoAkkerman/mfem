@@ -33,6 +33,8 @@ private:
    /// Replaces the given DenseMatrix @ dm with the inverse
    void Inverse(DenseMatrix &dm);
 
+   void Eigensystem(const BandMatrix &b, Vector &ev, DenseMatrix *evect) const;
+
 public:
 
    /** Default constructor for BandMatrix.
@@ -227,6 +229,20 @@ public:
        with the tolerance. Note that in general the inverse is fully dense.
        Note: the OUTPUT matrix of the factorisation is reduced in bandwidth.*/
    void Invert(real_t tol = -1.0, int bw = -1);
+
+   /// Compute generalized eigenvalues of A x = ev B x, where A = *this.
+   /** See Eigensystem() for the requirements on A and B. */
+   void Eigenvalues(const BandMatrix &b, Vector &ev) const
+   { Eigensystem(b, ev, NULL); }
+
+   /// Compute generalized eigenvalues and eigenvectors of A x = ev B x,
+   /// where A = *this.
+   /** A must be symmetric and B symmetric positive definite, only their upper
+       triangles are used. The bandwidths of A and B may differ.
+       The eigenvalues are in ascending order, the eigenvectors are the columns
+       of @a evect and are B-orthonormal. Requires LAPACK. */
+   void Eigensystem(const BandMatrix &b, Vector &ev, DenseMatrix &evect) const
+   { Eigensystem(b, ev, &evect); }
 
    /// Returns a reference to BandMatrix as DenseMatrix.
    DenseMatrix ToDenseMatrix() const;

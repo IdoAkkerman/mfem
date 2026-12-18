@@ -25,7 +25,6 @@ list(APPEND SRCS
   densemat.cpp
   bandmatrix.cpp
   fastdiag.cpp
-  densemat_gen_eigensystem.cpp
   filteredsolver.cpp
   handle.cpp
   kronecker_preconditioner.cpp
@@ -59,7 +58,6 @@ list(APPEND HDRS
   constraints.hpp
   densemat.hpp
   bandmatrix.hpp
-  densemat_gen_eigensystem.hpp
   dinvariants.hpp
   dtensor.hpp
   dual.hpp

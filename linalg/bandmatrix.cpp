@@ -309,6 +309,74 @@ void BandMatrix::Invert(real_t tol, int bw)
    }
 }
 
+#ifdef MFEM_USE_LAPACK
+/// Copy the upper triangle of @a a to LAPACK symmetric band storage with
+/// @a k superdiagonals: entry (i,j) is stored in ab[k + i - j + j*(k + 1)].
+static void PackSymmetricBand(const BandMatrix &a, int k, real_t *ab)
+{
+   for (int j = 0; j < a.Width(); j++)
+   {
+      for (int i = std::max(0, j - k); i <= j; i++)
+      {
+         ab[k + i - j + j*(k + 1)] = a(i,j);
+      }
+   }
+}
+#endif
+
+void BandMatrix::Eigensystem(const BandMatrix &b, Vector &ev,
+                             DenseMatrix *evect) const
+{
+#ifdef MFEM_USE_LAPACK
+   MFEM_VERIFY(Height() == Width() && b.Height() == b.Width() &&
+               Height() == b.Height(),
+               "BandMatrix::Eigensystem: dimension mismatch");
+
+   int   N      = Width();
+   char  JOBZ   = 'N';
+   char  UPLO   = 'U';
+   int   KB     = b.GetBandWidth();
+   int   KA     = std::max(GetBandWidth(), KB); /* SBGV requires KA >= KB */
+   int   LDAB   = KA + 1;
+   int   LDBB   = KB + 1;
+   int   LDZ    = N;
+   int   INFO;
+
+   ev.SetSize(N);
+
+   real_t *AB   = new real_t[N*(LDAB + LDBB + 3)];
+   real_t *BB   = AB + N*LDAB;
+   real_t *WORK = BB + N*LDBB;
+   real_t *W    = ev.GetData();
+   real_t *Z    = NULL;
+
+   if (evect)
+   {
+      JOBZ = 'V';
+      evect->SetSize(N);
+      Z = evect->Data();
+   }
+
+   PackSymmetricBand(*this, KA, AB);
+   PackSymmetricBand(b, KB, BB);
+
+   MFEM_LAPACK_PREFIX(sbgv_)(&JOBZ, &UPLO, &N, &KA, &KB, AB, &LDAB, BB, &LDBB,
+                             W, Z, &LDZ, WORK, &INFO);
+
+   delete [] AB;
+
+   if (INFO != 0)
+   {
+      MFEM_ABORT("BandMatrix::Eigensystem: SBGV error code: " << INFO);
+   }
+#else
+   MFEM_CONTRACT_VAR(b);
+   MFEM_CONTRACT_VAR(ev);
+   MFEM_CONTRACT_VAR(evect);
+   MFEM_ABORT("BandMatrix::Eigensystem: Compiled without LAPACK");
+#endif
+}
+
 DenseMatrix BandMatrix::ToDenseMatrix() const
 {
    DenseMatrix dm(height, width);
