@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # tests/benchmarks/kronecker_simulations/kronecker_simulations.py
 """Minimal CLI orchestrator for ``kronecker_simulations``.
 

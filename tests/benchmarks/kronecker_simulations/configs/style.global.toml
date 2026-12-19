@@ -89,6 +89,8 @@ square_d020 = "Distortion $d = 0.20$"
 square_d040 = "Distortion $d = 0.40$"
 square_d060 = "Distortion $d = 0.60$"
 square_d080 = "Distortion $d = 0.80$"
+legacy = "Legacy Assembly"
+kronecker = "Kronecker Assembly"
 
 [labels.facet]
 square_affine = "Affine Square"

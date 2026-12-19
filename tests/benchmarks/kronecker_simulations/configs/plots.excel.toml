@@ -36,8 +36,8 @@ name = "A01_dofs_vs_total_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling"]
-title = "A1: Total Wall Time vs. Free DoFs ($p = 4$, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A1: Total Wall Time vs. Non-Essential DoFs ($p = 4$, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Total wall time (s)"
 xscale = "log"
 yscale = "log"
@@ -65,8 +65,8 @@ name = "A02_dofs_vs_solve_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling"]
-title = "A2: Solve Time vs. Free DoFs ($p = 4$, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A2: Solve Time vs. Non-Essential DoFs ($p = 4$, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Solve time (s)"
 xscale = "log"
 yscale = "log"
@@ -94,8 +94,8 @@ name = "A03_dofs_vs_setup_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "setup"]
-title = "A3: Preconditioner Setup Time vs. Free DoFs ($p = 4$, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A3: Preconditioner Setup Time vs. Non-Essential DoFs ($p = 4$, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Preconditioner setup time (s)"
 xscale = "log"
 yscale = "log"
@@ -124,8 +124,8 @@ name = "A04_dofs_vs_iterations"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "convergence"]
-title = "A4: CG Iterations vs. Free DoFs ($p = 4$, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A4: CG Iterations vs. Non-Essential DoFs ($p = 4$, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "CG iterations"
 xscale = "log"
 yscale = "linear"
@@ -153,8 +153,8 @@ name = "A05_dofs_vs_assembly_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "assembly"]
-title = "A5: Operator Assembly Time vs. Free DoFs by Refinement Strategy (Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A5: Operator Assembly Time vs. Non-Essential DoFs by Refinement Strategy (Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Operator assembly time (s)"
 xscale = "log"
 yscale = "log"
@@ -187,8 +187,8 @@ name = "A06_dofs_vs_eigendecomp_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "setup"]
-title = "A6: 1D Eigendecomposition Time vs. Free DoFs (Kronecker-FD, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A6: 1D Eigendecomposition Time vs. Non-Essential DoFs (Kronecker-FD, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Eigendecomposition time (s)"
 xscale = "log"
 yscale = "log"
@@ -215,8 +215,8 @@ name = "A07_dofs_vs_final_residual"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "convergence"]
-title = "A7: Final Relative Residual vs. Free DoFs ($p = 4$, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A7: Final Relative Residual vs. Non-Essential DoFs ($p = 4$, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "log"
 yscale = "log"
@@ -242,8 +242,8 @@ name = "A08_dofs_vs_matrix_entries"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "memory"]
-title = "A8: Sparse Matrix Nonzeros vs. Free DoFs (Affine Square, $k$-refinement)"
-xlabel = "Free DoFs ($N$)"
+title = "A8: Sparse Matrix Nonzeros vs. Non-Essential DoFs (Affine Square, $k$-refinement, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Matrix nonzeros (NNZ)"
 xscale = "log"
 yscale = "log"
@@ -270,8 +270,8 @@ name = "A09_dofs_vs_memory_usage"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "memory"]
-title = "A9: Peak Memory Usage vs. Free DoFs ($p = 4$, Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "A9: Peak Memory Usage vs. Non-Essential DoFs ($p = 4$, Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Peak RSS (MB)"
 xscale = "log"
 yscale = "log"
@@ -297,7 +297,7 @@ name = "A10_elements_vs_total_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling"]
-title = "A10: Total Wall Time vs. Elements ($p = 4$, Affine Square)"
+title = "A10: Total Wall Time vs. Elements ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Number of elements ($N_e$)"
 ylabel = "Total wall time (s)"
 xscale = "log"
@@ -326,7 +326,7 @@ name = "A11_elements_vs_solve_time"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling"]
-title = "A11: Solve Time vs. Elements ($p = 4$, Affine Square)"
+title = "A11: Solve Time vs. Elements ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Number of elements ($N_e$)"
 ylabel = "Solve time (s)"
 xscale = "log"
@@ -355,7 +355,7 @@ name = "A12_elements_vs_iterations"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "convergence"]
-title = "A12: CG Iterations vs. Elements ($p = 4$, Affine Square)"
+title = "A12: CG Iterations vs. Elements ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Number of elements ($N_e$)"
 ylabel = "CG iterations"
 xscale = "log"
@@ -384,7 +384,7 @@ name = "A13_elements_vs_matrix_entries"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "memory"]
-title = "A13: Sparse Matrix Nonzeros vs. Elements (Affine Square, $k$-refinement)"
+title = "A13: Sparse Matrix Nonzeros vs. Elements (Affine Square, $k$-refinement, Legacy Assembly)"
 xlabel = "Number of elements ($N_e$)"
 ylabel = "Matrix nonzeros (NNZ)"
 xscale = "log"
@@ -412,7 +412,7 @@ name = "A14_elements_vs_memory_usage"
 kind = "line"
 subdir = "block_a"
 tags = ["block_a", "scaling", "memory"]
-title = "A14: Peak Memory Usage vs. Elements ($p = 4$, Affine Square)"
+title = "A14: Peak Memory Usage vs. Elements ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Number of elements ($N_e$)"
 ylabel = "Peak RSS (MB)"
 xscale = "log"
@@ -443,7 +443,7 @@ name = "B01_h_vs_total_time"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement"]
-title = "B1: Total Wall Time vs. Mesh Size $h_{\\mathrm{eff}}$ (Kronecker-FD, Affine Square)"
+title = "B1: Total Wall Time vs. Mesh Size $h_{\\mathrm{eff}}$ (Kronecker-FD, Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Total wall time (s)"
 xscale = "log"
@@ -472,7 +472,7 @@ name = "B02_h_vs_solve_time"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement"]
-title = "B2: Solve Time vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square)"
+title = "B2: Solve Time vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Solve time (s)"
 xscale = "log"
@@ -502,7 +502,7 @@ name = "B03_h_vs_setup_time"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement", "setup"]
-title = "B3: Preconditioner Setup Time vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square)"
+title = "B3: Preconditioner Setup Time vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Preconditioner setup time (s)"
 xscale = "log"
@@ -533,7 +533,7 @@ name = "B04_h_vs_iterations"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement", "convergence"]
-title = "B4: CG Iterations vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square)"
+title = "B4: CG Iterations vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "CG iterations"
 xscale = "log"
@@ -563,7 +563,7 @@ name = "B05_h_vs_final_residual"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement", "convergence"]
-title = "B5: Final Relative Residual vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square)"
+title = "B5: Final Relative Residual vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "log"
@@ -591,7 +591,7 @@ name = "B06_h_vs_matrix_entries"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement", "memory"]
-title = "B6: Sparse Matrix Nonzeros vs. Mesh Size $h_{\\mathrm{eff}}$ (Affine Square)"
+title = "B6: Sparse Matrix Nonzeros vs. Mesh Size $h_{\\mathrm{eff}}$ (Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Matrix nonzeros (NNZ)"
 xscale = "log"
@@ -620,7 +620,7 @@ name = "B07_h_vs_memory_usage"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement", "memory"]
-title = "B7: Peak Memory Usage vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square)"
+title = "B7: Peak Memory Usage vs. Mesh Size $h_{\\mathrm{eff}}$ ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Peak RSS (MB)"
 xscale = "log"
@@ -648,7 +648,7 @@ name = "B08_h_vs_assembly_time"
 kind = "line"
 subdir = "block_b"
 tags = ["block_b", "refinement", "assembly"]
-title = "B8: Operator Assembly Time vs. Mesh Size $h_{\\mathrm{eff}}$ by Strategy (Affine Square)"
+title = "B8: Operator Assembly Time vs. Mesh Size $h_{\\mathrm{eff}}$ by Strategy (Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Operator assembly time (s)"
 xscale = "log"
@@ -684,7 +684,7 @@ name = "C01_p_vs_total_time"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree"]
-title = "C1: Total Wall Time vs. Spline Degree $p$ ($r = 4$, Affine Square)"
+title = "C1: Total Wall Time vs. Spline Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Total wall time (s)"
 xscale = "linear"
@@ -714,7 +714,7 @@ name = "C02_p_vs_setup_time"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree", "setup"]
-title = "C2: Preconditioner Setup Time vs. Spline Degree $p$ ($r = 4$, Affine Square)"
+title = "C2: Preconditioner Setup Time vs. Spline Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Preconditioner setup time (s)"
 xscale = "linear"
@@ -745,7 +745,7 @@ name = "C03_p_vs_solve_time"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree"]
-title = "C3: Solve Time vs. Spline Degree $p$ ($r = 4$, Affine Square)"
+title = "C3: Solve Time vs. Spline Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Solve time (s)"
 xscale = "linear"
@@ -775,7 +775,7 @@ name = "C04_p_vs_iterations"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree", "convergence"]
-title = "C4: CG Iterations vs. Spline Degree $p$ ($r = 4$, Affine Square)"
+title = "C4: CG Iterations vs. Spline Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "CG iterations"
 xscale = "linear"
@@ -807,9 +807,9 @@ name = "C05_p_vs_dofs"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree"]
-title = "C5: Free DoFs vs. Spline Degree $p$ (Affine Square)"
+title = "C5: Non-Essential DoFs vs. Spline Degree $p$ (Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
-ylabel = "Free DoFs ($N$)"
+ylabel = "Non-Essential DoFs ($N$)"
 xscale = "linear"
 yscale = "log"
 xticks = "from_data"
@@ -836,7 +836,7 @@ name = "C06_p_vs_matrix_entries"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree", "memory"]
-title = "C6: Sparse Matrix Nonzeros vs. Spline Degree $p$ (Affine Square)"
+title = "C6: Sparse Matrix Nonzeros vs. Spline Degree $p$ (Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Matrix nonzeros (NNZ)"
 xscale = "linear"
@@ -865,7 +865,7 @@ name = "C07_p_vs_final_residual"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree", "convergence"]
-title = "C7: Final Relative Residual vs. Spline Degree $p$ ($r = 4$, Affine Square)"
+title = "C7: Final Relative Residual vs. Spline Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "linear"
@@ -895,7 +895,7 @@ name = "C08_p_vs_eigendecomp_time"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree", "setup"]
-title = "C8: 1D Eigendecomposition Time vs. Spline Degree $p$ (Kronecker-FD, Affine Square)"
+title = "C8: 1D Eigendecomposition Time vs. Spline Degree $p$ (Kronecker-FD, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Eigendecomposition time (s)"
 xscale = "linear"
@@ -924,7 +924,7 @@ name = "C09_p_vs_memory_usage"
 kind = "line"
 subdir = "block_c"
 tags = ["block_c", "degree", "memory"]
-title = "C9: Peak Memory Usage vs. Spline Degree $p$ ($r = 4$, Affine Square)"
+title = "C9: Peak Memory Usage vs. Spline Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Peak RSS (MB)"
 xscale = "linear"
@@ -958,7 +958,7 @@ name = "D01_p_vs_total_time_continuity"
 kind = "line"
 subdir = "block_d"
 tags = ["block_d", "continuity"]
-title = "D1: Total Wall Time vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$)"
+title = "D1: Total Wall Time vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Total wall time (s)"
 xscale = "linear"
@@ -987,7 +987,7 @@ name = "D02_p_vs_solve_time_continuity"
 kind = "line"
 subdir = "block_d"
 tags = ["block_d", "continuity"]
-title = "D2: Solve Time vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$)"
+title = "D2: Solve Time vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Solve time (s)"
 xscale = "linear"
@@ -1016,7 +1016,7 @@ name = "D03_p_vs_setup_time_continuity"
 kind = "line"
 subdir = "block_d"
 tags = ["block_d", "continuity", "setup"]
-title = "D3: Setup Time vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$)"
+title = "D3: Setup Time vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Preconditioner setup time (s)"
 xscale = "linear"
@@ -1045,7 +1045,7 @@ name = "D04_p_vs_iterations_continuity"
 kind = "line"
 subdir = "block_d"
 tags = ["block_d", "continuity", "convergence"]
-title = "D4: CG Iterations vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$)"
+title = "D4: CG Iterations vs. Degree $p$ by Continuity (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "CG iterations"
 xscale = "linear"
@@ -1076,9 +1076,9 @@ name = "D05_p_vs_dofs_continuity"
 kind = "line"
 subdir = "block_d"
 tags = ["block_d", "continuity"]
-title = "D5: Free DoFs vs. Degree $p$ by Continuity ($r = 4$, Affine Square)"
+title = "D5: Non-Essential DoFs vs. Degree $p$ by Continuity ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
-ylabel = "Free DoFs ($N$)"
+ylabel = "Non-Essential DoFs ($N$)"
 xscale = "linear"
 yscale = "log"
 xticks = "from_data"
@@ -1105,7 +1105,7 @@ name = "D06_continuity_vs_total_time"
 kind = "bar"
 subdir = "block_d"
 tags = ["block_d", "continuity"]
-title = "D6: Total Wall Time by Continuity and Degree $p$ (Kronecker-FD, $r = 4$)"
+title = "D6: Total Wall Time by Continuity and Degree $p$ (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Spline continuity"
 ylabel = "Total wall time (s)"
 yscale = "log"
@@ -1137,7 +1137,7 @@ name = "D07_continuity_vs_iterations"
 kind = "bar"
 subdir = "block_d"
 tags = ["block_d", "continuity", "convergence"]
-title = "D7: CG Iterations by Continuity and Degree $p$ (Kronecker-FD, $r = 4$)"
+title = "D7: CG Iterations by Continuity and Degree $p$ (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Spline continuity"
 ylabel = "CG iterations"
 yscale = "linear"
@@ -1169,7 +1169,7 @@ name = "D08_continuity_vs_matrix_entries"
 kind = "bar"
 subdir = "block_d"
 tags = ["block_d", "continuity", "memory"]
-title = "D8: Sparse Matrix Nonzeros by Continuity and Degree $p$ ($r = 4$, Affine Square)"
+title = "D8: Sparse Matrix Nonzeros by Continuity and Degree $p$ ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Spline continuity"
 ylabel = "Matrix nonzeros (NNZ)"
 yscale = "log"
@@ -1202,7 +1202,7 @@ name = "E01_prec_vs_iterations"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods", "convergence"]
-title = "E1: CG Iterations by Preconditioner Across Geometries ($p = 4, r = 4$)"
+title = "E1: CG Iterations by Preconditioner Across Geometries ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "CG iterations"
 yscale = "linear"
@@ -1234,7 +1234,7 @@ name = "E02_prec_vs_setup_time"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods", "setup"]
-title = "E2: Setup Time by Preconditioner Across Geometries ($p = 4, r = 4$)"
+title = "E2: Setup Time by Preconditioner Across Geometries ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "Preconditioner setup time (s)"
 yscale = "log"
@@ -1265,7 +1265,7 @@ name = "E03_prec_vs_solve_time"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods"]
-title = "E3: Solve Time by Preconditioner Across Geometries ($p = 4, r = 4$)"
+title = "E3: Solve Time by Preconditioner Across Geometries ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "Solve time (s)"
 yscale = "log"
@@ -1295,7 +1295,7 @@ name = "E04_prec_vs_total_time"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods"]
-title = "E4: Total Wall Time by Preconditioner Across Geometries ($p = 4, r = 4$)"
+title = "E4: Total Wall Time by Preconditioner Across Geometries ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "Total wall time (s)"
 yscale = "log"
@@ -1325,7 +1325,7 @@ name = "E05_prec_vs_final_residual"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods", "convergence"]
-title = "E5: Final Relative Residual by Preconditioner Across Geometries ($p = 4, r = 4$)"
+title = "E5: Final Relative Residual by Preconditioner Across Geometries ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
 yscale = "log"
@@ -1353,7 +1353,7 @@ name = "E06_prec_vs_reduction_factor"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods", "convergence"]
-title = "E6: Average Residual Reduction Factor by Preconditioner ($p = 4, r = 4$)"
+title = "E6: Average Residual Reduction Factor by Preconditioner ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "Average reduction factor $\\rho$"
 yscale = "linear"
@@ -1382,13 +1382,13 @@ name = "E07_prec_vs_memory_usage"
 kind = "bar"
 subdir = "block_e"
 tags = ["block_e", "methods", "memory"]
-title = "E7: Peak Memory Usage by Preconditioner and Problem Size ($p = 4$, Affine Square)"
+title = "E7: Peak Memory Usage by Preconditioner and Problem Size ($p = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Preconditioner"
 ylabel = "Peak RSS (MB)"
 yscale = "linear"
 ylim = [0, "auto"]
 x_order = ["none", "jacobi", "gs", "kronecker-fd"]
-legend_title = "Free DoFs"
+legend_title = "Non-Essential DoFs"
 sql = """
 SELECT
     prec AS x,
@@ -1415,7 +1415,7 @@ name = "F01_distortion_vs_iterations_by_p"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion", "convergence"]
-title = "F1: Kronecker-FD Iterations vs. Mesh Distortion by Degree $p$ ($r = 4$)"
+title = "F1: Kronecker-FD Iterations vs. Mesh Distortion by Degree $p$ ($r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "PCG iterations"
 xscale = "linear"
@@ -1444,7 +1444,7 @@ name = "F02_distortion_vs_iterations_by_r"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion", "convergence"]
-title = "F2: Kronecker-FD Iterations vs. Mesh Distortion by Refinement Level ($p = 4$)"
+title = "F2: Kronecker-FD Iterations vs. Mesh Distortion by Refinement Level ($p = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "PCG iterations"
 xscale = "linear"
@@ -1473,7 +1473,7 @@ name = "F03_distortion_vs_final_residual"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion", "convergence"]
-title = "F3: Final Relative Residual vs. Mesh Distortion ($p = 4, r = 4$)"
+title = "F3: Final Relative Residual vs. Mesh Distortion ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "linear"
@@ -1501,7 +1501,7 @@ name = "F04_distortion_vs_setup_time"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion", "setup"]
-title = "F4: Kronecker-FD Setup Time vs. Mesh Distortion ($r = 4$)"
+title = "F4: Kronecker-FD Setup Time vs. Mesh Distortion ($r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Preconditioner setup time (s)"
 xscale = "linear"
@@ -1528,7 +1528,7 @@ name = "F05_distortion_vs_solve_time"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion"]
-title = "F5: Solve Time vs. Mesh Distortion ($p = 4, r = 4$)"
+title = "F5: Solve Time vs. Mesh Distortion ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Solve time (s)"
 xscale = "linear"
@@ -1556,7 +1556,7 @@ name = "F06_distortion_vs_total_time"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion"]
-title = "F6: Total Wall Time vs. Mesh Distortion ($p = 4, r = 4$)"
+title = "F6: Total Wall Time vs. Mesh Distortion ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Total wall time (s)"
 xscale = "linear"
@@ -1584,7 +1584,7 @@ name = "F07_distortion_vs_reduction_factor"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion", "convergence"]
-title = "F7: Kronecker-FD Reduction Factor vs. Mesh Distortion ($r = 4$)"
+title = "F7: Kronecker-FD Reduction Factor vs. Mesh Distortion ($r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Average reduction factor $\\rho$"
 xscale = "linear"
@@ -1612,7 +1612,7 @@ name = "F08_distortion_vs_memory_usage"
 kind = "line"
 subdir = "block_f"
 tags = ["block_f", "distortion", "memory"]
-title = "F8: Peak Memory Usage vs. Mesh Distortion (Kronecker-FD, $r = 4$)"
+title = "F8: Peak Memory Usage vs. Mesh Distortion (Kronecker-FD, $r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Peak RSS (MB)"
 xscale = "linear"
@@ -1644,8 +1644,8 @@ name = "G01_total_time_vs_dofs"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "scaling"]
-title = "G1: Total Wall Time vs. Free DoFs (Affine Square, $k$-refinement)"
-xlabel = "Free DoFs ($N$)"
+title = "G1: Total Wall Time vs. Non-Essential DoFs (Affine Square, $k$-refinement, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Total wall time (s)"
 xscale = "log"
 yscale = "log"
@@ -1675,8 +1675,8 @@ name = "G02_iterations_vs_dofs"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "scaling", "convergence"]
-title = "G2: CG Iterations vs. Free DoFs Across Geometries ($p = 4$)"
-xlabel = "Free DoFs ($N$)"
+title = "G2: CG Iterations vs. Non-Essential DoFs Across Geometries ($p = 4$, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "CG iterations"
 xscale = "log"
 yscale = "linear"
@@ -1705,8 +1705,8 @@ name = "G03_setup_time_vs_dofs"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "scaling", "setup"]
-title = "G3: Preconditioner Setup Time vs. Free DoFs (Affine Square)"
-xlabel = "Free DoFs ($N$)"
+title = "G3: Preconditioner Setup Time vs. Non-Essential DoFs (Affine Square, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Preconditioner setup time (s)"
 xscale = "log"
 yscale = "log"
@@ -1736,7 +1736,7 @@ name = "G04_total_time_vs_h"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "scaling", "refinement"]
-title = "G4: Total Wall Time vs. Effective Mesh Size $h_{\\mathrm{eff}}$ (Affine Square)"
+title = "G4: Total Wall Time vs. Effective Mesh Size $h_{\\mathrm{eff}}$ (Affine Square, Legacy Assembly)"
 xlabel = "Effective mesh size ($h_{\\mathrm{eff}}$)"
 ylabel = "Total wall time (s)"
 xscale = "log"
@@ -1768,7 +1768,7 @@ name = "G05_total_time_vs_p_continuity"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "continuity", "degree"]
-title = "G5: Total Wall Time vs. Degree $p$ by Continuity ($r = 4$, Affine Square)"
+title = "G5: Total Wall Time vs. Degree $p$ by Continuity ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "Total wall time (s)"
 xscale = "linear"
@@ -1798,7 +1798,7 @@ name = "G06_iterations_vs_p_continuity"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "continuity", "degree", "convergence"]
-title = "G6: Kronecker-FD Iterations vs. Degree $p$ by Continuity ($r = 4$)"
+title = "G6: Kronecker-FD Iterations vs. Degree $p$ by Continuity ($r = 4$, Legacy Assembly)"
 xlabel = "Polynomial degree ($p$)"
 ylabel = "PCG iterations"
 xscale = "linear"
@@ -1831,7 +1831,7 @@ name = "G07_iterations_vs_distortion"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "distortion", "convergence"]
-title = "G7: Kronecker-FD Iterations vs. Mesh Distortion"
+title = "G7: Kronecker-FD Iterations vs. Mesh Distortion (Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "PCG iterations"
 xscale = "linear"
@@ -1861,7 +1861,7 @@ name = "G08_total_time_vs_distortion"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "distortion"]
-title = "G8: Total Wall Time vs. Mesh Distortion ($r = 4$)"
+title = "G8: Total Wall Time vs. Mesh Distortion ($r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Total wall time (s)"
 xscale = "linear"
@@ -1890,7 +1890,7 @@ name = "G09_final_residual_vs_distortion"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "distortion", "convergence"]
-title = "G9: Final Relative Residual vs. Mesh Distortion ($r = 4$)"
+title = "G9: Final Relative Residual vs. Mesh Distortion ($r = 4$, Legacy Assembly)"
 xlabel = "Distortion parameter ($d$)"
 ylabel = "Final relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "linear"
@@ -1919,7 +1919,7 @@ name = "G10_residual_convergence_distortion"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "distortion", "residuals"]
-title = "G10: Kronecker-FD Residual Histories Across Distortion ($r = 4$)"
+title = "G10: Kronecker-FD Residual Histories Across Distortion ($r = 4$, Legacy Assembly)"
 xlabel = "Iteration $k$"
 ylabel = "Relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "linear"
@@ -1953,7 +1953,7 @@ name = "G11_iterations_vs_tolerance"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "tolerance", "convergence"]
-title = "G11: PCG Iterations vs. Relative Tolerance ($p = 4, r = 4$)"
+title = "G11: PCG Iterations vs. Relative Tolerance ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Relative tolerance ($\\mathrm{rtol}$)"
 ylabel = "PCG iterations"
 xscale = "log"
@@ -1985,7 +1985,7 @@ name = "G12_final_residual_vs_tolerance"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "tolerance", "convergence"]
-title = "G12: Final Relative Residual vs. Target Tolerance ($p = 4, r = 4$)"
+title = "G12: Final Relative Residual vs. Target Tolerance ($p = 4, r = 4$, Legacy Assembly)"
 xlabel = "Target relative tolerance ($\\mathrm{rtol}$)"
 ylabel = "Achieved relative residual $\\|r_k\\|/\\|r_0\\|$"
 xscale = "log"
@@ -2016,7 +2016,7 @@ name = "G13_total_time_vs_ref_strategy"
 kind = "bar"
 subdir = "block_g"
 tags = ["block_g", "refinement"]
-title = "G13: Total Wall Time by Refinement Strategy ($r = 4$, Affine Square)"
+title = "G13: Total Wall Time by Refinement Strategy ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Refinement strategy"
 ylabel = "Total wall time (s)"
 yscale = "log"
@@ -2048,7 +2048,7 @@ name = "G14_iterations_vs_ref_strategy"
 kind = "bar"
 subdir = "block_g"
 tags = ["block_g", "refinement", "convergence"]
-title = "G14: PCG Iterations by Refinement Strategy ($r = 4$, Affine Square)"
+title = "G14: PCG Iterations by Refinement Strategy ($r = 4$, Affine Square, Legacy Assembly)"
 xlabel = "Refinement strategy"
 ylabel = "PCG iterations"
 yscale = "linear"
@@ -2081,8 +2081,8 @@ name = "G15_memory_vs_dofs"
 kind = "line"
 subdir = "block_g"
 tags = ["block_g", "scaling", "memory"]
-title = "G15: Peak Memory Usage vs. Free DoFs (Affine Square, $k$-refinement)"
-xlabel = "Free DoFs ($N$)"
+title = "G15: Peak Memory Usage vs. Non-Essential DoFs (Affine Square, $k$-refinement, Legacy Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
 ylabel = "Peak RSS (MB)"
 xscale = "log"
 yscale = "log"
@@ -2103,4 +2103,386 @@ WHERE mesh_name = 'square_affine'
   AND rtol = 1e-10
   AND peak_rss_mb > 0
 ORDER BY p, prec, num_free_dofs
+"""
+
+# =============================================================================
+# BLOCK H — KRONECKER VS. LEGACY ASSEMBLY (H01–H11)
+# Compares matrix-free Kronecker assembly against legacy SparseMatrix assembly
+# on the separable affine square (k-refinement, CG, rtol = 1e-10).
+# Works with both runs.extreme.toml and runs.quick_kron.toml.
+# =============================================================================
+
+[[plots]]
+name = "H01_assembly_time_vs_dofs"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "assembly", "scaling"]
+title = "H1: Operator Assembly Time vs. Non-Essential DoFs (Legacy vs. Kronecker Assembly, Affine Square)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Operator assembly time (s)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+reference_slopes = [1.0]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    MEDIAN(operator_assembly) AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND operator_assembly > 0
+GROUP BY p, assembly, num_free_dofs
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "H02_assembly_time_vs_p"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "assembly", "degree"]
+title = "H2: Operator Assembly Time vs. Spline Degree $p$ (Legacy vs. Kronecker Assembly, Affine Square)"
+xlabel = "Polynomial degree ($p$)"
+ylabel = "Operator assembly time (s)"
+xscale = "linear"
+yscale = "log"
+xticks = "from_data"
+min_points = 1
+facet_title_template = "Refinement level $r = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    p AS x,
+    MEDIAN(operator_assembly) AS y,
+    assembly AS series,
+    ref_levels AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND ref_levels IN (4, 5, 6, 7, 8)
+  AND rtol = 1e-10
+  AND operator_assembly > 0
+GROUP BY ref_levels, assembly, p
+ORDER BY ref_levels, assembly, p
+"""
+
+[[plots]]
+name = "H03_assembly_speedup_vs_p"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "assembly", "speedup"]
+title = "H3: Operator Assembly Speedup (Legacy / Kronecker Assembly, Affine Square)"
+xlabel = "Polynomial degree ($p$)"
+ylabel = "Assembly speedup ($t_{\\mathrm{legacy}} / t_{\\mathrm{kronecker}}$)"
+xscale = "linear"
+yscale = "log"
+xticks = "from_data"
+min_points = 1
+sql = """
+WITH agg AS (
+    SELECT
+        p,
+        ref_levels,
+        assembly,
+        MEDIAN(operator_assembly) AS t_asm
+    FROM runs_enriched
+    WHERE mesh_name = 'square_affine'
+      AND assembly IN ('legacy', 'kronecker')
+      AND solver = 'cg'
+      AND ref_strategy = 'k'
+      AND rtol = 1e-10
+      AND operator_assembly > 0
+    GROUP BY p, ref_levels, assembly
+)
+SELECT
+    k.p AS x,
+    l.t_asm / k.t_asm AS y,
+    'r=' || k.ref_levels AS series
+FROM agg k
+JOIN agg l
+  ON l.p = k.p
+ AND l.ref_levels = k.ref_levels
+WHERE k.assembly = 'kronecker'
+  AND l.assembly = 'legacy'
+  AND k.t_asm > 0
+  AND l.t_asm > 0
+ORDER BY k.ref_levels, k.p
+"""
+
+[[plots]]
+name = "H04_solve_time_vs_dofs_by_assembly"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "scaling"]
+title = "H4: Solve Time vs. Non-Essential DoFs (Legacy vs. Kronecker Assembly, Affine Square)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Solve time (s)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+reference_slopes = [1.0]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = [
+    "Legacy (Unpreconditioned)",
+    "Kronecker (Unpreconditioned)",
+    "Legacy (Kronecker-FD)",
+    "Kronecker (Kronecker-FD)",
+]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    solve AS y,
+    CASE assembly WHEN 'legacy' THEN 'Legacy' ELSE 'Kronecker' END
+        || ' (' || CASE prec WHEN 'none' THEN 'Unpreconditioned' ELSE 'Kronecker-FD' END || ')' AS series,
+    p AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec IN ('none', 'kronecker-fd')
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND solve > 0
+ORDER BY p, series, num_free_dofs
+"""
+
+[[plots]]
+name = "H05_time_per_iter_vs_dofs"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "matvec", "scaling"]
+title = "H5: Solve Time per CG Iteration vs. Non-Essential DoFs (Unpreconditioned, Legacy vs. Kronecker Assembly)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Time per CG iteration (s)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+reference_slopes = [1.0, 1.5]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    solve / CAST(iterations AS REAL) AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec = 'none'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND iterations > 0
+  AND solve > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "H06_time_per_iter_vs_p"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "matvec", "degree"]
+title = "H6: Solve Time per CG Iteration vs. Spline Degree $p$ (Unpreconditioned, Legacy vs. Kronecker Assembly)"
+xlabel = "Polynomial degree ($p$)"
+ylabel = "Time per CG iteration (s)"
+xscale = "linear"
+yscale = "log"
+xticks = "from_data"
+min_points = 1
+facet_title_template = "Refinement level $r = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    p AS x,
+    solve / CAST(iterations AS REAL) AS y,
+    assembly AS series,
+    ref_levels AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec = 'none'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND ref_levels IN (4, 5, 6, 7)
+  AND rtol = 1e-10
+  AND iterations > 0
+  AND solve > 0
+ORDER BY ref_levels, assembly, p
+"""
+
+[[plots]]
+name = "H07_total_time_vs_dofs_by_assembly"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "scaling"]
+title = "H7: Total Wall Time vs. Non-Essential DoFs (Kronecker-FD, Legacy vs. Kronecker Assembly, Affine Square)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Total wall time (s)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+reference_slopes = [1.0]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    total_sec AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec = 'kronecker-fd'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND total_sec > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "H08_total_speedup_vs_dofs"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "speedup"]
+title = "H8: Total Wall Time Speedup (Kronecker-FD, Legacy / Kronecker Assembly, Affine Square)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Total wall time speedup ($t_{\\mathrm{legacy}} / t_{\\mathrm{kronecker}}$)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+sql = """
+SELECT
+    k.num_free_dofs AS x,
+    l.total_sec / k.total_sec AS y,
+    'p=' || k.p AS series
+FROM runs_enriched k
+JOIN runs_enriched l
+  ON l.mesh_name = k.mesh_name
+ AND l.p = k.p
+ AND l.ref_levels = k.ref_levels
+ AND l.ref_strategy = k.ref_strategy
+ AND l.solver = k.solver
+ AND l.prec = k.prec
+ AND l.rtol = k.rtol
+WHERE k.mesh_name = 'square_affine'
+  AND k.assembly = 'kronecker'
+  AND l.assembly = 'legacy'
+  AND k.prec = 'kronecker-fd'
+  AND k.solver = 'cg'
+  AND k.ref_strategy = 'k'
+  AND k.rtol = 1e-10
+  AND k.total_sec > 0
+  AND l.total_sec > 0
+ORDER BY k.p, k.num_free_dofs
+"""
+
+[[plots]]
+name = "H09_memory_vs_dofs_by_assembly"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "memory", "scaling"]
+title = "H9: Peak Memory Usage vs. Non-Essential DoFs (Kronecker-FD, Legacy vs. Kronecker Assembly, Affine Square)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Peak RSS (MB)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    peak_rss_mb AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec = 'kronecker-fd'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND peak_rss_mb > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "H10_fd_setup_vs_dofs_by_assembly"
+kind = "line"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "setup", "scaling"]
+title = "H10: Kronecker-FD Setup Time vs. Non-Essential DoFs (Legacy vs. Kronecker Assembly, Affine Square)"
+xlabel = "Non-Essential DoFs ($N$)"
+ylabel = "Preconditioner setup time (s)"
+xscale = "log"
+yscale = "log"
+min_points = 1
+reference_slopes = [1.0, 1.5]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    prec_setup_total_sec AS y,
+    assembly AS series,
+    p AS facet
+FROM runs_enriched
+WHERE mesh_name = 'square_affine'
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec = 'kronecker-fd'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND prec_setup_total_sec > 0
+ORDER BY p, assembly, num_free_dofs
+"""
+
+[[plots]]
+name = "H11_assembly_total_time_bar_r8"
+kind = "bar"
+subdir = "block_h"
+tags = ["block_h", "kronecker", "assembly"]
+title = "H11: Total Wall Time at $r = 8$ by Spline Degree $p$ (Kronecker-FD, Legacy vs. Kronecker Assembly)"
+xlabel = "Polynomial degree ($p$)"
+ylabel = "Total wall time (s)"
+yscale = "log"
+x_order = ["p=2", "p=4", "p=6", "p=8", "p=10"]
+series_order = ["legacy", "kronecker"]
+annotate_values = true
+annotate_fmt = "time"
+show_failures = true
+sql = """
+SELECT
+    'p=' || "order" AS x,
+    COALESCE(total_sec, total_timings_sec) AS y,
+    assembly AS series,
+    status,
+    converged
+FROM runs_full
+WHERE mesh_name = 'square_affine'
+  AND ref_levels = 8
+  AND assembly IN ('legacy', 'kronecker')
+  AND prec = 'kronecker-fd'
+  AND solver = 'cg'
+  AND ref_strategy = 'k'
+  AND rtol = 1e-10
+  AND (status != 'ok' OR COALESCE(total_sec, total_timings_sec) > 0)
+ORDER BY "order", assembly
 """
