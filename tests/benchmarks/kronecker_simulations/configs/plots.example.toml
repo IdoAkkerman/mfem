@@ -1,0 +1,80 @@
+# tests/benchmarks/kronecker_simulations/configs/plots.example.toml
+# Example plot configuration. Omits `style = "..."` to inherit configs/style.global.toml.
+
+out_dir = "plots"
+tables_dir = "tables"
+
+[defaults]
+grid = "both"
+
+[[plots]]
+name = "01_solve_time_vs_dofs"
+kind = "line"
+tags = ["scaling"]
+title = "Solve Time vs. Free DoFs (Affine Square)"
+xscale = "log"
+yscale = "log"
+reference_slopes = [1.0]
+slope_var = "N"
+facet_title_template = "Order $p = {value}$"
+series_order = ["none", "jacobi", "gs", "kronecker-fd"]
+sql = """
+SELECT
+    num_free_dofs AS x,
+    solve AS y,
+    prec AS series,
+    "order" AS facet
+FROM runs_ok
+WHERE mesh_name = 'square_affine'
+  AND assembly = 'legacy'
+  AND solve > 0
+ORDER BY "order", prec, num_free_dofs
+"""
+
+[[plots]]
+name = "02_timing_breakdown"
+kind = "stacked"
+tags = ["breakdown"]
+title = "Dynamic Timing Breakdown: Legacy vs. Kronecker (r = 4)"
+xlabel = "Order ($p$)"
+normalize = true
+annotate_totals = true
+series_order = ["legacy", "kronecker"]
+sql = """
+SELECT
+    'p=' || r."order" AS x,
+    r.assembly AS series,
+    t.stage AS stage,
+    t.seconds AS y
+FROM runs_ok r
+JOIN timings t ON t.run_id = r.run_id
+WHERE r.mesh_name = 'square_affine'
+  AND r.prec = 'kronecker-fd'
+  AND r.ref_levels = 4
+ORDER BY r."order", r.assembly, t.stage
+"""
+
+[[plots]]
+name = "table_summary"
+kind = "table"
+tags = ["table"]
+title = "Summary Table: Iterations and Solve Time"
+row_group_header = "Order"
+row_header = "Preconditioner"
+value_fmt = "iters_and_time"
+highlight_best = "min"
+write_markdown = true
+sql = """
+SELECT
+    'p=' || "order" AS row_group,
+    prec AS row_key,
+    'r=' || ref_levels AS col_key,
+    iterations AS val,
+    solve AS secondary_val,
+    status,
+    converged
+FROM runs_full
+WHERE mesh_name = 'square_affine'
+  AND assembly = 'legacy'
+ORDER BY "order", prec, ref_levels
+"""

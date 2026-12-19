@@ -1,0 +1,104 @@
+# Implicit default style loaded whenever a plots.<name>.toml omits `style = "..."`.
+
+[theme]
+preset = "paper"
+font_family = "serif"
+font_size = 10.0
+dpi = 300
+palette = "okabe_ito"
+grid = "both"
+legend_loc = "best"
+figsize = [6.4, 4.4]
+line_width = 1.8
+marker_size = 5.5
+despine = true
+
+# Global argument / column display aliases used on graph labels and listed by DocGenerator.
+[aliases]
+p = "Polynomial order ($p$)"
+order = "Polynomial degree ($p$)"
+num_free_dofs = "Free DoFs ($N$)"
+num_elements = "Elements ($N_e$)"
+h_eff = "Effective mesh size ($h_{\\mathrm{eff}}$)"
+rtol = "Relative tolerance ($\\mathrm{rtol}$)"
+iterations = "Iterations"
+peak_rss_mb = "Peak RSS (MB)"
+total_sec = "Total wall time (s)"
+solve = "Solve time (s)"
+operator_assembly = "Operator assembly time (s)"
+
+# Global per-series styling (consistent colors/markers/linestyles across every plot).
+[series."kronecker-fd"]
+label = "Kronecker-FD"
+color = "blue"
+linestyle = "-"
+marker = "o"
+linewidth = 2.0
+
+[series."gs"]
+label = "Gauss-Seidel"
+color = "green"
+linestyle = "-."
+marker = "^"
+
+[series."jacobi"]
+label = "Jacobi"
+color = "orange"
+linestyle = "--"
+marker = "s"
+
+[series."none"]
+label = "Unpreconditioned"
+color = "vermillion"
+linestyle = ":"
+marker = "D"
+
+[series."legacy"]
+label = "Legacy (SparseMatrix)"
+color = "vermillion"
+linestyle = "--"
+marker = "s"
+
+[series."kronecker"]
+label = "Kronecker (Matrix-Free)"
+color = "blue"
+linestyle = "-"
+marker = "o"
+linewidth = 2.0
+
+# Global stacked-stage styling.
+[stages.operator_assembly]
+label = "Operator Assembly"
+color = "blue"
+
+[stages.prec_setup_total]
+label = "Preconditioner Setup"
+color = "orange"
+
+[stages.solve]
+label = "Krylov Solve"
+color = "green"
+
+# Global category value labels.
+[labels.series]
+k = "$k$-refinement"
+p = "$p$-refinement"
+h = "$h$-refinement"
+square_d000 = "Affine ($d = 0$)"
+square_d020 = "Distortion $d = 0.20$"
+square_d040 = "Distortion $d = 0.40$"
+square_d060 = "Distortion $d = 0.60$"
+square_d080 = "Distortion $d = 0.80$"
+
+[labels.facet]
+square_affine = "Affine Square"
+square_deformed = "Deformed Square"
+square_dist = "Distorted Square"
+square_d000 = "Affine ($d = 0$)"
+square_d020 = "Distortion $d = 0.20$"
+square_d040 = "Distortion $d = 0.40$"
+square_d060 = "Distortion $d = 0.60$"
+square_d080 = "Distortion $d = 0.80$"
+crash = "Failed"
+oom = "OOM"
+timeout = "Timeout"

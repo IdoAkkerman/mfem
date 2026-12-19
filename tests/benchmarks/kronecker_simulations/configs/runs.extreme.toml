@@ -1,0 +1,255 @@
+# tests/benchmarks/kronecker_simulations/configs/runs.extreme_stress.toml
+# =============================================================================
+# Extreme Stress-Test Configuration
+# =============================================================================
+# Pushes legacy SparseMatrix assembly, matrix-free Kronecker assembly,
+# Kronecker-FD preconditioning (exact affine & Greville parametric proxy),
+# Jacobi/GS/unpreconditioned CG, and GMRES/MINRES to high-order / high-DoF limits.
+#
+# Notes:
+#   - repeats = 1 and record_residuals = false so each run measures a single solve.
+#   - max_iter = 5000 so slow preconditioners hit the wall-time limit rather than
+#     stopping early at an artificial iteration cap.
+#   - Uses configs/program.nurbs.toml for @all_precs, CLI allowlist, and runs_enriched.
+#   - output_root = "results" so `--plot ... --skip-run` finds it automatically.
+# =============================================================================
+
+[experiment]
+name = "nurbs_2d_extreme_stress"
+executable = "build/miniapps/nurbs/nurbs_kronecker"
+program = "nurbs"
+working_dir = "build/miniapps/nurbs"
+output_root = "results"
+timeout_sec = 20.0
+strict_cli = true
+metadata_keys = ["mesh_name", "sweep_name", "separable"]
+required_metrics = [
+    "mesh_name",
+    "order",
+    "num_free_dofs",
+    "operator_assembly",
+    "solve",
+    "total_sec",
+    "iterations",
+]
+
+[experiment.env]
+OMP_NUM_THREADS = "1"
+OPENBLAS_NUM_THREADS = "1"
+
+[path_aliases.mesh]
+square_affine   = "meshes/square-nurbs.mesh"
+square_deformed = "meshes/square-nurbs-deformed.mesh"
+square_dist     = "meshes/square-nurbs-distorted.mesh"
+square_d000 = "meshes/square-nurbs-deformed-d000.mesh"
+square_d020 = "meshes/square-nurbs-deformed-d020.mesh"
+square_d040 = "meshes/square-nurbs-deformed-d040.mesh"
+square_d060 = "meshes/square-nurbs-deformed-d060.mesh"
+square_d080 = "meshes/square-nurbs-deformed-d080.mesh"
+
+[path_metadata.mesh.square_affine]
+separable = true
+
+[path_metadata.mesh.square_deformed]
+separable = false
+
+[path_metadata.mesh.square_dist]
+separable = false
+
+
+[path_metadata.mesh.square_d000]
+distortion = 0.0
+separable = true
+min_det_j = 1.000000
+det_j_ratio = 1.000000
+max_jac_cond = 1.000000
+geo_cond_bound = 1.000000
+
+[path_metadata.mesh.square_d020]
+distortion = 0.2
+separable = false
+min_det_j = 0.872679
+det_j_ratio = 1.291793
+max_jac_cond = 1.212215
+geo_cond_bound = 1.469466
+
+[path_metadata.mesh.square_d040]
+distortion = 0.4
+separable = false
+min_det_j = 0.745359
+det_j_ratio = 1.683272
+max_jac_cond = 1.513091
+geo_cond_bound = 2.289443
+
+[path_metadata.mesh.square_d060]
+distortion = 0.6
+separable = false
+min_det_j = 0.618038
+det_j_ratio = 2.236048
+max_jac_cond = 1.962594
+geo_cond_bound = 3.851775
+
+[path_metadata.mesh.square_d080]
+distortion = 0.8
+separable = false
+min_det_j = 0.490717
+det_j_ratio = 3.075669
+max_jac_cond = 2.684609
+geo_cond_bound = 7.207125
+
+[defaults]
+problem = "const-1"
+assembly = "legacy"
+solver = "cg"
+rtol = 1e-10
+atol = 0.0
+max_iter = 5000
+gmres_restart = 50
+repeats = 1
+verify = true
+record_residuals = false
+
+# Permanent mathematical restriction: matrix-free Kronecker assembly requires separable geometry.
+[[exclude]]
+separable = false
+assembly = "kronecker"
+
+# -----------------------------------------------------------------------------
+# 1. High-DoF h/k-Scaling on Affine Square (r = 4..10, p = 2..12:2)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_h_scaling_affine"
+mesh = "square_affine"
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "4..10"
+prec = "@all_precs"
+
+# -----------------------------------------------------------------------------
+# 2. High-Order p-Stress & Matvec Throughput: Legacy vs. Kronecker (up to p=12)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_p_and_assembly_affine"
+mesh = "square_affine"
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "4..10"
+assembly = ["legacy", "kronecker"]
+prec = ["none", "kronecker-fd"]
+
+# -----------------------------------------------------------------------------
+# 3. Matrix-Free Kronecker + FD Ceiling Push (r = 4..10, p = 2..12:2)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_kronecker_large_n"
+mesh = "square_affine"
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "4..10"
+assembly = "kronecker"
+prec = "kronecker-fd"
+
+# -----------------------------------------------------------------------------
+# 4a. Non-Separable Deformed Mesh (Greville parametric FD vs. GS/Jacobi/None)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_deformed_k_ref"
+mesh = "square_deformed"
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "4..10"
+prec = "@all_precs"
+
+# -----------------------------------------------------------------------------
+# 4b. Rational Distorted Mesh (varying NURBS weights at high order and fine grids)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_distorted_k_ref"
+mesh = "square_dist"
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "4..10"
+prec = "@all_precs"
+
+# -----------------------------------------------------------------------------
+# 5. Low-Continuity p-Refinement Stress
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_p_ref_stress"
+mesh = ["square_affine", "square_dist"]
+ref_strategy = "p"
+order = "2..10:2"
+ref_levels = "4..10"
+prec = "@all_precs"
+
+# -----------------------------------------------------------------------------
+# 6. Krylov Solver Comparison Under Stress (CG vs. MINRES vs. GMRES)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "extreme_krylov_solvers"
+mesh = ["square_deformed", "square_dist"]
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "4..10"
+solver = ["cg", "minres", "gmres"]
+prec = "kronecker-fd"
+
+# -----------------------------------------------------------------------------
+# 7a. Analytic Distortion: k-Refinement Across All Preconditioners (F01-F08, G07-G09)
+#     Excludes (r=4, kronecker-fd) which runs below with record_residuals = true.
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "distortion_k_ref"
+mesh = ["square_d000", "square_d020", "square_d040", "square_d060", "square_d080"]
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = "3..6"
+prec = "@all_precs"
+exclude = [{ ref_levels = 4, prec = "kronecker-fd" }]
+
+# -----------------------------------------------------------------------------
+# 7b. Analytic Distortion: Residual Histories at r=4 for Kronecker-FD (G10)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "distortion_k_ref_residuals"
+mesh = ["square_d000", "square_d020", "square_d040", "square_d060", "square_d080"]
+ref_strategy = "k"
+order = "2..10:2"
+ref_levels = 4
+prec = "kronecker-fd"
+record_residuals = true
+
+# -----------------------------------------------------------------------------
+# 8. Analytic Distortion: Low-Continuity p-Refinement (C^0 vs. k-ref C^{p-1})
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "distortion_p_ref"
+mesh = ["square_d000", "square_d020", "square_d040", "square_d060", "square_d080"]
+ref_strategy = "p"
+order = "2..8:2"
+ref_levels = "3..5"
+prec = "@all_precs"
+
+# -----------------------------------------------------------------------------
+# 9. Analytic Distortion: Krylov Solvers Under Distortion (MINRES & GMRES; CG in 7b)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "distortion_krylov"
+mesh = ["square_d000", "square_d020", "square_d040", "square_d060", "square_d080"]
+ref_strategy = "k"
+order = [2, 4, 6, 8]
+ref_levels = 4
+solver = ["minres", "gmres"]
+prec = "kronecker-fd"
+
+# -----------------------------------------------------------------------------
+# 10. Analytic Distortion: Relative Tolerance Sweep (1e-10 already in 7a/7b)
+# -----------------------------------------------------------------------------
+[[sweeps]]
+name = "distortion_tolerance"
+mesh = ["square_d000", "square_d020", "square_d040", "square_d060", "square_d080"]
+ref_strategy = "k"
+order = 4
+ref_levels = 4
+rtol = [1e-4, 1e-6, 1e-8, 1e-12]
+prec = "@all_precs"

@@ -1,0 +1,39 @@
+# Optional binary-specific settings kept out of Python code.
+
+[cli]
+out_file_flag = "--out-file"
+run_id_flag = "--run-id"
+quiet_flag = "--quiet"
+flag_prefix = "--"
+bool_negation_prefix = "--no-"
+allowlist = [
+    "mesh",
+    "problem",
+    "ref_strategy",
+    "order",
+    "ref_levels",
+    "assembly",
+    "solver",
+    "prec",
+    "rtol",
+    "atol",
+    "max_iter",
+    "gmres_restart",
+    "repeats",
+    "verify",
+    "record_residuals",
+]
+
+[presets]
+all_precs = ["none", "jacobi", "gs", "kronecker-fd"]
+orders_even = [2, 4, 6]
+
+[views]
+# Derived metrics attached dynamically to results.db on top of runs_ok.
+runs_enriched = """
+SELECT r.*,
+       r."order" AS p,
+       POWER(CAST(r.num_elements AS REAL), -1.0 / r.dim) AS h_eff,
+       CAST(r.peak_rss_kb AS REAL) / 1024.0 AS peak_rss_mb
+FROM runs_ok r
+"""

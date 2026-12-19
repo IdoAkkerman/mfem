@@ -84,6 +84,7 @@ add_mfem_miniapp(nurbs_stokes
 
 add_mfem_miniapp(nurbs_kronecker
   MAIN nurbs_kronecker.cpp
+  EXTRA_HEADERS report_emitter.hpp
   LIBRARIES mfem)
   add_dependencies(nurbs_kronecker copy_miniapps_nurbs_data)
 
