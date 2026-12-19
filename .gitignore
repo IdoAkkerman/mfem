@@ -509,3 +509,6 @@ TAGS
 
 # vs code
 .vscode
+
+# Python
+__pycache__
