@@ -17,6 +17,7 @@
 #include "operator.hpp"
 #include <vector>
 #include <memory>
+#include <functional>
 
 namespace mfem
 {
@@ -574,6 +575,163 @@ public:
 
    ODEStateData& GetState() override { return state; }
    const ODEStateData& GetState() const override { return state; }
+
+   bool SupportsImplicitVariableType(ImplicitVariableType var) const override
+   {
+      return (var == ImplicitVariableType::STATE ||
+              var == ImplicitVariableType::SLOPE);
+   }
+};
+
+
+/** @brief Adaptive time stepping for the generalized-alpha method with a
+    backward-Euler error estimate.
+
+    Implements Algorithm 1 of "Isogeometric analysis of the Cahn-Hilliard
+    phase-field model" by H. Gomez, V.M. Calo, Y. Bazilevs and T.J.R. Hughes,
+    CMAME 197 (2008). Every attempted step of size dt starts from the same
+    state (x_n, xdot_n) and computes
+      - x^BE    : one backward-Euler step,
+      - x^alpha : one generalized-alpha step (rho_inf = 0.5 by default),
+    and the relative error estimate
+      e = |x^BE - x^alpha| / |x^alpha|.
+    The new step size is F(e, dt) = rho_s (tol/e)^(1/2) dt. If e > tol the
+    step is rejected: x and the generalized-alpha rate xdot are restored
+    exactly and the step is retried with F(e, dt). Otherwise the
+    generalized-alpha result is accepted and F(e, dt) is proposed for the next
+    step.
+
+    Defaults: rho_s = 0.9, tol = 1e-3, the Euclidean norm of the full vector.
+    In parallel, call SetComm() so that the default norm is global, or provide
+    a custom norm with SetNorm().
+
+    @note Step() differs from the ODESolver convention in one respect: the
+    output @a dt is the step size proposed for the @b next step, not the size
+    of the step just taken. The latter is available from GetLastStepSize().
+    A loop of the form `while (t < tf) { solver.Step(x, t, dt); }` thus
+    adapts the step size automatically.
+
+    The generalized-alpha rate is accessible through GetState(), e.g. to
+    set a consistent initial rate. If it is not set, it is computed from
+    TimeDependentOperator::Mult() at the first step, as in
+    GeneralizedAlphaSolver. */
+class AdaptiveGeneralizedAlphaSolver : public ODESolverWithStates
+{
+public:
+   /// Signature of a user-defined norm, see SetNorm().
+   using NormFunction = std::function<real_t(const Vector &)>;
+
+protected:
+   GeneralizedAlphaSolver ga_solver;
+   BackwardEulerSolver be_solver;
+
+   real_t tol, rho_s;
+   real_t dt_min, dt_max;
+   int max_rejections;
+   int print_level;
+   NormFunction norm_func;
+#ifdef MFEM_USE_MPI
+   MPI_Comm comm;
+#endif
+   bool parallel;
+
+   Vector x0, rate0, x_be, diff;
+
+   int num_accepted, num_rejected;
+   real_t last_dt, last_error;
+   std::vector<real_t> dt_history, error_history, rejected_dt_history;
+
+   /// Norm used in the error estimate.
+   real_t Norm(const Vector &v) const;
+
+   /// Proposed step size F(e, dt).
+   real_t NewStepSize(real_t e, real_t dt) const;
+
+   /// Is this the root rank (for printing)?
+   bool Root() const;
+
+public:
+   /** @brief Construct the solver. @a rho_inf is the spectral radius at
+       infinity of the generalized-alpha method; the default 0.5 is the one of
+       the Cahn-Hilliard paper. */
+   AdaptiveGeneralizedAlphaSolver(real_t rho_inf = 0.5,
+                                  real_t tol = 1e-3,
+                                  real_t rho_s = 0.9);
+
+   /// Set the error tolerance tol (default 1e-3).
+   void SetTolerance(real_t tol_) { tol = tol_; }
+   real_t GetTolerance() const { return tol; }
+
+   /// Set the safety factor rho_s (default 0.9).
+   void SetSafetyFactor(real_t rho_s_) { rho_s = rho_s_; }
+   real_t GetSafetyFactor() const { return rho_s; }
+
+   /** @brief Set a lower bound for the step size (default 0). If a rejected
+       step proposes a step size below this bound, the solver aborts. */
+   void SetMinStepSize(real_t dt_min_) { dt_min = dt_min_; }
+
+   /** @brief Set an upper bound for the proposed step size (default: no
+       bound). */
+   void SetMaxStepSize(real_t dt_max_) { dt_max = dt_max_; }
+
+   /** @brief Set the maximum number of consecutive rejections within one call
+       to Step() (default 100). The solver aborts when it is exceeded. */
+   void SetMaxRejections(int max_rej) { max_rejections = max_rej; }
+
+   /** @brief Set a custom norm for the error estimate. The relative error is
+       e = norm(x^BE - x^alpha) / norm(x^alpha). An empty function restores
+       the default. */
+   void SetNorm(NormFunction norm) { norm_func = std::move(norm); }
+
+#ifdef MFEM_USE_MPI
+   /** @brief Make the default norm global over @a comm. Use this when the
+       vectors are distributed, e.g. true-dof vectors of a
+       ParFiniteElementSpace. */
+   void SetComm(MPI_Comm comm_) { comm = comm_; parallel = true; }
+#endif
+
+   /** @brief Set the print level: 0 (default) prints nothing, 1 prints one
+       line per attempted step (on rank 0 when SetComm() was called). */
+   void SetPrintLevel(int pl) { print_level = pl; }
+
+   /** @brief Initialize the solver. Resets the generalized-alpha rate, the
+       counters and the history. */
+   void Init(TimeDependentOperator &f_) override;
+
+   /** @brief Take one accepted step, starting with the step size @a dt and
+       retrying with smaller steps until the error is below the tolerance.
+       On return, @a t is the new time, @a x the generalized-alpha solution and
+       @a dt the step size proposed for the next step. */
+   void Step(Vector &x, real_t &t, real_t &dt) override;
+
+   /** @brief Integrate to @a tf. The last step is shortened to end at @a tf.
+       On return, @a dt is the step size proposed for the next step. */
+   void Run(Vector &x, real_t &t, real_t &dt, real_t tf) override;
+
+   /// The generalized-alpha state: Get(0) is the rate xdot.
+   ODEStateData &GetState() override { return ga_solver.GetState(); }
+   const ODEStateData &GetState() const override
+   { return ga_solver.GetState(); }
+
+   /// Number of accepted steps since Init() or ClearHistory().
+   int GetNumAcceptedSteps() const { return num_accepted; }
+   /// Number of rejected steps since Init() or ClearHistory().
+   int GetNumRejectedSteps() const { return num_rejected; }
+   /// Size of the last accepted step.
+   real_t GetLastStepSize() const { return last_dt; }
+   /// Error estimate of the last accepted step.
+   real_t GetLastError() const { return last_error; }
+   /// Sizes of all accepted steps, in order.
+   const std::vector<real_t> &GetStepSizeHistory() const
+   { return dt_history; }
+   /// Error estimates of all accepted steps, in order.
+   const std::vector<real_t> &GetErrorHistory() const
+   { return error_history; }
+   /// Sizes of all rejected step attempts, in order.
+   const std::vector<real_t> &GetRejectedStepSizeHistory() const
+   { return rejected_dt_history; }
+   /// Reset the counters and the history (not the solver state).
+   void ClearHistory();
 
    bool SupportsImplicitVariableType(ImplicitVariableType var) const override
    {

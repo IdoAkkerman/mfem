@@ -13,6 +13,8 @@
 #include "../general/forall.hpp"
 #include "operator.hpp"
 #include "ode.hpp"
+#include <cmath>
+#include <limits>
 
 namespace mfem
 {
@@ -1067,6 +1069,171 @@ void GeneralizedAlphaSolver::Step(Vector &x, real_t &t, real_t &dt)
    state[0].Add((1.0/alpha_m),k);
 
    t += dt;
+}
+
+
+AdaptiveGeneralizedAlphaSolver::AdaptiveGeneralizedAlphaSolver(real_t rho_inf,
+                                                               real_t tol_,
+                                                               real_t rho_s_)
+   : ga_solver(rho_inf), tol(tol_), rho_s(rho_s_), dt_min(0.0),
+     dt_max(std::numeric_limits<real_t>::infinity()), max_rejections(100),
+     print_level(0),
+#ifdef MFEM_USE_MPI
+     comm(MPI_COMM_NULL),
+#endif
+     parallel(false), num_accepted(0), num_rejected(0), last_dt(0.0),
+     last_error(0.0)
+{ }
+
+void AdaptiveGeneralizedAlphaSolver::Init(TimeDependentOperator &f_)
+{
+   ODESolver::Init(f_);
+   ga_solver.Init(f_);
+   be_solver.Init(f_);
+   x0.SetSize(f->Width(), mem_type);
+   rate0.SetSize(f->Width(), mem_type);
+   x_be.SetSize(f->Width(), mem_type);
+   diff.SetSize(f->Width(), mem_type);
+   ClearHistory();
+}
+
+void AdaptiveGeneralizedAlphaSolver::ClearHistory()
+{
+   num_accepted = 0;
+   num_rejected = 0;
+   last_dt = 0.0;
+   last_error = 0.0;
+   dt_history.clear();
+   error_history.clear();
+   rejected_dt_history.clear();
+}
+
+real_t AdaptiveGeneralizedAlphaSolver::Norm(const Vector &v) const
+{
+   if (norm_func) { return norm_func(v); }
+#ifdef MFEM_USE_MPI
+   if (parallel) { return std::sqrt(InnerProduct(comm, v, v)); }
+#endif
+   return v.Norml2();
+}
+
+bool AdaptiveGeneralizedAlphaSolver::Root() const
+{
+#ifdef MFEM_USE_MPI
+   if (parallel)
+   {
+      int rank;
+      MPI_Comm_rank(comm, &rank);
+      return (rank == 0);
+   }
+#endif
+   return true;
+}
+
+real_t AdaptiveGeneralizedAlphaSolver::NewStepSize(real_t e, real_t dt) const
+{
+   // F(e, dt) = rho_s (tol/e)^(1/2) dt. For e = 0 the formula gives no
+   // information; keep dt, limited by dt_max.
+   real_t dt_new = (e > 0.0) ? rho_s*std::sqrt(tol/e)*dt : dt;
+   return std::min(dt_new, dt_max);
+}
+
+void AdaptiveGeneralizedAlphaSolver::Step(Vector &x, real_t &t, real_t &dt)
+{
+   MFEM_VERIFY(f != nullptr, "Init() has not been called.");
+   MFEM_VERIFY(dt > 0.0, "The step size must be positive: dt = " << dt);
+
+   // Save the state (x_n, xdot_n). If the rate has not been set, compute it
+   // as GeneralizedAlphaSolver::Step() would.
+   ODEStateData &state = ga_solver.GetState();
+   if (state.Size() == 0)
+   {
+      f->SetTime(t);
+      f->Mult(x, rate0);
+      state.Append(rate0);
+   }
+   else
+   {
+      state.Get(0, rate0);
+   }
+   x0 = x;
+   const real_t t0 = t;
+
+   for (int rej = 0; ; rej++)
+   {
+      // 1: backward Euler from (x_n, t_n)
+      x_be = x0;
+      real_t t_be = t0, dt_be = dt;
+      be_solver.Step(x_be, t_be, dt_be);
+
+      // 2: generalized-alpha from (x_n, xdot_n, t_n)
+      x = x0;
+      state.Set(0, rate0);
+      real_t t_ga = t0, dt_ga = dt;
+      ga_solver.Step(x, t_ga, dt_ga);
+
+      // 3: relative error estimate
+      subtract(x_be, x, diff);
+      const real_t nrm_x = Norm(x);
+      const real_t nrm_d = Norm(diff);
+      // Fall back to the absolute error if the solution is zero.
+      const real_t e = (nrm_x > 0.0) ? nrm_d/nrm_x : nrm_d;
+      const real_t dt_new = NewStepSize(e, dt);
+      const bool accept = (e <= tol);
+
+      if (print_level > 0 && Root())
+      {
+         mfem::out << "AdaptiveGeneralizedAlpha: t = " << t0
+                   << ", dt = " << dt << ", e = " << e
+                   << (accept ? ", accepted" : ", rejected")
+                   << ", new dt = " << dt_new << '\n';
+      }
+
+      if (accept)
+      {
+         t = t_ga;
+         last_dt = dt;
+         last_error = e;
+         num_accepted++;
+         dt_history.push_back(dt);
+         error_history.push_back(e);
+         dt = dt_new;
+         return;
+      }
+
+      // 4-6: reject, restore and retry with a smaller step
+      num_rejected++;
+      rejected_dt_history.push_back(dt);
+      x = x0;
+      state.Set(0, rate0);
+      f->SetTime(t0);
+
+      MFEM_VERIFY(rej + 1 < max_rejections,
+                  "AdaptiveGeneralizedAlphaSolver: more than "
+                  << max_rejections << " consecutive rejections at t = "
+                  << t0 << ", e = " << e << ", dt = " << dt);
+      MFEM_VERIFY(dt_new >= dt_min,
+                  "AdaptiveGeneralizedAlphaSolver: the step size "
+                  << dt_new << " is below the minimum " << dt_min
+                  << " at t = " << t0);
+      dt = dt_new;
+   }
+}
+
+void AdaptiveGeneralizedAlphaSolver::Run(Vector &x, real_t &t, real_t &dt,
+                                         real_t tf)
+{
+   while (t < tf)
+   {
+      const bool last = (t + dt >= tf);
+      const real_t dt_try = last ? tf - t : dt;
+      real_t h = dt_try;
+      Step(x, t, h);
+      // Snap to tf if the shortened step was accepted, to avoid a spurious
+      // round-off step.
+      if (last && last_dt == dt_try) { t = tf; }
+      dt = h;
+   }
 }
 
 
