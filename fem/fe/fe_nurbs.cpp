@@ -850,6 +850,50 @@ void NURBS_HDiv2DFiniteElement::CalcDVShape(const IntegrationPoint &ip,
    }
 }
 
+void NURBS_HDiv2DFiniteElement::CalcVHessian(const IntegrationPoint &ip,
+                                             DenseTensor &vhessian) const
+{
+   vhessian = 0.0;
+
+   kv[0]->CalcShape  ( shape_x, ijk[0], ip.x);
+   kv[1]->CalcShape  ( shape_y, ijk[1], ip.y);
+   kv[0]->CalcDShape (dshape_x, ijk[0], ip.x);
+   kv[1]->CalcDShape (dshape_y, ijk[1], ip.y);
+   kv[0]->CalcD2Shape(d2shape_x, ijk[0], ip.x);
+   kv[1]->CalcD2Shape(d2shape_y, ijk[1], ip.y);
+
+   kv1[0]->CalcShape  ( shape1_x, ijk[0], ip.x);
+   kv1[1]->CalcShape  ( shape1_y, ijk[1], ip.y);
+   kv1[0]->CalcDShape (dshape1_x, ijk[0], ip.x);
+   kv1[1]->CalcDShape (dshape1_y, ijk[1], ip.y);
+   kv1[0]->CalcD2Shape(d2shape1_x, ijk[0], ip.x);
+   kv1[1]->CalcD2Shape(d2shape1_y, ijk[1], ip.y);
+
+   int o = 0;
+   for (int j = 0; j <= orders[1]; j++)
+   {
+      const real_t sy = shape_y(j), dsy = dshape_y(j), d2sy = d2shape_y(j);
+      for (int i = 0; i <= orders[0]+1; i++, o++)
+      {
+         vhessian(o,0,0) = d2shape1_x(i)*sy;
+         vhessian(o,0,1) = dshape1_x(i)*dsy;
+         vhessian(o,0,2) = shape1_x(i)*d2sy;
+      }
+   }
+
+   for (int j = 0; j <= orders[1]+1; j++)
+   {
+      const real_t sy1 = shape1_y(j), dsy1 = dshape1_y(j),
+                   d2sy1 = d2shape1_y(j);
+      for (int i = 0; i <= orders[0]; i++, o++)
+      {
+         vhessian(o,1,0) = d2shape_x(i)*sy1;
+         vhessian(o,1,1) = dshape_x(i)*dsy1;
+         vhessian(o,1,2) = shape_x(i)*d2sy1;
+      }
+   }
+}
+
 void NURBS_HDiv2DFiniteElement::CalcPhysDVShape(ElementTransformation &Trans,
                                                 DenseTensor &dvshape) const
 {
@@ -1151,6 +1195,74 @@ void NURBS_HDiv3DFiniteElement::CalcDVShape(const IntegrationPoint &ip,
          }
       }
    }
+}
+
+void NURBS_HDiv3DFiniteElement::CalcVHessian(const IntegrationPoint &ip,
+                                             DenseTensor &vhessian) const
+{
+   vhessian = 0.0;
+
+   kv[0]->CalcShape  ( shape_x, ijk[0], ip.x);
+   kv[1]->CalcShape  ( shape_y, ijk[1], ip.y);
+   kv[2]->CalcShape  ( shape_z, ijk[2], ip.z);
+   kv[0]->CalcDShape (dshape_x, ijk[0], ip.x);
+   kv[1]->CalcDShape (dshape_y, ijk[1], ip.y);
+   kv[2]->CalcDShape (dshape_z, ijk[2], ip.z);
+   kv[0]->CalcD2Shape(d2shape_x, ijk[0], ip.x);
+   kv[1]->CalcD2Shape(d2shape_y, ijk[1], ip.y);
+   kv[2]->CalcD2Shape(d2shape_z, ijk[2], ip.z);
+
+   kv1[0]->CalcShape  ( shape1_x, ijk[0], ip.x);
+   kv1[1]->CalcShape  ( shape1_y, ijk[1], ip.y);
+   kv1[2]->CalcShape  ( shape1_z, ijk[2], ip.z);
+   kv1[0]->CalcDShape (dshape1_x, ijk[0], ip.x);
+   kv1[1]->CalcDShape (dshape1_y, ijk[1], ip.y);
+   kv1[2]->CalcDShape (dshape1_z, ijk[2], ip.z);
+   kv1[0]->CalcD2Shape(d2shape1_x, ijk[0], ip.x);
+   kv1[1]->CalcD2Shape(d2shape1_y, ijk[1], ip.y);
+   kv1[2]->CalcD2Shape(d2shape1_z, ijk[2], ip.z);
+
+   // Hessian of the tensor product X(x) Y(y) Z(z), packed {xx,xy,xz,yy,yz,zz}
+   auto set = [&](int o, int c, const Vector &X, const Vector &dX,
+                  const Vector &d2X, int i, const Vector &Y, const Vector &dY,
+                  const Vector &d2Y, int j, const Vector &Z, const Vector &dZ,
+                  const Vector &d2Z, int k)
+   {
+      vhessian(o,c,0) = d2X(i)*Y(j)*Z(k);
+      vhessian(o,c,1) = dX(i)*dY(j)*Z(k);
+      vhessian(o,c,2) = dX(i)*Y(j)*dZ(k);
+      vhessian(o,c,3) = X(i)*d2Y(j)*Z(k);
+      vhessian(o,c,4) = X(i)*dY(j)*dZ(k);
+      vhessian(o,c,5) = X(i)*Y(j)*d2Z(k);
+   };
+
+   int o = 0;
+   for (int k = 0; k <= orders[2]; k++)
+      for (int j = 0; j <= orders[1]; j++)
+         for (int i = 0; i <= orders[0]+1; i++, o++)
+         {
+            set(o, 0, shape1_x, dshape1_x, d2shape1_x, i,
+                shape_y, dshape_y, d2shape_y, j,
+                shape_z, dshape_z, d2shape_z, k);
+         }
+
+   for (int k = 0; k <= orders[2]; k++)
+      for (int j = 0; j <= orders[1]+1; j++)
+         for (int i = 0; i <= orders[0]; i++, o++)
+         {
+            set(o, 1, shape_x, dshape_x, d2shape_x, i,
+                shape1_y, dshape1_y, d2shape1_y, j,
+                shape_z, dshape_z, d2shape_z, k);
+         }
+
+   for (int k = 0; k <= orders[2]+1; k++)
+      for (int j = 0; j <= orders[1]; j++)
+         for (int i = 0; i <= orders[0]; i++, o++)
+         {
+            set(o, 2, shape_x, dshape_x, d2shape_x, i,
+                shape_y, dshape_y, d2shape_y, j,
+                shape1_z, dshape1_z, d2shape1_z, k);
+         }
 }
 
 void NURBS_HDiv3DFiniteElement::CalcPhysDVShape(ElementTransformation &Trans,

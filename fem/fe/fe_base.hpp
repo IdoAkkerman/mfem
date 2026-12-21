@@ -606,6 +606,18 @@ public:
    virtual void CalcPhysDVShape(ElementTransformation &Trans,
                                 DenseTensor &dvshape) const;
 
+   /** @brief Evaluate the second derivatives (Hessians) of all shape
+       functions of a *vector* finite element in reference space at the given
+       point @a ip. */
+   /** The 1st index of DenseTensor @a vhessian refers to a vector shape
+       function, the 2nd index selects the scalar component of this vector and
+       the 3rd index the second derivative, packed as in CalcHessian(): {xx,
+       xy, yy} in 2D and {xx, xy, xz, yy, yz, zz} in 3D. The size of
+       @a vhessian, which should be (#dof x #dim x #dim (#dim+1)/2), must be
+       set in advance. Implemented for the NURBS H(div) elements. */
+   virtual void CalcVHessian(const IntegrationPoint &ip,
+                             DenseTensor &vhessian) const;
+
    /** @brief Get the dofs associated with the given @a face.
        @a *dofs is set to an internal array of the local dofc on the
        face, while *ndofs is set to the number of dofs on that face.

@@ -117,6 +117,12 @@ void FiniteElement::CalcPhysDVShape(ElementTransformation &Trans,
    MFEM_ABORT("method is not implemented for this class");
 }
 
+void FiniteElement::CalcVHessian(const IntegrationPoint &ip,
+                                 DenseTensor &vhessian) const
+{
+   MFEM_ABORT("method is not implemented for this class");
+}
+
 void FiniteElement::GetFaceDofs(int face, int **dofs, int *ndofs) const
 {
    MFEM_ABORT("method is not overloaded");

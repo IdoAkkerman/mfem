@@ -317,6 +317,14 @@ public:
    void CalcPhysDVShape(ElementTransformation &Trans,
                         DenseTensor &dvshape) const override;
 
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in reference space at the given point @a ip. */
+   /** The size of @a vhessian, which should be (#dof x #dim x
+       #dim (#dim+1)/2), must be set in advance; see
+       FiniteElement::CalcVHessian() for the layout. */
+   void CalcVHessian(const IntegrationPoint &ip,
+                     DenseTensor &vhessian) const override;
+
    using FiniteElement::Project;
 
    /** Evaluate the dofs that are defined on this element.
@@ -439,6 +447,14 @@ public:
        by @a Trans. */
    void CalcPhysDVShape(ElementTransformation &Trans,
                         DenseTensor &dvshape) const override;
+
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in reference space at the given point @a ip. */
+   /** The size of @a vhessian, which should be (#dof x #dim x
+       #dim (#dim+1)/2), must be set in advance; see
+       FiniteElement::CalcVHessian() for the layout. */
+   void CalcVHessian(const IntegrationPoint &ip,
+                     DenseTensor &vhessian) const override;
 
    using FiniteElement::Project;
 

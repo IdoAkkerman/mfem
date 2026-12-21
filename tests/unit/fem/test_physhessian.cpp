@@ -683,3 +683,62 @@ TEST_CASE("NURBS third derivatives vs finite differences",
    CHECK(err_shape < fd_tol);
    CHECK(err_trans < fd_tol);
 }
+
+TEST_CASE("NURBS H(div) reference Hessians vs finite differences",
+          "[PhysHessian][NURBS]")
+{
+   const int dim = GENERATE(2, 3);
+   // NURBSExtension(parent, order) does not lower the order below the mesh
+   // order (3 in 2D, 2 in 3D), so use orders >= 3.
+   const int order = GENERATE(3, 4);
+   const int hsize = (dim*(dim+1))/2;
+
+   Mesh mesh = MakeMesh(dim, MeshKind::NURBSPoly);
+   NURBS_HDivFECollection fec(order, dim);
+   FiniteElementSpace fes(&mesh, new NURBSExtension(mesh.NURBSExt(), order),
+                          &fec);
+
+   real_t err = 0.0;
+   const int ne = std::min(mesh.GetNE(), 4);
+   for (int e = 0; e < ne; e++)
+   {
+      const FiniteElement *fe = fes.GetFE(e);
+      const int dof = fe->GetDof();
+      DenseTensor vh(dof, dim, hsize);
+      DenseMatrix df;
+      for (int p = 0; p < 3; p++)
+      {
+         const IntegrationPoint ip = TestPoint(p);
+         fe->CalcVHessian(ip, vh);
+         RefFD(dim, ip, [&](const IntegrationPoint &q, Vector &v)
+         {
+            DenseTensor t(dof, dim, dim);
+            fe->CalcDVShape(q, t);
+            v.SetSize(dof*dim*dim);
+            std::copy(t.Data(), t.Data() + dof*dim*dim, v.GetData());
+         }, dof*dim*dim, df);
+         Vector a(dof*dim*dim*dim), b(dof*dim*dim*dim);
+         int o = 0;
+         for (int c = 0; c < dim; c++)
+         {
+            for (int k = 0; k < dim; k++)
+            {
+               for (int l = 0; l < dim; l++)
+               {
+                  for (int i = 0; i < dof; i++, o++)
+                  {
+                     a(o) = vh(i, c, Packed(k, l, dim));
+                     b(o) = df(i + dof*(c + dim*k), l);
+                  }
+               }
+            }
+         }
+         err = std::max(err, RelErr(a, b));
+      }
+   }
+   std::cout << "vhess  " << dim << "D order " << order
+             << std::scientific << std::setprecision(2)
+             << "  CalcVHessian " << err << std::defaultfloat << std::endl;
+   CAPTURE(dim, order);
+   CHECK(err < fd_tol);
+}
