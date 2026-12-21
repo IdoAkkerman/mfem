@@ -727,28 +727,7 @@ void NURBS_HDiv2DFiniteElement::CalcDVShape(const IntegrationPoint &ip,
 void NURBS_HDiv2DFiniteElement::CalcPhysDVShape(ElementTransformation &Trans,
                                                 DenseTensor &dvshape) const
 {
-#ifdef MFEM_THREAD_SAFE
-   DenseTensor tshape(dof, dim, dim);
-#else
-   tshape.SetSize(dof, dim, dim);
-#endif
-   CalcDVShape(Trans.GetIntPoint(), tshape);
-   const DenseMatrix & J = Trans.Jacobian();
-   DenseMatrix Jinv = Trans.InverseJacobian();
-   Jinv *= (1.0 / Trans.Weight());
-
-   dvshape = 0.0;
-   for (int i=0; i<2; i++)
-      for (int j=0; j<2; j++)
-         for (int k=0; k<2; k++)
-            for (int l=0; l<2; l++)
-            {
-               real_t JijJIlk = J(i,j)*Jinv(l,k);
-               for (int d=0; d<dof; d++)
-               {
-                  dvshape(d,i,k) += tshape(d,j,l)*JijJIlk ;
-               }
-            }
+   CalcPhysDVShape_RT(Trans, dvshape);
 }
 
 void NURBS_HDiv2DFiniteElement::Project(VectorCoefficient &vc,
@@ -1051,29 +1030,7 @@ void NURBS_HDiv3DFiniteElement::CalcDVShape(const IntegrationPoint &ip,
 void NURBS_HDiv3DFiniteElement::CalcPhysDVShape(ElementTransformation &Trans,
                                                 DenseTensor &dvshape) const
 {
-
-#ifdef MFEM_THREAD_SAFE
-   DenseTensor tshape(dof, dim, dim);
-#else
-   tshape.SetSize(dof, dim, dim);
-#endif
-   CalcDVShape(Trans.GetIntPoint(), tshape);
-   const DenseMatrix & J = Trans.Jacobian();
-   DenseMatrix Jinv = Trans.InverseJacobian();
-   Jinv *= (1.0 / Trans.Weight());
-
-   dvshape = 0.0;
-   for (int i=0; i<3; i++)
-      for (int j=0; j<3; j++)
-         for (int k=0; k<3; k++)
-            for (int l=0; l<3; l++)
-            {
-               real_t JijJIlk = J(i,j)*Jinv(l,k);
-               for (int d=0; d<dof; d++)
-               {
-                  dvshape(d,i,k) += tshape(d,j,l)*JijJIlk ;
-               }
-            }
+   CalcPhysDVShape_RT(Trans, dvshape);
 }
 
 void NURBS_HDiv3DFiniteElement::Project(VectorCoefficient &vc,

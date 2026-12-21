@@ -944,6 +944,16 @@ protected:
    void CalcVShape_RT(ElementTransformation &Trans,
                       DenseMatrix &shape) const;
 
+   /** @brief Physical gradients of the contravariant Piola-mapped (H_DIV)
+       shape functions u = J v / det(J), including the derivatives of J and
+       det(J), so the result is exact on curved elements. */
+   /** Uses CalcVShape() and CalcDVShape() in reference space. The layout of
+       @a dvshape is as in CalcPhysDVShape(): (#dof x #dim x #dim), index 2
+       is the component and index 3 the derivative direction. Requires #dim
+       equal to the space dimension of @a Trans. */
+   void CalcPhysDVShape_RT(ElementTransformation &Trans,
+                           DenseTensor &dvshape) const;
+
    void CalcVShape_ND(ElementTransformation &Trans,
                       DenseMatrix &shape) const;
 

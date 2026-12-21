@@ -189,13 +189,14 @@ using EvalFn = std::function<void(ElementTransformation &, Vector &)>;
 
 /** Fourth-order central difference of @a f in physical coordinates at the
     reference point @a ip0. On return column k of @a df holds d f / d x_k. The
-    step is 1e-3 times the local element size |det J|^(1/dim). */
+    step is 1e-3 times the smallest singular value of J (the shortest local
+    length scale of the element). */
 static void PhysFD(ElementTransformation &T, const IntegrationPoint &ip0,
                    const EvalFn &f, int n, DenseMatrix &df)
 {
    T.SetIntPoint(&ip0);
    const int dim = T.GetDimension(), sdim = T.GetSpaceDim();
-   const real_t h = 1e-3*pow(fabs(T.Weight()), 1.0/dim);
+   const real_t h = 1e-3*T.Jacobian().CalcSingularvalue(dim-1);
    Vector x0;
    T.Transform(ip0, x0);
 
@@ -401,7 +402,8 @@ static void Unscale(Vector &v, const Array<int> &orders, real_t s, real_t extra)
 }
 
 // Tolerance on the relative FD error. The fourth-order stencil with h =
-// 1e-3*size gives errors around 1e-9; a missing geometric term gives O(1e-2).
+// 1e-3*sigma_min(J) gives errors of 1e-12..1e-8; a missing geometric term
+// gives O(1e-2).
 static const real_t fd_tol = 1e-6;
 // Tolerance on the agreement of the unscaled derivatives across scales.
 static const real_t scale_tol = 1e-9;
@@ -487,7 +489,7 @@ TEST_CASE("Physical scalar derivatives vs finite differences",
 }
 
 TEST_CASE("Physical NURBS H(div) gradients vs finite differences",
-          "[PhysHessian][NURBS][!mayfail]")
+          "[PhysHessian][NURBS]")
 {
    const int dim = GENERATE(2, 3);
    const MeshKind kind = GENERATE(MeshKind::Affine, MeshKind::NURBSPoly,

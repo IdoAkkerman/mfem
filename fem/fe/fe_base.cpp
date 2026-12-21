@@ -348,6 +348,77 @@ bool IsAffine(int dim, const real_t *Gamma)
    return true;
 }
 
+/// Index of the packed symmetric pair (a,b), see sym_i/sym_j.
+inline int SymIndex(int dim, int a, int b)
+{
+   if (a > b) { std::swap(a, b); }
+   return a*dim - (a*(a-1))/2 + (b - a);
+}
+
+/** Geometric factors of the contravariant Piola map u = s J v, s = 1/det(J),
+    at the point set in an ElementTransformation (dim == space dim). */
+struct PiolaFactors
+{
+   int dim;
+   real_t s;              ///< 1/det(J)
+   real_t J[3][3];        ///< dx_i/dxi_a
+   real_t Jinv[3][3];     ///< dxi_a/dx_i
+   real_t dJ[3][3][3];    ///< d2x_i/dxi_a dxi_b
+   real_t g[3];           ///< d(ln det J)/dxi_b = Jinv_ai dJ_iab
+
+   void Init(int dim_, ElementTransformation &T)
+   {
+      dim = dim_;
+      const DenseMatrix &Jm = T.Jacobian();
+      const DenseMatrix &Jim = T.InverseJacobian();
+      const DenseMatrix &d2x = T.Hessian();
+      s = 1.0/T.Weight();
+      for (int i = 0; i < dim; i++)
+      {
+         for (int a = 0; a < dim; a++)
+         {
+            J[i][a] = Jm(i,a);
+            Jinv[i][a] = Jim(i,a);
+            for (int b = 0; b < dim; b++)
+            {
+               dJ[i][a][b] = d2x(i, SymIndex(dim, a, b));
+            }
+         }
+      }
+      for (int b = 0; b < dim; b++)
+      {
+         g[b] = 0.0;
+         for (int a = 0; a < dim; a++)
+         {
+            for (int i = 0; i < dim; i++) { g[b] += Jinv[a][i]*dJ[i][a][b]; }
+         }
+      }
+   }
+
+   /** Reference gradient du[i][b] = du_i/dxi_b of the physical field
+       u = s J v of reference function @a nd, given its values @a v (row nd)
+       and reference gradients @a dv (nd, component, direction). */
+   void RefGrad(int nd, const DenseMatrix &v, const DenseTensor &dv,
+                real_t du[3][3]) const
+   {
+      for (int i = 0; i < dim; i++)
+      {
+         // P_i = J_ia v_a
+         real_t P = 0.0;
+         for (int a = 0; a < dim; a++) { P += J[i][a]*v(nd,a); }
+         for (int b = 0; b < dim; b++)
+         {
+            real_t dP = 0.0;
+            for (int a = 0; a < dim; a++)
+            {
+               dP += dJ[i][a][b]*v(nd,a) + J[i][a]*dv(nd,a,b);
+            }
+            du[i][b] = s*(dP - g[b]*P);
+         }
+      }
+   }
+};
+
 } // anonymous namespace
 
 void FiniteElement::CalcPhysLaplacian(ElementTransformation &Trans,
@@ -1227,6 +1298,45 @@ void VectorFiniteElement::CalcVShape_RT(
    CalcVShape(Trans.GetIntPoint(), vshape);
    MultABt(vshape, Trans.Jacobian(), shape);
    shape *= (1.0 / Trans.Weight());
+}
+
+void VectorFiniteElement::CalcPhysDVShape_RT(
+   ElementTransformation &Trans, DenseTensor &dvshape) const
+{
+   MFEM_ASSERT(map_type == H_DIV, "");
+   MFEM_ASSERT(Trans.GetSpaceDim() == dim,
+               "only implemented for dim == space dim");
+#ifdef MFEM_THREAD_SAFE
+   DenseMatrix vshape(dof, dim);
+   DenseTensor tshape(dof, dim, dim);
+#else
+   tshape.SetSize(dof, dim, dim);
+#endif
+   const IntegrationPoint &ip = Trans.GetIntPoint();
+   CalcVShape(ip, vshape);
+   CalcDVShape(ip, tshape);
+
+   // The contravariant Piola map u = s J v, s = 1/det(J). With
+   // dJ_iab = d2x_i/dxi_a dxi_b and g_b = d(ln det J)/dxi_b = Jinv_ai dJ_iab,
+   //   du_i/dxi_b = s (dJ_iab v_a + J_ia dv_a/dxi_b - g_b J_ia v_a),
+   //   du_i/dx_k  = du_i/dxi_b Jinv_bk.
+   PiolaFactors pf;
+   pf.Init(dim, Trans);
+   const int D = dim;
+   real_t du[3][3];
+   for (int nd = 0; nd < dof; nd++)
+   {
+      pf.RefGrad(nd, vshape, tshape, du);
+      for (int i = 0; i < D; i++)
+      {
+         for (int k = 0; k < D; k++)
+         {
+            real_t s = 0.0;
+            for (int b = 0; b < D; b++) { s += du[i][b]*pf.Jinv[b][k]; }
+            dvshape(nd,i,k) = s;
+         }
+      }
+   }
 }
 
 void VectorFiniteElement::CalcVShape_ND(
