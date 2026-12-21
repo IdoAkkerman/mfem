@@ -1023,7 +1023,9 @@ TEST_CASE("NURBS periodic basis", "[NURBS][NURBSPeriodic]")
       // Periodic in one direction only (dim > 1)
       if (dim > 1)
       {
-         Array<int> master({dim == 2 ? 3 : 1}), slave({dim == 2 ? 4 : 2});
+         Array<int> master(1), slave(1);
+         master[0] = (dim == 2) ? 3 : 1;
+         slave[0] = (dim == 2) ? 4 : 2;
          NURBSFECollection fec(p);
          NURBSExtension *ext = new NURBSExtension(mesh->NURBSExt(), p);
          ext->ConnectBoundaries(master, slave, true);
@@ -1038,367 +1040,367 @@ TEST_CASE("NURBS periodic basis", "[NURBS][NURBSPeriodic]")
       }
    }
 
-   SECTION("1D quadratic basis = shifted periodic B-splines (cahnHil Fig. 1)")
+   SECTION("1D quadratic basis, cahnHil Fig. 1")
+   {
+      const int N = 4, p = 2;
+      std::unique_ptr<Mesh> mesh(MakeMesh(1, N, false, false));
+      Array<int> master({1}), slave({2});
+      NURBSFECollection fec(p);
+      NURBSExtension *ext = new NURBSExtension(mesh->NURBSExt(), p);
+      ext->ConnectBoundaries(master, slave, true);
+      FiniteElementSpace fes(mesh.get(), ext, &fec);
+      REQUIRE(fes.GetNDofs() == N);
+
+      const real_t h = 1.0/N;
+      Array<int> shift_used(N);
+      shift_used = 0;
+      for (int k = 0; k < N; k++)
       {
-         const int N = 4, p = 2;
-         std::unique_ptr<Mesh> mesh(MakeMesh(1, N, false, false));
-         Array<int> master({1}), slave({2});
-         NURBSFECollection fec(p);
-         NURBSExtension *ext = new NURBSExtension(mesh->NURBSExt(), p);
-         ext->ConnectBoundaries(master, slave, true);
-         FiniteElementSpace fes(mesh.get(), ext, &fec);
-         REQUIRE(fes.GetNDofs() == N);
-
-         const real_t h = 1.0/N;
-         Array<int> shift_used(N);
-         shift_used = 0;
-         for (int k = 0; k < N; k++)
-         {
-            GridFunction phi(&fes);
-            phi = 0.0;
-            phi(k) = 1.0;
-            // Find the shift s such that phi(x) = sum_m M(x/h - s + m N)
-            int found = -1;
-            for (int s = 0; s < N && found < 0; s++)
-            {
-               real_t err = 0.0;
-               for (int e = 0; e < N; e++)
-               {
-                  for (real_t t : {0.0, 0.25, 0.5, 0.75, 1.0})
-                  {
-                     IntegrationPoint ip;
-                     ip.x = t;
-                     const real_t xp = (e + t)*h; // identity geometry
-                     real_t ref = 0.0;
-                     for (int m = -2; m <= 2; m++)
-                     {
-                        ref += CardinalQuadratic(xp/h - s + m*N);
-                     }
-                     err = std::max(err, std::abs(phi.GetValue(e, ip) - ref));
-                  }
-               }
-               if (err < 1e-12) { found = s; }
-            }
-            REQUIRE(found >= 0);
-            shift_used[found]++;
-         }
-         for (int s = 0; s < N; s++) { REQUIRE(shift_used[s] == 1); }
-
-         // A few explicit values of the basis function that wraps around the
-         // seam (B_0 + B_N), on the knots -2h, -h, 0, h, .., 1+2h: it is 1/2 at
-         // x = 0, 1/8 at x = h/2, 0 at x = 3h/2, 1/8 at x = 1 - 3h/2, 3/4 at
-         // x = 1 - h/2 and 1/2 at x = 1.
-         auto value = [&](const GridFunction &f, int e, real_t t)
-         {
-            IntegrationPoint ip;
-            ip.x = t;
-            return f.GetValue(e, ip);
-         };
-         int kwrap = -1;
-         for (int k = 0; k < N; k++)
-         {
-            GridFunction phi(&fes);
-            phi = 0.0;
-            phi(k) = 1.0;
-            if (std::abs(value(phi, 0, 0.0) - 0.5) < 1e-12 &&
-                std::abs(value(phi, 0, 0.5) - 0.125) < 1e-12)
-            {
-               REQUIRE(kwrap == -1);
-               kwrap = k;
-            }
-         }
-         REQUIRE(kwrap >= 0);
          GridFunction phi(&fes);
          phi = 0.0;
-         phi(kwrap) = 1.0;
-         REQUIRE(value(phi, 1, 0.5) == MFEM_Approx(0.0));
-         REQUIRE(value(phi, N-2, 0.5) == MFEM_Approx(0.125));
-         REQUIRE(value(phi, N-1, 0.5) == MFEM_Approx(0.75));
-         REQUIRE(value(phi, N-1, 1.0) == MFEM_Approx(0.5));
-      }
-   }
-
-   TEST_CASE("NURBS periodic H2 convergence", "[NURBS][NURBSPeriodic]")
-   {
-      using namespace nurbs_periodic;
-      const int p = GENERATE(2, 3);
-      CAPTURE(p);
-
-      auto u_exact = [](const Vector &x)
-      {
-         return std::sin(2*M_PI*x(0))*std::sin(2*M_PI*x(1)) + std::cos(2*M_PI*x(0));
-      };
-      auto lap_exact = [](const Vector &x)
-      {
-         const real_t k2 = 4*M_PI*M_PI;
-         return -2*k2*std::sin(2*M_PI*x(0))*std::sin(2*M_PI*x(1))
-                - k2*std::cos(2*M_PI*x(0));
-      };
-      auto f_exact = [&](const Vector &x)
-      {
-         const real_t k4 = std::pow(2*M_PI, 4);
-         // Delta^2 u + u
-         return 4*k4*std::sin(2*M_PI*x(0))*std::sin(2*M_PI*x(1))
-                + k4*std::cos(2*M_PI*x(0)) + u_exact(x);
-      };
-      FunctionCoefficient u_coef(u_exact), f_coef(f_exact);
-
-      const int nref = 3;
-      Vector errL2(nref), errH2(nref);
-      for (int r = 0; r < nref; r++)
-      {
-         const int N = 8 << r;
-         std::unique_ptr<Mesh> mesh(MakeMesh(2, N, false, false));
-         Array<int> master({1, 3}), slave({2, 4});
-         NURBSFECollection fec(p);
-         NURBSExtension *ext = new NURBSExtension(mesh->NURBSExt(), p);
-         ext->ConnectBoundaries(master, slave, true);
-         FiniteElementSpace fes(mesh.get(), ext, &fec);
-         REQUIRE(fes.GetNDofs() == N*N);
-
-         BilinearForm a(&fes);
-         a.AddDomainIntegrator(new BiharmonicIntegrator);
-         a.AddDomainIntegrator(new MassIntegrator);
-         a.Assemble();
-         a.Finalize();
-         LinearForm b(&fes);
-         b.AddDomainIntegrator(new DomainLFIntegrator(f_coef, 2*p + 4, 0));
-         b.Assemble();
-
-         GridFunction x(&fes);
-         x = 0.0;
-         GSSmoother M(a.SpMat());
-         PCG(a.SpMat(), M, b, x, 0, 20000, 1e-28, 0.0);
-
-         errL2(r) = x.ComputeL2Error(u_coef);
-
-         // ||Delta(u - u_h)||_L2
-         real_t e2 = 0.0;
-         Array<int> dofs;
-         Vector lap, xe, pt;
-         for (int e = 0; e < fes.GetNE(); e++)
+         phi(k) = 1.0;
+         // Find the shift s such that phi(x) = sum_m M(x/h - s + m N)
+         int found = -1;
+         for (int s = 0; s < N && found < 0; s++)
          {
-            const FiniteElement *fe = fes.GetFE(e);
-            ElementTransformation *T = fes.GetElementTransformation(e);
-            fes.GetElementDofs(e, dofs);
-            x.GetSubVector(dofs, xe);
-            lap.SetSize(fe->GetDof());
-            const IntegrationRule &ir =
-               IntRules.Get(fe->GetGeomType(), 2*p + 4);
-            for (int q = 0; q < ir.GetNPoints(); q++)
+            real_t err = 0.0;
+            for (int e = 0; e < N; e++)
             {
-               const IntegrationPoint &ip = ir.IntPoint(q);
-               T->SetIntPoint(&ip);
-               fe->CalcPhysLaplacian(*T, lap);
-               T->Transform(ip, pt);
-               const real_t d = lap*xe - lap_exact(pt);
-               e2 += ip.weight*T->Weight()*d*d;
+               for (real_t t : {0.0, 0.25, 0.5, 0.75, 1.0})
+               {
+                  IntegrationPoint ip;
+                  ip.x = t;
+                  const real_t xp = (e + t)*h; // identity geometry
+                  real_t ref = 0.0;
+                  for (int m = -2; m <= 2; m++)
+                  {
+                     ref += CardinalQuadratic(xp/h - s + m*N);
+                  }
+                  err = std::max(err, std::abs(phi.GetValue(e, ip) - ref));
+               }
             }
+            if (err < 1e-12) { found = s; }
          }
-         errH2(r) = std::sqrt(e2);
+         REQUIRE(found >= 0);
+         shift_used[found]++;
       }
+      for (int s = 0; s < N; s++) { REQUIRE(shift_used[s] == 1); }
 
-      // Expected: L2 rate min(p+1, 2(p-1)), H2 rate p-1
-      const real_t rL2 = std::log2(errL2(nref-2)/errL2(nref-1));
-      const real_t rH2 = std::log2(errH2(nref-2)/errH2(nref-1));
-      mfem::out << "p = " << p << ": L2 errors " << errL2(0) << " " << errL2(1)
-                << " " << errL2(2) << " rate " << rL2 << "; H2 errors "
-                << errH2(0) << " " << errH2(1) << " " << errH2(2) << " rate "
-                << rH2 << std::endl;
-      REQUIRE(rL2 > std::min(p + 1, 2*(p - 1)) - 0.2);
-      REQUIRE(rH2 > (p - 1) - 0.2);
+      // A few explicit values of the basis function that wraps around the
+      // seam (B_0 + B_N), on the knots -2h, -h, 0, h, .., 1+2h: it is 1/2 at
+      // x = 0, 1/8 at x = h/2, 0 at x = 3h/2, 1/8 at x = 1 - 3h/2, 3/4 at
+      // x = 1 - h/2 and 1/2 at x = 1.
+      auto value = [&](const GridFunction &f, int e, real_t t)
+      {
+         IntegrationPoint ip;
+         ip.x = t;
+         return f.GetValue(e, ip);
+      };
+      int kwrap = -1;
+      for (int k = 0; k < N; k++)
+      {
+         GridFunction phi(&fes);
+         phi = 0.0;
+         phi(k) = 1.0;
+         if (std::abs(value(phi, 0, 0.0) - 0.5) < 1e-12 &&
+             std::abs(value(phi, 0, 0.5) - 0.125) < 1e-12)
+         {
+            REQUIRE(kwrap == -1);
+            kwrap = k;
+         }
+      }
+      REQUIRE(kwrap >= 0);
+      GridFunction phi(&fes);
+      phi = 0.0;
+      phi(kwrap) = 1.0;
+      REQUIRE(value(phi, 1, 0.5) == MFEM_Approx(0.0));
+      REQUIRE(value(phi, N-2, 0.5) == MFEM_Approx(0.125));
+      REQUIRE(value(phi, N-1, 0.5) == MFEM_Approx(0.75));
+      REQUIRE(value(phi, N-1, 1.0) == MFEM_Approx(0.5));
    }
+}
+
+TEST_CASE("NURBS periodic H2 convergence", "[NURBS][NURBSPeriodic]")
+{
+   using namespace nurbs_periodic;
+   const int p = GENERATE(2, 3);
+   CAPTURE(p);
+
+   auto u_exact = [](const Vector &x)
+   {
+      return std::sin(2*M_PI*x(0))*std::sin(2*M_PI*x(1)) + std::cos(2*M_PI*x(0));
+   };
+   auto lap_exact = [](const Vector &x)
+   {
+      const real_t k2 = 4*M_PI*M_PI;
+      return -2*k2*std::sin(2*M_PI*x(0))*std::sin(2*M_PI*x(1))
+             - k2*std::cos(2*M_PI*x(0));
+   };
+   auto f_exact = [&](const Vector &x)
+   {
+      const real_t k4 = std::pow(2*M_PI, 4);
+      // Delta^2 u + u
+      return 4*k4*std::sin(2*M_PI*x(0))*std::sin(2*M_PI*x(1))
+             + k4*std::cos(2*M_PI*x(0)) + u_exact(x);
+   };
+   FunctionCoefficient u_coef(u_exact), f_coef(f_exact);
+
+   const int nref = 3;
+   Vector errL2(nref), errH2(nref);
+   for (int r = 0; r < nref; r++)
+   {
+      const int N = 8 << r;
+      std::unique_ptr<Mesh> mesh(MakeMesh(2, N, false, false));
+      Array<int> master({1, 3}), slave({2, 4});
+      NURBSFECollection fec(p);
+      NURBSExtension *ext = new NURBSExtension(mesh->NURBSExt(), p);
+      ext->ConnectBoundaries(master, slave, true);
+      FiniteElementSpace fes(mesh.get(), ext, &fec);
+      REQUIRE(fes.GetNDofs() == N*N);
+
+      BilinearForm a(&fes);
+      a.AddDomainIntegrator(new BiharmonicIntegrator);
+      a.AddDomainIntegrator(new MassIntegrator);
+      a.Assemble();
+      a.Finalize();
+      LinearForm b(&fes);
+      b.AddDomainIntegrator(new DomainLFIntegrator(f_coef, 2*p + 4, 0));
+      b.Assemble();
+
+      GridFunction x(&fes);
+      x = 0.0;
+      GSSmoother M(a.SpMat());
+      PCG(a.SpMat(), M, b, x, 0, 20000, 1e-28, 0.0);
+
+      errL2(r) = x.ComputeL2Error(u_coef);
+
+      // ||Delta(u - u_h)||_L2
+      real_t e2 = 0.0;
+      Array<int> dofs;
+      Vector lap, xe, pt;
+      for (int e = 0; e < fes.GetNE(); e++)
+      {
+         const FiniteElement *fe = fes.GetFE(e);
+         ElementTransformation *T = fes.GetElementTransformation(e);
+         fes.GetElementDofs(e, dofs);
+         x.GetSubVector(dofs, xe);
+         lap.SetSize(fe->GetDof());
+         const IntegrationRule &ir =
+            IntRules.Get(fe->GetGeomType(), 2*p + 4);
+         for (int q = 0; q < ir.GetNPoints(); q++)
+         {
+            const IntegrationPoint &ip = ir.IntPoint(q);
+            T->SetIntPoint(&ip);
+            fe->CalcPhysLaplacian(*T, lap);
+            T->Transform(ip, pt);
+            const real_t d = lap*xe - lap_exact(pt);
+            e2 += ip.weight*T->Weight()*d*d;
+         }
+      }
+      errH2(r) = std::sqrt(e2);
+   }
+
+   // Expected: L2 rate min(p+1, 2(p-1)), H2 rate p-1
+   const real_t rL2 = std::log2(errL2(nref-2)/errL2(nref-1));
+   const real_t rH2 = std::log2(errH2(nref-2)/errH2(nref-1));
+   mfem::out << "p = " << p << ": L2 errors " << errL2(0) << " " << errL2(1)
+             << " " << errL2(2) << " rate " << rL2 << "; H2 errors "
+             << errH2(0) << " " << errH2(1) << " " << errH2(2) << " rate "
+             << rH2 << std::endl;
+   REQUIRE(rL2 > std::min(p + 1, 2*(p - 1)) - 0.2);
+   REQUIRE(rH2 > (p - 1) - 0.2);
+}
 
 #ifdef MFEM_USE_EXCEPTIONS
-   TEST_CASE("NURBS periodic guards", "[NURBS][NURBSPeriodic]")
+TEST_CASE("NURBS periodic guards", "[NURBS][NURBSPeriodic]")
+{
+   using namespace nurbs_periodic;
+   std::unique_ptr<Mesh> mesh(MakeMesh(2, 4, false, false));
+   Array<int> master({1, 3}), slave({2, 4});
+
+   SECTION("N <= p")
    {
-      using namespace nurbs_periodic;
-      std::unique_ptr<Mesh> mesh(MakeMesh(2, 4, false, false));
-      Array<int> master({1, 3}), slave({2, 4});
-
-      SECTION("N <= p")
+      for (int p : {4, 5})
       {
-         for (int p : {4, 5})
-         {
-            NURBSExtension ext(mesh->NURBSExt(), p);
-            REQUIRE_THROWS(ext.ConnectBoundaries(master, slave, true));
-         }
-         KnotVector kv(3, Vector({0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0}));
-         REQUIRE_THROWS(kv.MakePeriodic());
+         NURBSExtension ext(mesh->NURBSExt(), p);
+         REQUIRE_THROWS(ext.ConnectBoundaries(master, slave, true));
       }
-
-      SECTION("Refining or elevating after unclamping")
-      {
-         NURBSExtension ext(mesh->NURBSExt(), 2);
-         ext.ConnectBoundaries(master, slave, true);
-         REQUIRE_THROWS(NURBSExtension(&ext, 3));
-         REQUIRE_THROWS(NURBSExtension(&ext, 2));
-         REQUIRE_THROWS(ext.UniformRefinement(2));
-         REQUIRE_THROWS(ext.DegreeElevate(1));
-         Array<int> m2(master), s2(slave);
-         REQUIRE_THROWS(ext.ConnectBoundaries(m2, s2, false));
-
-         Array<const KnotVector *> kv;
-         ext.GetPatchKnotVectors(0, kv);
-         REQUIRE(kv[0]->IsPeriodic());
-         Vector new_knots;
-         REQUIRE_THROWS(kv[0]->UniformRefinement(new_knots, 2));
-         REQUIRE_THROWS(kv[0]->DegreeElevate(1));
-      }
-
-      SECTION("Geometry extension")
-      {
-         Mesh mesh2(*mesh);
-         REQUIRE_THROWS(mesh2.NURBSExt()->ConnectBoundaries(master, slave, true));
-      }
+      KnotVector kv(3, Vector({0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0}));
+      REQUIRE_THROWS(kv.MakePeriodic());
    }
+
+   SECTION("Refining or elevating after unclamping")
+   {
+      NURBSExtension ext(mesh->NURBSExt(), 2);
+      ext.ConnectBoundaries(master, slave, true);
+      REQUIRE_THROWS(NURBSExtension(&ext, 3));
+      REQUIRE_THROWS(NURBSExtension(&ext, 2));
+      REQUIRE_THROWS(ext.UniformRefinement(2));
+      REQUIRE_THROWS(ext.DegreeElevate(1));
+      Array<int> m2(master), s2(slave);
+      REQUIRE_THROWS(ext.ConnectBoundaries(m2, s2, false));
+
+      Array<const KnotVector *> kv;
+      ext.GetPatchKnotVectors(0, kv);
+      REQUIRE(kv[0]->IsPeriodic());
+      Vector new_knots;
+      REQUIRE_THROWS(kv[0]->UniformRefinement(new_knots, 2));
+      REQUIRE_THROWS(kv[0]->DegreeElevate(1));
+   }
+
+   SECTION("Geometry extension")
+   {
+      Mesh mesh2(*mesh);
+      REQUIRE_THROWS(mesh2.NURBSExt()->ConnectBoundaries(master, slave, true));
+   }
+}
 #endif
 
 #ifdef MFEM_USE_MPI
-   TEST_CASE("NURBS periodic parallel", "[Parallel][NURBSPeriodic]")
+TEST_CASE("NURBS periodic parallel", "[Parallel][NURBSPeriodic]")
+{
+   using namespace nurbs_periodic;
+   const int dim = GENERATE(2, 3);
+   const int p = GENERATE(2, 3);
+   const bool smooth = GENERATE(true, false);
+   const bool strips = GENERATE(true, false);
+   const bool permuted = true;
+   const int N = (dim == 2) ? 8 : 6;
+   CAPTURE(dim, p, smooth, strips);
+
+   int nranks, rank;
+   MPI_Comm_size(MPI_COMM_WORLD, &nranks);
+   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+
+   Array<int> master, slave;
+   AllPeriodic(dim, master, slave);
+
+   FunctionCoefficient f_coef([](const Vector &x)
    {
-      using namespace nurbs_periodic;
-      const int dim = GENERATE(2, 3);
-      const int p = GENERATE(2, 3);
-      const bool smooth = GENERATE(true, false);
-      const bool strips = GENERATE(true, false);
-      const bool permuted = true;
-      const int N = (dim == 2) ? 8 : 6;
-      CAPTURE(dim, p, smooth, strips);
+      real_t r = 1.0;
+      for (int d = 0; d < x.Size(); d++) { r += std::sin(2*M_PI*x(d) + d)*(d+1); }
+      return r + x(0)*x(0); // not periodic: fine for both problems
+   });
 
-      int nranks, rank;
-      MPI_Comm_size(MPI_COMM_WORLD, &nranks);
-      MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+   // Serial reference
+   std::unique_ptr<Mesh> smesh(MakeMesh(dim, N, permuted, true));
+   NURBSFECollection fec(p);
+   NURBSExtension *sext = new NURBSExtension(smesh->NURBSExt(), p);
+   sext->ConnectBoundaries(master, slave, smooth);
+   FiniteElementSpace sfes(smesh.get(), sext, &fec);
 
-      Array<int> master, slave;
-      AllPeriodic(dim, master, slave);
-
-      FunctionCoefficient f_coef([](const Vector &x)
+   // Parallel: 'strips' partitions the mesh into slabs normal to x, so that
+   // the first and last elements in x live on the first and last rank.
+   std::unique_ptr<Mesh> mesh(MakeMesh(dim, N, permuted, true));
+   Array<int> partitioning(mesh->GetNE());
+   int *part = nullptr;
+   if (strips)
+   {
+      Vector c;
+      for (int e = 0; e < mesh->GetNE(); e++)
       {
-         real_t r = 1.0;
-         for (int d = 0; d < x.Size(); d++) { r += std::sin(2*M_PI*x(d) + d)*(d+1); }
-         return r + x(0)*x(0); // not periodic: fine for both problems
-      });
-
-      // Serial reference
-      std::unique_ptr<Mesh> smesh(MakeMesh(dim, N, permuted, true));
-      NURBSFECollection fec(p);
-      NURBSExtension *sext = new NURBSExtension(smesh->NURBSExt(), p);
-      sext->ConnectBoundaries(master, slave, smooth);
-      FiniteElementSpace sfes(smesh.get(), sext, &fec);
-
-      // Parallel: 'strips' partitions the mesh into slabs normal to x, so that
-      // the first and last elements in x live on the first and last rank.
-      std::unique_ptr<Mesh> mesh(MakeMesh(dim, N, permuted, true));
-      Array<int> partitioning(mesh->GetNE());
-      int *part = nullptr;
-      if (strips)
-      {
-         Vector c;
-         for (int e = 0; e < mesh->GetNE(); e++)
-         {
-            mesh->GetElementCenter(e, c);
-            partitioning[e] = std::min(nranks - 1, int(c(0)*nranks));
-         }
-         part = partitioning.GetData();
+         mesh->GetElementCenter(e, c);
+         partitioning[e] = std::min(nranks - 1, int(c(0)*nranks));
       }
-      ParMesh pmesh(MPI_COMM_WORLD, *mesh, part);
-      NURBSExtension *pext = new NURBSExtension(pmesh.NURBSExt(), p);
-      pext->ConnectBoundaries(master, slave, smooth);
-      ParFiniteElementSpace pfes(&pmesh, pext, &fec);
+      part = partitioning.GetData();
+   }
+   ParMesh pmesh(MPI_COMM_WORLD, *mesh, part);
+   NURBSExtension *pext = new NURBSExtension(pmesh.NURBSExt(), p);
+   pext->ConnectBoundaries(master, slave, smooth);
+   ParFiniteElementSpace pfes(&pmesh, pext, &fec);
 
-      REQUIRE(pfes.GlobalTrueVSize() == sfes.GetTrueVSize());
-      REQUIRE(sfes.GetTrueVSize() == std::pow(smooth ? N : N + p - 1, dim));
+   REQUIRE(pfes.GlobalTrueVSize() == sfes.GetTrueVSize());
+   REQUIRE(sfes.GetTrueVSize() == std::pow(smooth ? N : N + p - 1, dim));
 
-      // Map from element centers to serial elements
-      std::map<std::array<long,3>, int> c2e;
-      auto key = [](const Vector &c)
+   // Map from element centers to serial elements
+   std::map<std::array<long,3>, int> c2e;
+   auto key = [](const Vector &c)
+   {
+      std::array<long,3> k = {0, 0, 0};
+      for (int d = 0; d < c.Size(); d++) { k[d] = std::lround(c(d)*1e8); }
+      return k;
+   };
+   {
+      Vector c;
+      for (int e = 0; e < smesh->GetNE(); e++)
       {
-         std::array<long,3> k = {0, 0, 0};
-         for (int d = 0; d < c.Size(); d++) { k[d] = std::lround(c(d)*1e8); }
-         return k;
-      };
-      {
-         Vector c;
-         for (int e = 0; e < smesh->GetNE(); e++)
-         {
-            smesh->GetElementCenter(e, c);
-            c2e[key(c)] = e;
-         }
-      }
-
-      for (int problem = 0; problem < 2; problem++)
-      {
-         CAPTURE(problem); // 0: L2 projection, 1: periodic Poisson (+ mass)
-
-         // Serial solve
-         GridFunction sx(&sfes);
-         {
-            BilinearForm a(&sfes);
-            a.AddDomainIntegrator(new MassIntegrator);
-            if (problem == 1) { a.AddDomainIntegrator(new DiffusionIntegrator); }
-            a.Assemble();
-            a.Finalize();
-            LinearForm b(&sfes);
-            b.AddDomainIntegrator(new DomainLFIntegrator(f_coef, 2*p + 2, 0));
-            b.Assemble();
-            sx = 0.0;
-            DSmoother M(a.SpMat());
-            PCG(a.SpMat(), M, b, sx, 0, 5000, 1e-30, 0.0);
-         }
-
-         // Parallel solve
-         ParGridFunction px(&pfes);
-         {
-            ParBilinearForm a(&pfes);
-            a.AddDomainIntegrator(new MassIntegrator);
-            if (problem == 1) { a.AddDomainIntegrator(new DiffusionIntegrator); }
-            a.Assemble();
-            a.Finalize();
-            ParLinearForm b(&pfes);
-            b.AddDomainIntegrator(new DomainLFIntegrator(f_coef, 2*p + 2, 0));
-            b.Assemble();
-            std::unique_ptr<HypreParMatrix> A(a.ParallelAssemble());
-            std::unique_ptr<HypreParVector> B(b.ParallelAssemble());
-            HypreParVector X(*B);
-            X = 0.0;
-            HyprePCG pcg(*A);
-            HypreDiagScale jac(*A);
-            pcg.SetPreconditioner(jac);
-            pcg.SetTol(1e-15);
-            pcg.SetMaxIter(5000);
-            pcg.Mult(*B, X);
-            px.Distribute(X);
-         }
-
-         // Compare at quadrature points of all local elements
-         real_t maxdiff = 0.0, maxval = 0.0;
-         Vector c, xs, xp;
-         for (int e = 0; e < pmesh.GetNE(); e++)
-         {
-            pmesh.GetElementCenter(e, c);
-            REQUIRE(c2e.count(key(c)) == 1);
-            const int se = c2e[key(c)];
-            ElementTransformation *Tp = pmesh.GetElementTransformation(e);
-            const IntegrationRule &ir =
-               IntRules.Get(pmesh.GetElementGeometry(e), 4);
-            for (int q = 0; q < ir.GetNPoints(); q++)
-            {
-               const IntegrationPoint &ip = ir.IntPoint(q);
-               Tp->Transform(ip, xp);
-               smesh->GetElementTransformation(se)->Transform(ip, xs);
-               xs -= xp;
-               REQUIRE(xs.Normlinf() < 1e-12); // same reference orientation
-               const real_t vs = sx.GetValue(se, ip), vp = px.GetValue(e, ip);
-               maxdiff = std::max(maxdiff, std::abs(vs - vp));
-               maxval = std::max(maxval, std::abs(vs));
-            }
-         }
-         real_t glob[2] = {maxdiff, maxval}, gmax[2];
-         MPI_Allreduce(glob, gmax, 2, MPITypeMap<real_t>::mpi_type, MPI_MAX,
-                       MPI_COMM_WORLD);
-         REQUIRE(gmax[1] > 0.1);
-         REQUIRE(gmax[0] < 1e-9*gmax[1]);
+         smesh->GetElementCenter(e, c);
+         c2e[key(c)] = e;
       }
    }
+
+   for (int problem = 0; problem < 2; problem++)
+   {
+      CAPTURE(problem); // 0: L2 projection, 1: periodic Poisson (+ mass)
+
+      // Serial solve
+      GridFunction sx(&sfes);
+      {
+         BilinearForm a(&sfes);
+         a.AddDomainIntegrator(new MassIntegrator);
+         if (problem == 1) { a.AddDomainIntegrator(new DiffusionIntegrator); }
+         a.Assemble();
+         a.Finalize();
+         LinearForm b(&sfes);
+         b.AddDomainIntegrator(new DomainLFIntegrator(f_coef, 2*p + 2, 0));
+         b.Assemble();
+         sx = 0.0;
+         DSmoother M(a.SpMat());
+         PCG(a.SpMat(), M, b, sx, 0, 5000, 1e-30, 0.0);
+      }
+
+      // Parallel solve
+      ParGridFunction px(&pfes);
+      {
+         ParBilinearForm a(&pfes);
+         a.AddDomainIntegrator(new MassIntegrator);
+         if (problem == 1) { a.AddDomainIntegrator(new DiffusionIntegrator); }
+         a.Assemble();
+         a.Finalize();
+         ParLinearForm b(&pfes);
+         b.AddDomainIntegrator(new DomainLFIntegrator(f_coef, 2*p + 2, 0));
+         b.Assemble();
+         std::unique_ptr<HypreParMatrix> A(a.ParallelAssemble());
+         std::unique_ptr<HypreParVector> B(b.ParallelAssemble());
+         HypreParVector X(*B);
+         X = 0.0;
+         HyprePCG pcg(*A);
+         HypreDiagScale jac(*A);
+         pcg.SetPreconditioner(jac);
+         pcg.SetTol(1e-15);
+         pcg.SetMaxIter(5000);
+         pcg.Mult(*B, X);
+         px.Distribute(X);
+      }
+
+      // Compare at quadrature points of all local elements
+      real_t maxdiff = 0.0, maxval = 0.0;
+      Vector c, xs, xp;
+      for (int e = 0; e < pmesh.GetNE(); e++)
+      {
+         pmesh.GetElementCenter(e, c);
+         REQUIRE(c2e.count(key(c)) == 1);
+         const int se = c2e[key(c)];
+         ElementTransformation *Tp = pmesh.GetElementTransformation(e);
+         const IntegrationRule &ir =
+            IntRules.Get(pmesh.GetElementGeometry(e), 4);
+         for (int q = 0; q < ir.GetNPoints(); q++)
+         {
+            const IntegrationPoint &ip = ir.IntPoint(q);
+            Tp->Transform(ip, xp);
+            smesh->GetElementTransformation(se)->Transform(ip, xs);
+            xs -= xp;
+            REQUIRE(xs.Normlinf() < 1e-12); // same reference orientation
+            const real_t vs = sx.GetValue(se, ip), vp = px.GetValue(e, ip);
+            maxdiff = std::max(maxdiff, std::abs(vs - vp));
+            maxval = std::max(maxval, std::abs(vs));
+         }
+      }
+      real_t glob[2] = {maxdiff, maxval}, gmax[2];
+      MPI_Allreduce(glob, gmax, 2, MPITypeMap<real_t>::mpi_type, MPI_MAX,
+                    MPI_COMM_WORLD);
+      REQUIRE(gmax[1] > 0.1);
+      REQUIRE(gmax[0] < 1e-9*gmax[1]);
+   }
+}
 #endif
