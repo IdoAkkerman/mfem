@@ -1094,7 +1094,7 @@ void StabilizedVectorConvectionNLFIntegrator::AssembleElementGrad(
       trial = shape;
       dshape.AddMult_a(dt, u, trial);
 
-      // Add Galerkin and stabilization terms to compenent matrix
+      // Add Galerkin and stabilization terms to component matrix
       AddMult_a_VWt(w, test, trial, elmat_comp);
 
       // Compute mass matrix
@@ -1425,7 +1425,7 @@ void StabilizedCDRIntegrator::AssembleElementGrad(
       {
          mu += (*kappa_fun)(T, dt, a, dudt, dudx, res);
       }
-      // Add physial and scalar artificial diffusion terms
+      // Add physical and scalar artificial diffusion terms
       AddMult_a_AAt(w*dt*mu, dshape, elmat);
 
       // Add matrix artificial diffusion terms

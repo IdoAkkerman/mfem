@@ -75,7 +75,7 @@ public:
       cfl = 0;
    };
 
-   /// Assemble the element constant artifical diffusion
+   /// Assemble the element constant artificial diffusion
    real_t GetElemArtDiff(const Array<const FiniteElement *> &el,
                          ElementTransformation &Tr,
                          const Array<const Vector *> &elsol,

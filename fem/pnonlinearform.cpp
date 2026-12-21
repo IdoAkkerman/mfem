@@ -773,16 +773,6 @@ ParBlockNonlinearForm::~ParBlockNonlinearForm()
 }
 
 
-
-
-
-
-
-
-
-
-
-
 ParTimeDepNonlinearForm::ParTimeDepNonlinearForm(ParFiniteElementSpace *pf)
    : TimeDepNonlinearForm(pf), pGrad(Operator::Hypre_ParCSR)
 {
@@ -1037,12 +1027,6 @@ void ParTimeDepNonlinearForm::Update()
 }
 
 
-
-
-
-
-
-
 ParBlockTimeDepNonlinearForm::ParBlockTimeDepNonlinearForm(
    Array<ParFiniteElementSpace *> &pf)
    : BlockTimeDepNonlinearForm()
@@ -1179,10 +1163,6 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
 
    ys.Update(block_offsets);
-   if (needs_prolongation)
-   {
-      aux2.Update(block_offsets);
-   }
 
    BlockTimeDepNonlinearForm::MultBlocked(xs, dxs, ys);
 
@@ -1476,37 +1456,6 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
    }
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
-
-
-
-
-   /*
-      add(x0,dt,dx,x);   // x = x0 + dt*dx
-
-      // xs_true is not modified, so const_cast is okay
-      xs_true.Update(const_cast<Vector &>(x), block_trueOffsets);
-      xs.Update(block_offsets);
-
-      for (int s=0; s<fes.Size(); ++s)
-      {
-         fes[s]->GetProlongationMatrix()->Mult(
-            xs_true.GetBlock(s), xs.GetBlock(s));
-      }
-
-      // xs_true is not modified, so const_cast is okay
-      dxs_true.Update(const_cast<Vector &>(dx), block_trueOffsets);
-      dxs.Update(block_offsets);
-
-      for (int s=0; s<fes.Size(); ++s)
-      {
-         fes[s]->GetProlongationMatrix()->Mult(
-            dxs_true.GetBlock(s), dxs.GetBlock(s));
-      }*/
-
-
-
-
-
 
 
    if (tfnfi.Size() > 0)

@@ -5,8 +5,8 @@
 // Sample runs:
 //    ex50 -m ../data/periodic-square.mesh
 //
-// Description: This examples solves the unsteady convection-diffusion-reaction
-//              using a stabilized formulation.
+// Description: This example solves the unsteady convection-diffusion-reaction
+//              equation using a stabilized formulation.
 
 #include "mfem.hpp"
 #include <memory>

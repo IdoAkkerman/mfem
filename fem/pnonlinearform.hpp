@@ -157,44 +157,7 @@ public:
 };
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/// Parallel non-linear operator on the true dofs
+/// Parallel version of TimeDepNonlinearForm, on the true dofs
 class ParTimeDepNonlinearForm : public TimeDepNonlinearForm
 {
 protected:
@@ -213,8 +176,7 @@ public:
    ParFiniteElementSpace *ParFESpace() const
    { return (ParFiniteElementSpace *)fes; }
 
-
-   ///
+   /// Set the initial state x0 from the true-dof vector @a x0_.
    void SetInitialSolution(const Vector &x0_) override;
 
    /** @brief Compute the global energy corresponding to the rate @a dx,
@@ -233,17 +195,17 @@ public:
 
    void Mult(const Vector &x, Vector &y) const override;
 
-   /// Return the local gradient matrix for the given true-dof vector x.
+   /// Return the local gradient matrix for the given true-dof rate @a dx.
    /** The returned matrix does NOT have any boundary conditions imposed. */
-   const SparseMatrix &GetLocalGradient(const Vector &x) const;
+   const SparseMatrix &GetLocalGradient(const Vector &dx) const;
 
-   Operator &GetGradient(const Vector &x) const override;
+   Operator &GetGradient(const Vector &dx) const override;
 
    /// Set the operator type id for the parallel gradient matrix/operator.
    void SetGradientType(Operator::Type tid) { pGrad.SetType(tid); }
 
-   /** @brief Update the ParNonlinearForm to propagate updates of the associated
-       parallel FE space. */
+   /** @brief Update the ParTimeDepNonlinearForm to propagate updates of the
+       associated parallel FE space. */
    /** After calling this method, the essential boundary conditions need to be
        set again. */
    void Update() override;
@@ -252,13 +214,14 @@ public:
 };
 
 
-/** @brief A class representing a general parallel block nonlinear operator
-    defined on the Cartesian product of multiple ParFiniteElementSpace%s. */
-/** The ParBlockNonlinearForm takes as input, and returns as output, vectors on
-    the true dofs. */
+/** @brief Parallel version of BlockTimeDepNonlinearForm, defined on the
+    Cartesian product of multiple ParFiniteElementSpace%s. */
+/** The ParBlockTimeDepNonlinearForm takes as input, and returns as output,
+    vectors on the true dofs. */
 class ParBlockTimeDepNonlinearForm : public BlockTimeDepNonlinearForm
 {
 protected:
+   /// Initial state (L-vector), see SetInitialSolution().
    mutable BlockVector xs0;
    mutable BlockVector xs_true, dxs_true, ys_true;
    mutable Array2D<OperatorHandle *> phBlockGrad;
@@ -271,23 +234,19 @@ protected:
                             int skip_zeros) const;
 
 public:
-   /// Computes the energy of the system
-   real_t GetEnergy(const Vector &x) const override;
+   /// Compute the global energy corresponding to the true-dof rate @a dx.
+   real_t GetEnergy(const Vector &dx) const override;
 
-   /// Construct an empty ParBlockNonlinearForm. Initialize with SetParSpaces().
-   // ParBlockTimeDepNonlinearForm() : pBlockGrad(NULL) { }
-
-   /** @brief Construct a ParBlockNonlinearForm on the given set of
+   /** @brief Construct a ParBlockTimeDepNonlinearForm on the given set of
        ParFiniteElementSpace%s. */
    ParBlockTimeDepNonlinearForm(Array<ParFiniteElementSpace *> &pf);
 
-   ///
+   /// Set the initial state x0 from the true-dof vector @a x0_.
    void SetInitialSolution(const Vector &x0_) override;
 
-   /// Return the @a k-th parallel FE space of the ParBlockNonlinearForm.
+   /// Return the @a k-th parallel FE space of the form.
    ParFiniteElementSpace *ParFESpace(int k);
-   /** @brief Return the @a k-th parallel FE space of the ParBlockNonlinearForm
-       (const version). */
+   /// Return the @a k-th parallel FE space of the form (const version).
    const ParFiniteElementSpace *ParFESpace(int k) const;
 
    /** @brief After a call to SetParSpaces(), the essential b.c. and the
@@ -331,10 +290,10 @@ public:
    /// Block T-Vector to Block T-Vector
    void Mult(const Vector &x, Vector &y) const override;
 
-   /// Return the local block gradient matrix for the given true-dof vector x
-   const BlockOperator &GetLocalGradient(const Vector &x) const;
+   /// Return the local block gradient matrix for the given true-dof rate @a dx
+   const BlockOperator &GetLocalGradient(const Vector &dx) const;
 
-   BlockOperator &GetGradient(const Vector &x) const override;
+   BlockOperator &GetGradient(const Vector &dx) const override;
 
    /** @brief Compute the global boundary fluxes at the true-dof rate @a dx,
        see BlockTimeDepNonlinearForm::ConservativeFlux(). */
@@ -347,29 +306,6 @@ public:
    /// Destructor.
    virtual ~ParBlockTimeDepNonlinearForm();
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 }

@@ -2032,7 +2032,6 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       {
          y(ess_tdof_list[i]) = 0.0;
       }
-      // y(ess_tdof_list[i]) = x(ess_tdof_list[i]);
    }
    // In parallel, the result is in 'py' which is an alias for 'aux2'.
 }
@@ -2116,7 +2115,6 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
             tdnfi[k]->AssembleElementGrad(*fe, *T, el_x, el_dx, elmat);
             doftrans.TransformDual(elmat);
             Grad->AddSubMatrix(vdofs, vdofs, elmat, skip_zeros);
-            // Grad->AddSubMatrix(vdofs, vdofs, elmat, 1);
          }
       }
    }
@@ -2359,15 +2357,6 @@ void BlockTimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
 {
    x0 = x0_;
    x.SetSize(x0.Size());
-   /* TBD
-      int nbdr = fes[0]->GetMesh()->bdr_attributes.Max();
-      int vdim = 0;
-      for (int s = 0; s < fes.Size(); s++)
-      {
-         vdim += fes[s]->GetVDim();
-      }
-
-      bdr_flux.SetSize(nbdr,vdim);*/
 }
 
 real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
@@ -2817,7 +2806,8 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
                                                  DenseMatrix &flux)
 {
-   // Stash
+   // Stash the essential dofs and the integrator markers: the residual is
+   // evaluated without essential b.c. and only on markers equal to 1.
    Array<Array<int> *> ess_tdofs_tmp(fes.Size());
    for (int s = 0; s < fes.Size(); s++)
    {
@@ -2879,14 +2869,6 @@ void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
       }
    }
 
-   //
-   //  ys.Update(block_trueOffsets);
-
-
-
-
-
-
    BlockVector y(block_trueOffsets);
    y = 0.0;
    Mult(dx, y);
@@ -2905,15 +2887,6 @@ void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
    vdim =0;
    for (int s = 0; s < fes.Size(); s++)
    {
-      /*if (cP[s])
-      {
-         cP[s]->MultTranspose(pby.GetBlock(s), by.GetBlock(s));
-      }
-      else if (needs_prolongation)
-      {
-         by.GetBlock(s) = pby.GetBlock(s);
-      }*/
-
       for (int b=0; b<nbdr; ++b)
       {
          bdr = 0; bdr[b] = 1;
@@ -2927,7 +2900,7 @@ void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
       vdim += fes[s]->GetVDim();
    }
 
-   // Recover stash
+   // Restore the stashed essential dofs and markers
    for (int s = 0; s < fes.Size(); s++)
    {
       delete ess_tdofs[s];
