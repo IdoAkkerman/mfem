@@ -487,20 +487,34 @@ public:
                             DenseMatrix &Hessian) const;
 
    /** @brief Evaluate the Hessian of all shape functions of a scalar finite
-       element in physical space at the given point @a ip. */
-   /** The size (#dof, #dim*(#dim+1)/2) of @a Hessian must be set in advance. */
+       element in physical space at the point described by @a Trans. */
+   /** The storage is as in CalcHessian(): each row holds the upper triangular
+       part of the physical Hessian of one shape function. The size
+       (#dof, #dim*(#dim+1)/2) of @a Hessian must be set in advance.
+
+       Computed with the chain rule
+       $ H = J^{-T} ( \hat{H} - \sum_k \partial_{x_k}\phi\,
+       \partial^2 x_k/\partial\xi^2 ) J^{-1} $, where the second term is
+       skipped when the transformation is affine to round-off (a scale
+       invariant test on $ J^{-1} \partial^2 x/\partial\xi^2 $).
+       Requires #dim equal to the space dimension of @a Trans. */
    void CalcPhysHessian(ElementTransformation &Trans,
                         DenseMatrix& Hessian) const;
 
    /** @brief Evaluate the Laplacian of all shape functions of a scalar finite
-       element in physical space at the given point @a ip. */
-   /** The size (#dof) of @a Laplacian must be set in advance. */
+       element in physical space at the point described by @a Trans. */
+   /** The size (#dof) of @a Laplacian must be set in advance. Equals the trace
+       of CalcPhysHessian(), including the geometric terms of curved
+       elements. */
    void CalcPhysLaplacian(ElementTransformation &Trans,
                           Vector& Laplacian) const;
 
    /** @brief Evaluate the Laplacian of all shape functions of a scalar finite
-       element in physical space at the given point @a ip. */
-   /** The size (#dof) of @a Laplacian must be set in advance. */
+       element in physical space at the point described by @a Trans, assuming
+       an affine transformation. */
+   /** The geometric term from the second derivatives of the transformation is
+       ignored, so the result is exact only for affine transformations. The
+       size (#dof) of @a Laplacian must be set in advance. */
    void CalcPhysLinLaplacian(ElementTransformation &Trans,
                              Vector& Laplacian) const;
 

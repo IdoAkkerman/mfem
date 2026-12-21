@@ -14,6 +14,8 @@
 #include "fe_base.hpp"
 #include "face_map_utils.hpp"
 #include "../coefficient.hpp"
+#include <cmath>
+#include <limits>
 
 namespace mfem
 {
@@ -222,43 +224,168 @@ void FiniteElement::CalcPhysDShape(ElementTransformation &Trans,
    Mult(vshape, Trans.InverseJacobian(), dshape);
 }
 
+namespace
+{
+
+/* Helpers for physical second derivatives.
+
+   Symmetric dim x dim tensors (second derivatives) are stored packed, as the
+   row-major upper triangle: {00, 01, 11} in 2D and {00, 01, 02, 11, 12, 22}
+   in 3D. sym_i/sym_j give the index pair of each packed entry. */
+const int sym_i[3][6] = {{0}, {0, 0, 1}, {0, 0, 0, 1, 1, 2}};
+const int sym_j[3][6] = {{0}, {0, 1, 1}, {0, 1, 2, 1, 2, 2}};
+
+/** For the chain rule of second derivatives
+
+       d2u/dx_k dx_l = sum_ab Jinv(a,k) Jinv(b,l)
+                       ( d2u/dxi_a dxi_b - sum_c du/dxi_c Gamma(c,ab) ),
+
+       Gamma(c,ab) = sum_i Jinv(c,i) d2x_i/dxi_a dxi_b,
+
+    compute, in packed storage, the matrix C (size x size, row-major) with
+    H_phys[kl] = sum_ab C[kl][ab] Hm[ab], and Gamma (dim x size, row-major). */
+void PhysHessianFactors(int dim, const DenseMatrix &Jinv,
+                        const DenseMatrix &d2x, real_t *C, real_t *Gamma)
+{
+   const int size = (dim*(dim+1))/2;
+   const int *I = sym_i[dim-1], *J = sym_j[dim-1];
+   for (int kl = 0; kl < size; kl++)
+   {
+      const int k = I[kl], l = J[kl];
+      for (int ab = 0; ab < size; ab++)
+      {
+         const int a = I[ab], b = J[ab];
+         real_t c = Jinv(a,k)*Jinv(b,l);
+         if (a != b) { c += Jinv(b,k)*Jinv(a,l); }
+         C[kl*size + ab] = c;
+      }
+   }
+   for (int c = 0; c < dim; c++)
+   {
+      for (int ab = 0; ab < size; ab++)
+      {
+         real_t g = 0.0;
+         for (int i = 0; i < dim; i++) { g += Jinv(c,i)*d2x(i,ab); }
+         Gamma[c*size + ab] = g;
+      }
+   }
+}
+
+/** Weights of the packed reference second derivatives in the physical
+    Laplacian: w[ab] = sum_k Jinv(a,k) Jinv(b,k), doubled for a != b. */
+void LaplacianWeights(int dim, const DenseMatrix &Jinv, real_t *w)
+{
+   const int size = (dim*(dim+1))/2;
+   const int *I = sym_i[dim-1], *J = sym_j[dim-1];
+   for (int ab = 0; ab < size; ab++)
+   {
+      const int a = I[ab], b = J[ab];
+      real_t s = 0.0;
+      for (int k = 0; k < dim; k++) { s += Jinv(a,k)*Jinv(b,k); }
+      w[ab] = (a == b) ? s : 2.0*s;
+   }
+}
+
+/** Map packed reference Hessians to physical coordinates, in place, using
+    the factors from PhysHessianFactors(). Row @a nd of @a H holds the packed
+    reference Hessian of function @a nd on input and the physical one on
+    output; row @a nd of @a g holds its reference gradient. */
+template <int D, bool GRAD>
+void RefToPhysHessian(const real_t *C, const real_t *Gamma,
+                      const DenseMatrix &g, DenseMatrix &H)
+{
+   constexpr int S = (D*(D+1))/2;
+   const int n = H.Height();
+   for (int nd = 0; nd < n; nd++)
+   {
+      real_t h[S];
+      for (int ab = 0; ab < S; ab++)
+      {
+         h[ab] = H(nd,ab);
+         if (GRAD)
+         {
+            for (int c = 0; c < D; c++) { h[ab] -= g(nd,c)*Gamma[c*S + ab]; }
+         }
+      }
+      for (int kl = 0; kl < S; kl++)
+      {
+         real_t s = 0.0;
+         for (int ab = 0; ab < S; ab++) { s += C[kl*S + ab]*h[ab]; }
+         H(nd,kl) = s;
+      }
+   }
+}
+
+/// As above; @a g is not used if @a affine is true.
+void RefToPhysHessian(int dim, bool affine, const real_t *C,
+                      const real_t *Gamma, const DenseMatrix &g, DenseMatrix &H)
+{
+   switch (10*dim + affine)
+   {
+      case 10: RefToPhysHessian<1,true>(C, Gamma, g, H); break;
+      case 11: RefToPhysHessian<1,false>(C, Gamma, g, H); break;
+      case 20: RefToPhysHessian<2,true>(C, Gamma, g, H); break;
+      case 21: RefToPhysHessian<2,false>(C, Gamma, g, H); break;
+      case 30: RefToPhysHessian<3,true>(C, Gamma, g, H); break;
+      case 31: RefToPhysHessian<3,false>(C, Gamma, g, H); break;
+      default: MFEM_ABORT("invalid dimension " << dim);
+   }
+}
+
+/** The affine shortcut. Gamma = J^{-1} d2x/dxi2 is dimensionless (independent
+    of the element size), and the term it multiplies has the size of the
+    reference gradient. The map is treated as affine when all entries of Gamma
+    are at round-off level; the neglected term is then at round-off level too.
+    */
+bool IsAffine(int dim, const real_t *Gamma)
+{
+   const int n = dim*(dim*(dim+1))/2;
+   const real_t tol = 16*std::numeric_limits<real_t>::epsilon();
+   for (int i = 0; i < n; i++)
+   {
+      if (std::abs(Gamma[i]) > tol) { return false; }
+   }
+   return true;
+}
+
+} // anonymous namespace
+
 void FiniteElement::CalcPhysLaplacian(ElementTransformation &Trans,
                                       Vector &Laplacian) const
 {
    MFEM_ASSERT(map_type == VALUE, "");
-
-   // Simpler routine if mapping is affine
-   if (Trans.Hessian().FNorm2() < 1e-20)
+   MFEM_ASSERT(Trans.GetSpaceDim() == dim,
+               "only implemented for dim == space dim");
+   const int size = (dim*(dim+1))/2;
+#ifdef MFEM_THREAD_SAFE
+   DenseMatrix vshape(dof, dim);
+#endif
+   // Laplacian = sum_ab w[ab] (H_ref[ab] - sum_c dshape_c Gamma(c,ab))
+   //           = sum_ab w[ab] H_ref[ab] - sum_c dshape_c t[c]
+   real_t C[36], Gamma[18], w[6], t[3];
+   const DenseMatrix &Jinv = Trans.InverseJacobian();
+   PhysHessianFactors(dim, Jinv, Trans.Hessian(), C, Gamma);
+   if (IsAffine(dim, Gamma))
    {
       CalcPhysLinLaplacian(Trans, Laplacian);
       return;
    }
+   LaplacianWeights(dim, Jinv, w);
+   for (int c = 0; c < dim; c++)
+   {
+      t[c] = 0.0;
+      for (int ab = 0; ab < size; ab++) { t[c] += w[ab]*Gamma[c*size + ab]; }
+   }
 
-   // Compute full Hessian first if non-affine
-   int size = (dim*(dim+1))/2;
    DenseMatrix hess(dof, size);
-   CalcPhysHessian(Trans,hess);
-
-   if (dim == 3)
+   CalcHessian(Trans.GetIntPoint(), hess);
+   CalcDShape(Trans.GetIntPoint(), vshape);
+   for (int nd = 0; nd < dof; nd++)
    {
-      for (int nd = 0; nd < dof; nd++)
-      {
-         Laplacian[nd] = hess(nd,0) + hess(nd,3) + hess(nd,5);
-      }
-   }
-   else if (dim == 2)
-   {
-      for (int nd = 0; nd < dof; nd++)
-      {
-         Laplacian[nd] = hess(nd,0) + hess(nd,2);
-      }
-   }
-   else
-   {
-      for (int nd = 0; nd < dof; nd++)
-      {
-         Laplacian[nd] = hess(nd,0);
-      }
+      real_t s = 0.0;
+      for (int ab = 0; ab < size; ab++) { s += w[ab]*hess(nd,ab); }
+      for (int c = 0; c < dim; c++) { s -= t[c]*vshape(nd,c); }
+      Laplacian[nd] = s;
    }
 }
 
@@ -267,119 +394,42 @@ void FiniteElement::CalcPhysLinLaplacian(ElementTransformation &Trans,
                                          Vector &Laplacian) const
 {
    MFEM_ASSERT(map_type == VALUE, "");
-   int size = (dim*(dim+1))/2;
+   MFEM_ASSERT(Trans.GetSpaceDim() == dim,
+               "only implemented for dim == space dim");
+   const int size = (dim*(dim+1))/2;
    DenseMatrix hess(dof, size);
-   DenseMatrix Gij(dim,dim);
-   Vector scale(size);
-
    CalcHessian(Trans.GetIntPoint(), hess);
-   MultAAt(Trans.InverseJacobian(), Gij);
 
-   if (dim == 3)
-   {
-      scale[0] =   Gij(0,0);
-      scale[1] = 2*Gij(0,1);
-      scale[2] = 2*Gij(0,2);
-      scale[3] =   Gij(1,1);
-      scale[4] = 2*Gij(1,2);
-      scale[5] =   Gij(2,2);
-   }
-   else if (dim == 2)
-   {
-      scale[0] =   Gij(0,0);
-      scale[1] = 2*Gij(0,1);
-      scale[2] =   Gij(1,1);
-   }
-   else
-   {
-      scale[0] =   Gij(0,0);
-   }
-
+   real_t w[6];
+   LaplacianWeights(dim, Trans.InverseJacobian(), w);
    for (int nd = 0; nd < dof; nd++)
    {
-      Laplacian[nd] = 0.0;
-      for (int ii = 0; ii < size; ii++)
-      {
-         Laplacian[nd] += hess(nd,ii)*scale[ii];
-      }
+      real_t s = 0.0;
+      for (int ab = 0; ab < size; ab++) { s += w[ab]*hess(nd,ab); }
+      Laplacian[nd] = s;
    }
 }
 
-void  FiniteElement::CalcPhysHessian(ElementTransformation &Trans,
-                                     DenseMatrix& Hessian) const
+void FiniteElement::CalcPhysHessian(ElementTransformation &Trans,
+                                    DenseMatrix& Hessian) const
 {
    MFEM_ASSERT(map_type == VALUE, "");
+   MFEM_ASSERT(Trans.GetSpaceDim() == dim,
+               "only implemented for dim == space dim");
+   const int size = (dim*(dim+1))/2;
+   MFEM_ASSERT(Hessian.Height() == dof && Hessian.Width() == size,
+               "invalid Hessian size");
+#ifdef MFEM_THREAD_SAFE
+   DenseMatrix vshape(dof, dim);
+#endif
+   real_t C[36], Gamma[18];
+   PhysHessianFactors(dim, Trans.InverseJacobian(), Trans.Hessian(), C, Gamma);
+   const bool affine = IsAffine(dim, Gamma);
 
-   // Roll 2-Tensors in vectors and 4-Tensor in Matrix, exploiting symmetry
-   Array<int> map(dim*dim);
-   if (dim == 3)
-   {
-      map[0] = 0;
-      map[1] = 1;
-      map[2] = 2;
-
-      map[3] = 1;
-      map[4] = 3;
-      map[5] = 4;
-
-      map[6] = 2;
-      map[7] = 4;
-      map[8] = 5;
-   }
-   else if (dim == 2)
-   {
-      map[0] = 0;
-      map[1] = 1;
-
-      map[2] = 1;
-      map[3] = 2;
-   }
-   else
-   {
-      map[0] = 0;
-   }
-
-   // Hessian in ref coords
-   int size = (dim*(dim+1))/2;
-   DenseMatrix hess(dof, size);
-   CalcHessian(Trans.GetIntPoint(), hess);
-
-   // Gradient in physical coords
-   if (Trans.Hessian().FNorm2() > 1e-10)
-   {
-      DenseMatrix grad(dof, dim);
-      CalcPhysDShape(Trans, grad);
-      DenseMatrix gmap(dof, size);
-      Mult(grad,Trans.Hessian(),gmap);
-      hess -= gmap;
-   }
-
-   // LHM
-   DenseMatrix lhm(size,size);
-   DenseMatrix invJ = Trans.Jacobian();
-   lhm = 0.0;
-   for (int i = 0; i < dim; i++)
-   {
-      for (int j = 0; j < dim; j++)
-      {
-         for (int k = 0; k < dim; k++)
-         {
-            for (int l = 0; l < dim; l++)
-            {
-               lhm(map[i*dim+j],map[k*dim+l]) += invJ(i,k)*invJ(j,l);
-            }
-         }
-      }
-   }
-   // Correct multiplicity
-   Vector mult(size);
-   mult = 0.0;
-   for (int i = 0; i < dim*dim; i++) { mult[map[i]]++; }
-   lhm.InvRightScaling(mult);
-
-   // Hessian in physical coords
-   lhm.Invert();
-   Mult(hess, lhm, Hessian);
+   // Reference Hessian (stored in the output) and gradient
+   CalcHessian(Trans.GetIntPoint(), Hessian);
+   if (!affine) { CalcDShape(Trans.GetIntPoint(), vshape); }
+   RefToPhysHessian(dim, affine, C, Gamma, vshape, Hessian);
 }
 
 const DofToQuad &FiniteElement::GetDofToQuad(const IntegrationRule &ir,

@@ -411,7 +411,7 @@ static const real_t scale_tol = 1e-9;
 using namespace physhess;
 
 TEST_CASE("Physical scalar derivatives vs finite differences",
-          "[PhysHessian][!mayfail]")
+          "[PhysHessian]")
 {
    const int dim = GENERATE(2, 3);
    const MeshKind kind = GENERATE(MeshKind::Affine, MeshKind::Distorted,
