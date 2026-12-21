@@ -19,6 +19,132 @@ namespace mfem
 
 using namespace std;
 
+void NURBSFiniteElement::CalcRationalD3(int dim, const IntegrationPoint &ip,
+                                        DenseMatrix &d3shape) const
+{
+   // Sorted index lists of the first, second and third derivatives, in the
+   // packed (lexicographic, a <= b <= c) order.
+   int n2 = 0, n3 = 0, t2[6][2], t3[10][3];
+   for (int a = 0; a < dim; a++)
+   {
+      for (int b = a; b < dim; b++)
+      {
+         t2[n2][0] = a; t2[n2][1] = b; n2++;
+         for (int c = b; c < dim; c++)
+         {
+            t3[n3][0] = a; t3[n3][1] = b; t3[n3][2] = c; n3++;
+         }
+      }
+   }
+   // Packed index of the pair (a,b)
+   auto p2 = [dim](int a, int b)
+   {
+      if (a > b) { std::swap(a, b); }
+      return a*dim - (a*(a-1))/2 + (b - a);
+   };
+
+   // 1D B-spline values and derivatives of orders 0-3 in each direction
+   int ord[3] = {0, 0, 0};
+   const real_t xi[3] = {ip.x, ip.y, ip.z};
+   for (int d = 0; d < dim; d++)
+   {
+      ord[d] = kv[d]->GetOrder();
+      for (int n = 0; n < 4; n++) { d3_1d[d][n].SetSize(ord[d] + 1); }
+      kv[d]->CalcShape(d3_1d[d][0], ijk[d], xi[d]);
+      kv[d]->CalcDShape(d3_1d[d][1], ijk[d], xi[d]);
+      kv[d]->CalcDnShape(d3_1d[d][2], 2, ijk[d], xi[d]);
+      kv[d]->CalcDnShape(d3_1d[d][3], 3, ijk[d], xi[d]);
+   }
+   MFEM_ASSERT(d3shape.Height() == (ord[0]+1)*(ord[1]+1)*(ord[2]+1) &&
+               d3shape.Width() == n3, "invalid size of d3shape");
+
+   // Derivatives of the weighted tensor-product function W_o = w_o prod_d B_d
+   // for the derivative counts cnt[d] in each direction.
+   int idx[3];
+   auto W = [&](int o, const int *cnt)
+   {
+      real_t v = weights(o);
+      for (int d = 0; d < dim; d++) { v *= d3_1d[d][cnt[d]](idx[d]); }
+      return v;
+   };
+   real_t w0, w1[3], w2[6], w3[10];
+   auto AllW = [&](int o)
+   {
+      int cnt[3] = {0, 0, 0};
+      w0 = W(o, cnt);
+      for (int a = 0; a < dim; a++)
+      {
+         cnt[a]++; w1[a] = W(o, cnt); cnt[a]--;
+      }
+      for (int q = 0; q < n2; q++)
+      {
+         cnt[t2[q][0]]++; cnt[t2[q][1]]++;
+         w2[q] = W(o, cnt);
+         cnt[t2[q][0]]--; cnt[t2[q][1]]--;
+      }
+      for (int q = 0; q < n3; q++)
+      {
+         cnt[t3[q][0]]++; cnt[t3[q][1]]++; cnt[t3[q][2]]++;
+         w3[q] = W(o, cnt);
+         cnt[t3[q][0]]--; cnt[t3[q][1]]--; cnt[t3[q][2]]--;
+      }
+   };
+
+   // Pass 1: derivatives of the denominator S = sum_o W_o
+   real_t s0 = 0.0, s1[3] = {0, 0, 0}, s2[6] = {0, 0, 0, 0, 0, 0}, s3[10];
+   for (int q = 0; q < n3; q++) { s3[q] = 0.0; }
+   for (int o = 0, k = 0; k <= ord[2]; k++)
+   {
+      for (int j = 0; j <= ord[1]; j++)
+      {
+         for (int i = 0; i <= ord[0]; i++, o++)
+         {
+            idx[0] = i; idx[1] = j; idx[2] = k;
+            AllW(o);
+            s0 += w0;
+            for (int a = 0; a < dim; a++) { s1[a] += w1[a]; }
+            for (int q = 0; q < n2; q++) { s2[q] += w2[q]; }
+            for (int q = 0; q < n3; q++) { s3[q] += w3[q]; }
+         }
+      }
+   }
+
+   // Pass 2: quotient rule for R_o = W_o/S, from R S = W:
+   //   R_a   = (W_a - R S_a)/S
+   //   R_ab  = (W_ab - R_a S_b - R_b S_a - R S_ab)/S
+   //   R_abc = (W_abc - R_ab S_c - R_ac S_b - R_bc S_a
+   //            - R_a S_bc - R_b S_ac - R_c S_ab - R S_abc)/S
+   const real_t is = 1.0/s0;
+   real_t r0, r1[3], r2[6];
+   for (int o = 0, k = 0; k <= ord[2]; k++)
+   {
+      for (int j = 0; j <= ord[1]; j++)
+      {
+         for (int i = 0; i <= ord[0]; i++, o++)
+         {
+            idx[0] = i; idx[1] = j; idx[2] = k;
+            AllW(o);
+            r0 = w0*is;
+            for (int a = 0; a < dim; a++) { r1[a] = (w1[a] - r0*s1[a])*is; }
+            for (int q = 0; q < n2; q++)
+            {
+               const int a = t2[q][0], b = t2[q][1];
+               r2[q] = (w2[q] - r1[a]*s1[b] - r1[b]*s1[a] - r0*s2[q])*is;
+            }
+            for (int q = 0; q < n3; q++)
+            {
+               const int a = t3[q][0], b = t3[q][1], c = t3[q][2];
+               d3shape(o,q) = (w3[q]
+                               - r2[p2(a,b)]*s1[c] - r2[p2(a,c)]*s1[b]
+                               - r2[p2(b,c)]*s1[a]
+                               - r1[a]*s2[p2(b,c)] - r1[b]*s2[p2(a,c)]
+                               - r1[c]*s2[p2(a,b)] - r0*s3[q])*is;
+            }
+         }
+      }
+   }
+}
+
 void NURBS1DFiniteElement::SetOrder() const
 {
    order = kv[0]->GetOrder();

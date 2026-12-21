@@ -128,6 +128,14 @@ void FiniteElement::CalcHessian(const IntegrationPoint &ip,
    MFEM_ABORT("method is not overloaded");
 }
 
+void FiniteElement::CalcD3Shape(const IntegrationPoint &ip,
+                                DenseMatrix &d3shape) const
+{
+   MFEM_ABORT("CalcD3Shape (third derivatives of the shape functions) is not "
+              "implemented for this element (geometry type "
+              << Geometry::Name[geom_type] << ", order " << order << ")");
+}
+
 void FiniteElement::GetLocalInterpolation(ElementTransformation &Trans,
                                           DenseMatrix &I) const
 {

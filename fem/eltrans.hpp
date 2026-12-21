@@ -30,6 +30,7 @@ protected:
    const IntegrationPoint *IntPoint;
    DenseMatrix dFdx, adjJ, invJ, PJ, PInvJ, Gij;
    DenseMatrix d2Fdx2, adjJT;
+   DenseMatrix d3Fdx3;
    real_t Wght;
    int EvalState;
    enum StateMasks
@@ -42,7 +43,8 @@ protected:
       TRANS_ADJUGATE_MASK = 32,
       PERF_JACOBIAN_MASK  = 64,
       PERF_INVERSE_MASK  = 128,
-      METRIC_MASK = 256
+      METRIC_MASK = 256,
+      THIRD_DERIV_MASK = 512
    };
    Geometry::Type geom;
 
@@ -53,6 +55,12 @@ protected:
    /** @brief Evaluate the Hessian of the transformation at the IntPoint and
        store it in d2Fdx2. */
    virtual const DenseMatrix &EvalHessian() = 0;
+
+   /** @brief Evaluate the third derivatives of the transformation at the
+       IntPoint and store them in d3Fdx3. */
+   /** The default implementation aborts: overridden by
+       IsoparametricTransformation. */
+   virtual const DenseMatrix &EvalThirdDerivative();
 
    real_t EvalWeight();
    const DenseMatrix &EvalAdjugateJ();
@@ -138,6 +146,21 @@ public:
        set IntegrationPoint, using the method SetIntPoint(). */
    const DenseMatrix &Hessian()
    { return (EvalState & HESSIAN_MASK) ? d2Fdx2 : EvalHessian(); }
+
+   /** @brief Return the third derivatives of the transformation at the
+       currently set IntegrationPoint, using the method SetIntPoint(). */
+   /** The result has size physical-space-dim x (dim (dim+1) (dim+2))/6.
+       Row i holds the independent third derivatives
+       $ \partial^3 x_i / \partial\xi_a \partial\xi_b \partial\xi_c $
+       for a <= b <= c in lexicographic order, e.g. in 2D {aaa, aab, abb,
+       bbb} and in 3D {000, 001, 002, 011, 012, 022, 111, 112, 122, 222}; see
+       FiniteElement::CalcD3Shape(). Needs the third derivatives of the
+       shape functions of the element defining the transformation, which are
+       implemented for the NURBS elements. */
+   const DenseMatrix &ThirdDerivative()
+   {
+      return (EvalState & THIRD_DERIV_MASK) ? d3Fdx3 : EvalThirdDerivative();
+   }
 
    /** @brief Return the weight of the Jacobian matrix of the transformation
        at the currently set IntegrationPoint.
@@ -638,7 +661,7 @@ public:
 class IsoparametricTransformation : public ElementTransformation
 {
 private:
-   DenseMatrix dshape, d2shape;
+   DenseMatrix dshape, d2shape, d3shape;
    Vector shape;
 
    const FiniteElement *FElem;
@@ -650,6 +673,9 @@ private:
    // Evaluate the Hessian of the transformation at the IntPoint and store it
    // in d2Fdx2.
    const DenseMatrix &EvalHessian() override;
+   // Evaluate the third derivatives of the transformation at the IntPoint and
+   // store them in d3Fdx3.
+   const DenseMatrix &EvalThirdDerivative() override;
 
 public:
    IsoparametricTransformation() : FElem(NULL) {}

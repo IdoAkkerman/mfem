@@ -28,6 +28,7 @@
 #include <iostream>
 #include <iomanip>
 #include <cmath>
+#include <algorithm>
 
 using namespace mfem;
 
@@ -234,6 +235,53 @@ static int Packed(int i, int j, int dim)
    if (i > j) { std::swap(i, j); }
    // rows of the upper triangle: offset(i) = i*dim - i*(i-1)/2
    return i*dim - (i*(i-1))/2 + (j - i);
+}
+
+/// Index of the sorted triple (a,b,c) in the packed third-derivative layout.
+static int Packed3(int a, int b, int c, int dim)
+{
+   int t[3] = {a, b, c};
+   std::sort(t, t + 3);
+   int q = 0;
+   for (int i = 0; i < dim; i++)
+   {
+      for (int j = i; j < dim; j++)
+      {
+         for (int k = j; k < dim; k++, q++)
+         {
+            if (i == t[0] && j == t[1] && k == t[2]) { return q; }
+         }
+      }
+   }
+   MFEM_ABORT("invalid triple");
+   return -1;
+}
+
+/// Evaluates a quantity at a reference point.
+using RefEvalFn = std::function<void(const IntegrationPoint &, Vector &)>;
+
+/** Fourth-order central difference of @a f in reference coordinates at
+    @a ip0, step 1e-3. Column k of @a df holds d f / d xi_k. */
+static void RefFD(int dim, const IntegrationPoint &ip0, const RefEvalFn &f,
+                  int n, DenseMatrix &df)
+{
+   const real_t h = 1e-3;
+   const real_t steps[4] = {-2.0, -1.0, 1.0, 2.0};
+   const real_t wts[4] = {1.0/12, -8.0/12, 8.0/12, -1.0/12};
+   df.SetSize(n, dim);
+   df = 0.0;
+   Vector val(n);
+   for (int k = 0; k < dim; k++)
+   {
+      for (int s = 0; s < 4; s++)
+      {
+         IntegrationPoint ip = ip0;
+         real_t *x[3] = {&ip.x, &ip.y, &ip.z};
+         *x[k] += steps[s]*h;
+         f(ip, val);
+         for (int i = 0; i < n; i++) { df(i, k) += wts[s]*val(i)/h; }
+      }
+   }
 }
 
 /// max |a - b| / max |b|
@@ -541,4 +589,97 @@ TEST_CASE("Physical NURBS H(div) gradients vs finite differences",
          CHECK(err < scale_tol);
       }
    }
+}
+
+/** Compare packed third derivatives @a d3 (n x size3) with the reference FD
+    @a df (n*size2 x dim) of the packed second derivatives. */
+static real_t CompareD3(int dim, int n, const DenseMatrix &d3,
+                        const DenseMatrix &df)
+{
+   const int hsize = (dim*(dim+1))/2;
+   Vector a(n*hsize*dim), b(n*hsize*dim);
+   int o = 0;
+   for (int x = 0; x < dim; x++)
+   {
+      for (int y = x; y < dim; y++)
+      {
+         for (int z = 0; z < dim; z++)
+         {
+            for (int i = 0; i < n; i++, o++)
+            {
+               a(o) = d3(i, Packed3(x, y, z, dim));
+               b(o) = df(i + n*Packed(x, y, dim), z);
+            }
+         }
+      }
+   }
+   return RelErr(a, b);
+}
+
+TEST_CASE("NURBS third derivatives vs finite differences",
+          "[PhysHessian][NURBS]")
+{
+   const int dim = GENERATE(1, 2, 3);
+   const MeshKind kind = GENERATE(MeshKind::NURBSPoly, MeshKind::NURBSRational);
+   if (dim == 1 && kind == MeshKind::NURBSRational) { return; }
+
+   Mesh mesh = (dim == 1) ? Mesh("../../data/segment-nurbs.mesh", 1, 1)
+               : MakeMesh(dim, kind);
+   if (dim == 1)
+   {
+      mesh.DegreeElevate(2);
+      mesh.NURBSUniformRefinement();
+      MapNodes(mesh, [](Vector &x) { x(0) += 0.1*sin(M_PI*x(0) + 0.3); });
+   }
+   const int hsize = (dim*(dim+1))/2;
+   const int tsize = (dim*(dim+1)*(dim+2))/6;
+   const int sdim = mesh.SpaceDimension();
+
+   // Shape functions: a NURBS space of order 4 (rational on rational meshes)
+   NURBSFECollection fec(4);
+   FiniteElementSpace fes(&mesh, new NURBSExtension(mesh.NURBSExt(), 4), &fec);
+
+   real_t err_shape = 0.0, err_trans = 0.0;
+   const int ne = std::min(mesh.GetNE(), 4);
+   for (int e = 0; e < ne; e++)
+   {
+      const FiniteElement *fe = fes.GetFE(e);
+      ElementTransformation *T = mesh.GetElementTransformation(e);
+      const int dof = fe->GetDof();
+      DenseMatrix d3(dof, tsize), df;
+      for (int p = 0; p < 3; p++)
+      {
+         const IntegrationPoint ip = TestPoint(p);
+         fe->CalcD3Shape(ip, d3);
+         RefFD(dim, ip, [&](const IntegrationPoint &q, Vector &v)
+         {
+            DenseMatrix h(dof, hsize);
+            fe->CalcHessian(q, h);
+            v.SetSize(dof*hsize);
+            std::copy(h.GetData(), h.GetData() + dof*hsize, v.GetData());
+         }, dof*hsize, df);
+         err_shape = std::max(err_shape, CompareD3(dim, dof, d3, df));
+
+         T->SetIntPoint(&ip);
+         DenseMatrix d3x = T->ThirdDerivative();
+         // Cached value is returned on the second call
+         REQUIRE(T->ThirdDerivative().GetData() == T->ThirdDerivative().GetData());
+         RefFD(dim, ip, [&](const IntegrationPoint &q, Vector &v)
+         {
+            T->SetIntPoint(&q);
+            const DenseMatrix &h = T->Hessian();
+            v.SetSize(sdim*hsize);
+            std::copy(h.GetData(), h.GetData() + sdim*hsize, v.GetData());
+         }, sdim*hsize, df);
+         err_trans = std::max(err_trans, CompareD3(dim, sdim, d3x, df));
+      }
+   }
+   std::cout << "d3     " << dim << "D " << std::setw(15) << KindName(kind)
+             << std::scientific << std::setprecision(2)
+             << "  CalcD3Shape " << err_shape
+             << "  ThirdDerivative " << err_trans
+             << std::defaultfloat << std::endl;
+   CAPTURE(dim, KindName(kind));
+   CHECK(err_shape < fd_tol);
+   CHECK(err_trans < fd_tol);
 }

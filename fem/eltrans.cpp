@@ -27,6 +27,13 @@ ElementTransformation::ElementTransformation()
      mesh(nullptr)
 { }
 
+const DenseMatrix &ElementTransformation::EvalThirdDerivative()
+{
+   MFEM_ABORT("third derivatives are not implemented for this "
+              "ElementTransformation");
+   return d3Fdx3;
+}
+
 real_t ElementTransformation::EvalWeight()
 {
    MFEM_ASSERT((EvalState & WEIGHT_MASK) == 0, "");
@@ -505,6 +512,23 @@ const DenseMatrix &IsoparametricTransformation::EvalHessian()
    EvalState |= HESSIAN_MASK;
 
    return d2Fdx2;
+}
+
+const DenseMatrix &IsoparametricTransformation::EvalThirdDerivative()
+{
+   MFEM_ASSERT((EvalState & THIRD_DERIV_MASK) == 0, "");
+
+   const int Dim = FElem->GetDim();
+   d3shape.SetSize(FElem->GetDof(), (Dim*(Dim+1)*(Dim+2))/6);
+   d3Fdx3.SetSize(PointMat.Height(), d3shape.Width());
+   if (d3shape.Width() > 0)
+   {
+      FElem->CalcD3Shape(*IntPoint, d3shape);
+      Mult(PointMat, d3shape, d3Fdx3);
+   }
+   EvalState |= THIRD_DERIV_MASK;
+
+   return d3Fdx3;
 }
 
 int IsoparametricTransformation::OrderJ() const

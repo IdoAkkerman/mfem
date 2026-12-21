@@ -486,6 +486,22 @@ public:
    virtual void CalcHessian(const IntegrationPoint &ip,
                             DenseMatrix &Hessian) const;
 
+   /** @brief Evaluate the third derivatives of all shape functions of a
+       scalar finite element in reference space at the given point @a ip. */
+   /** Each row of the result DenseMatrix @a d3shape contains the independent
+       third derivatives of one shape function, for index triples
+       a <= b <= c in lexicographic order:
+       The order in 1D is {u_xxx}.
+       The order in 2D is {u_xxx, u_xxy, u_xyy, u_yyy}.
+       The order in 3D is {u_xxx, u_xxy, u_xxz, u_xyy, u_xyz, u_xzz, u_yyy,
+       u_yyz, u_yzz, u_zzz}.
+       The size (#dof x (#dim (#dim+1) (#dim+2))/6) of @a d3shape must be set
+       in advance. Used by IsoparametricTransformation::ThirdDerivative().
+       Implemented for the NURBS elements; the default implementation
+       aborts. */
+   virtual void CalcD3Shape(const IntegrationPoint &ip,
+                            DenseMatrix &d3shape) const;
+
    /** @brief Evaluate the Hessian of all shape functions of a scalar finite
        element in physical space at the point described by @a Trans. */
    /** The storage is as in CalcHessian(): each row holds the upper triangular
