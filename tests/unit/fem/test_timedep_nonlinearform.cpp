@@ -569,7 +569,7 @@ real_t SerialFaceGradientError(FiniteElementSpace &fes, bool boundary = false)
 {
    TimeDepNonlinearForm form(&fes);
    form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
-   if (boundary) { form.AddBdrFaceIntegrator(new FaceRateIntegrator); }
+   if (boundary) { form.AddTimeDepBdrFaceIntegrator(new FaceRateIntegrator); }
    else { form.AddTimeDepInteriorFaceIntegrator(new FaceRateIntegrator); }
 
    const int n = fes.GetTrueVSize();
@@ -610,7 +610,7 @@ void CheckBdrFaces(FesT &fes, SumT sum)
 {
    Array<int> bdr_marker({0, 1, 0, 0});
    FormT form(&fes), form_m(&fes);
-   form.AddBdrFaceIntegrator(new FaceRateIntegrator);
+   form.AddTimeDepBdrFaceIntegrator(new FaceRateIntegrator);
    form_m.AddTimeDepBdrFaceIntegrator(new FaceRateIntegrator, bdr_marker);
 
    const int n = fes.GetTrueVSize();
@@ -743,7 +743,7 @@ void FaceTermNorms(FesT &fes, NormT norm, real_t &r_norm, real_t &Jv_norm,
    FormT form(&fes);
    form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
    form.AddTimeDepInteriorFaceIntegrator(new FaceRateIntegrator);
-   form.AddBdrFaceIntegrator(new FaceRateIntegrator);
+   form.AddTimeDepBdrFaceIntegrator(new FaceRateIntegrator);
 
    const Vector x0 = ProjectedTrueDofs<GfT>(fes, FaceX0);
    const Vector k = ProjectedTrueDofs<GfT>(fes, FaceK);

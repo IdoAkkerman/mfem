@@ -619,7 +619,7 @@ public:
 private:
    DenseMatrix dshape, Ka, dshape_Ka, mat1, EF, dEF, dudx, ELV, elmat_comp,
                elmat_mass;
-   Vector shape, test, trail;
+   Vector shape, test, trial;
 
    TauFunc_t *tau_fun = nullptr;
    KappaFunc_t *kappa_fun = nullptr;
@@ -747,7 +747,7 @@ public:
 
 private:
    DenseMatrix dshape, Ka, dshape_Ka, elmat_comp, elmat_mass;
-   Vector shape, lshape, dudx, test, trail;
+   Vector shape, lshape, dudx, test, trial;
 
    Coefficient *mass = nullptr;
    VectorCoefficient *conv = nullptr;

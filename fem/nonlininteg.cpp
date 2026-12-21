@@ -1043,7 +1043,7 @@ void StabilizedVectorConvectionNLFIntegrator::AssembleElementGrad(
 
    shape.SetSize(nd);
    test.SetSize(nd);
-   trail.SetSize(nd);
+   trial.SetSize(nd);
    dshape.SetSize(nd, dim);
    dshape_Ka.SetSize(nd, kappa_mat_fun ? dim : 0);
    elmat.SetSize(nd * dim);
@@ -1090,15 +1090,15 @@ void StabilizedVectorConvectionNLFIntegrator::AssembleElementGrad(
          dshape.AddMult_a((*tau_fun)(T, dt, u, dudt, dudx, res), u, test);
       }
 
-      // Derivative of trail space -- acceleration and convection
-      trail = shape;
-      dshape.AddMult_a(dt, u, trail);
+      // Derivative of the trial function -- acceleration and convection
+      trial = shape;
+      dshape.AddMult_a(dt, u, trial);
 
       // Add Galerkin and stabilization terms to compenent matrix
-      AddMult_a_VWt(w, test, trail, elmat_comp);
+      AddMult_a_VWt(w, test, trial, elmat_comp);
 
       // Compute mass matrix
-      /*MultVWt(test, trail, elmat_mass);
+      /*MultVWt(test, trial, elmat_mass);
 
       for (int ii = 0; ii < dim; ii++)
       {
@@ -1359,7 +1359,7 @@ void StabilizedCDRIntegrator::AssembleElementGrad(
 
    shape.SetSize(nd);
    test.SetSize(nd);
-   trail.SetSize(nd);
+   trial.SetSize(nd);
    dshape.SetSize(nd, dim);
    dshape_Ka.SetSize(nd, kappa_mat_fun ? dim : 0);
    elmat.SetSize(nd);
@@ -1413,12 +1413,12 @@ void StabilizedCDRIntegrator::AssembleElementGrad(
          dshape.AddMult_a((*tau_fun)(T, dt, a, dudt, dudx, res), a, test);
       }
 
-      // Derivative of trail space -- acceleration, convection and reaction
-      trail.Set(m + dt*r, shape);
-      dshape.AddMult_a(dt, a, trail);
+      // Derivative of the trial function: acceleration, convection, reaction
+      trial.Set(m + dt*r, shape);
+      dshape.AddMult_a(dt, a, trial);
 
       // Add Galerkin and stabilization terms
-      AddMult_a_VWt(w, test, trail, elmat);
+      AddMult_a_VWt(w, test, trial, elmat);
 
       // Add scalar artificial diffusion
       if (kappa_fun)

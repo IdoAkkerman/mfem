@@ -217,19 +217,19 @@ public:
    ///
    void SetInitialSolution(const Vector &x0_) override;
 
-   /// Compute the energy corresponding to the state @a x.
-   /** In general, @a x may have non-homogeneous essential boundary values.
-
-       The state @a x must be a "GridFunction size" vector, i.e. its size must
+   /** @brief Compute the global energy corresponding to the rate @a dx,
+       evaluated at the state x0 + dt*dx. */
+   /** The rate @a dx must be a "GridFunction size" vector, i.e. its size must
        be fes->GetVSize(). */
-   real_t GetParGridFunctionEnergy(const Vector &x) const;
+   real_t GetParGridFunctionEnergy(const Vector &dx) const;
 
-   /// Compute the energy of a ParGridFunction
-   real_t GetEnergy(const ParGridFunction &x) const
-   { return GetParGridFunctionEnergy(x); }
+   /// Compute the global energy corresponding to the rate @a dx.
+   real_t GetEnergy(const ParGridFunction &dx) const
+   { return GetParGridFunctionEnergy(dx); }
 
-   real_t GetEnergy(const Vector &x) const override
-   { return GetParGridFunctionEnergy(Prolongate(x)); }
+   /// Compute the global energy corresponding to the true-dof rate @a dx.
+   real_t GetEnergy(const Vector &dx) const override
+   { return GetParGridFunctionEnergy(Prolongate(dx)); }
 
    void Mult(const Vector &x, Vector &y) const override;
 

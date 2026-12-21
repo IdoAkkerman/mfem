@@ -800,11 +800,12 @@ void ParTimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
    pfes->GetProlongationMatrix()->Mult(x0_, x0);
 }
 
-real_t ParTimeDepNonlinearForm::GetParGridFunctionEnergy(const Vector &x) const
+real_t ParTimeDepNonlinearForm::GetParGridFunctionEnergy(
+   const Vector &dx) const
 {
    real_t loc_energy, glob_energy;
 
-   loc_energy = GetGridFunctionEnergy(x);
+   loc_energy = GetGridFunctionEnergy(dx);
 
    if (tfnfi.Size())
    {

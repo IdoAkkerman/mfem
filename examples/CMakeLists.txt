@@ -47,9 +47,9 @@ list(APPEND ALL_EXE_SRCS
   ex39.cpp
   ex40.cpp
   ex41.cpp
+  ex42.cpp
   ex50.cpp
   ex51.cpp
-  ex42.cpp
   )
 
 if (MFEM_USE_MPI)

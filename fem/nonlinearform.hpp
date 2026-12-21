@@ -502,27 +502,26 @@ public:
    &GetTimeDepInteriorFaceIntegrators() const
    { return tfnfi; }
 
-   /// Adds new Boundary Face Integrator.
-   void AddBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nlfi)
+   /// Adds new Time dependent Boundary Face Integrator.
+   void AddTimeDepBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nlfi)
    { tbfnfi.Append(nlfi); tbfnfi_marker.Append(NULL); }
 
    /** @brief Adds new Time dependent Boundary Face Integrator, restricted
-        to specific boundary attributes. */
-   void AddTimeDepBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nfi,
+       to specific boundary attributes. */
+   void AddTimeDepBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nlfi,
                                     Array<int> &bdr_marker)
-   { tbfnfi.Append(nfi); tbfnfi_marker.Append(&bdr_marker); }
+   { tbfnfi.Append(nlfi); tbfnfi_marker.Append(&bdr_marker); }
 
    /** @brief Access all boundary face integrators added with
-       AddBdrFaceIntegrator(). */
+       AddTimeDepBdrFaceIntegrator(). */
    const Array<TimeDepNonlinearFormIntegrator*> &GetTimeDepBdrFaceIntegrators()
    const { return tbfnfi; }
 
-   /// Compute the energy corresponding to the state @a x.
-   /** In general, @a x may have non-homogeneous essential boundary values.
-
-       The state @a x must be a "GridFunction size" vector, i.e. its size must
+   /** @brief Compute the energy corresponding to the rate @a dx, evaluated
+       at the state x0 + dt*dx. */
+   /** The rate @a dx must be a "GridFunction size" vector, i.e. its size must
        be fes->GetVSize(). */
-   real_t GetGridFunctionEnergy(const Vector &x) const;
+   real_t GetGridFunctionEnergy(const Vector &dx) const;
 
    /** @brief Compute the energy corresponding to the true-dof rate @a dx,
        evaluated at the state x0 + dt*dx. */
