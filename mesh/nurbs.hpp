@@ -1001,8 +1001,8 @@ public:
    /// Copy assignment not supported.
    NURBSExtension& operator=(const NURBSExtension&) = delete;
 
-   /// Generate connections between boundaries, such as periodic BCs.
-   /** @brief Connect the periodic boundaries @a master[i] <-> @a slave[i]
+   /** @brief Generate connections between boundaries, such as periodic BCs:
+       connect the periodic boundaries @a master[i] <-> @a slave[i]
        (boundary attributes).
 
        With @a smooth = false (default), only the boundary control points are
