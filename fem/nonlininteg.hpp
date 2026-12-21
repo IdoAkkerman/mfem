@@ -166,7 +166,7 @@ public:
 class TimeDepNonlinearFormIntegrator : public Integrator
 {
 protected:
-   real_t dt;
+   real_t dt = 0.0;
 
 public:
 
@@ -266,7 +266,7 @@ public:
 class BlockTimeDepNonlinearFormIntegrator
 {
 protected:
-   real_t dt;
+   real_t dt = 0.0;
 
 public:
    /// Compute the local energy
@@ -502,7 +502,7 @@ class VectorConvectionNLFIntegrator : public NonlinearFormIntegrator
 {
 private:
    Coefficient *Q{};
-   DenseMatrix dshape, dshapex, EF, gradEF, ELV, elmat_comp, elmat_mass;
+   DenseMatrix dshape, dshapex, EF, gradEF, ELV, elmat_comp;
    Vector shape;
    // PA extension
    int dim, ne, nq, d1d, q1d;
@@ -752,7 +752,6 @@ private:
    Coefficient *mass = nullptr;
    VectorCoefficient *conv = nullptr;
    Coefficient *diff = nullptr;
-   //   MatrixCoefficient *diff_mat = nullptr;
    Coefficient *react = nullptr;
    Coefficient *force = nullptr;
 
@@ -780,26 +779,6 @@ public:
                            KappaMatFunc_t*kappa)
       : mass(mass_), conv(conv_),  diff(diff_), react(react_), force(force_),
         tau_fun(tau), kappa_mat_fun(kappa) { };
-
-   StabilizedCDRIntegrator(Coefficient *mass_,
-                           VectorCoefficient *conv_,
-                           MatrixCoefficient *diff_mat_,
-                           Coefficient *react_ = nullptr,
-                           Coefficient *force_ = nullptr,
-                           TauFunc_t *tau = nullptr,
-                           KappaFunc_t *kappa = nullptr)
-      : mass(mass_), conv(conv_), react(react_),
-        force(force_), tau_fun(tau), kappa_fun(kappa) { };
-
-   StabilizedCDRIntegrator(Coefficient *mass_,
-                           VectorCoefficient *conv_,
-                           MatrixCoefficient *diff_mat_,
-                           Coefficient *react_,
-                           Coefficient *force_,
-                           TauFunc_t *tau,
-                           KappaMatFunc_t *kappa)
-      : mass(mass_), conv(conv_), react(react_),
-        force(force_), tau_fun(tau), kappa_mat_fun(kappa) { };
 
    StabilizedCDRIntegrator() = default;
 

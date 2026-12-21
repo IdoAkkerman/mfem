@@ -1683,14 +1683,14 @@ void TimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
 
 real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
 {
+   add(x0,dt,dx,x);   // x = x0 + dt*dx
+
    if (ext)
    {
       MFEM_VERIFY(!fnfi.Size(), "Interior faces terms not yet implemented!");
       MFEM_VERIFY(!bfnfi.Size(), "Boundary face terms not yet implemented!");
       return ext->GetGridFunctionEnergy(x);
    }
-
-   add(x0,dt,dx,x);   // x = x0 + dt*dx
 
    Array<int> vdofs;
    Vector el_x, el_dx;
@@ -1734,6 +1734,7 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
          x.GetSubVector(vdofs, el_x);
          dx.GetSubVector(vdofs, el_dx);
          doftrans.InvTransformPrimal(el_x);
+         doftrans.InvTransformPrimal(el_dx);
          for (int k = 0; k < tdnfi.Size(); k++)
          {
             if (tdnfi_marker[k] &&
@@ -1757,7 +1758,7 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
             bdr_attr_marker = 1;
             break;
          }
-         Array<int> &bdr_marker = *bnfi_marker[k];
+         Array<int> &bdr_marker = *tbnfi_marker[k];
          MFEM_ASSERT(bdr_marker.Size() == bdr_attr_marker.Size(),
                      "invalid boundary marker for boundary integrator #"
                      << k << ", counting from zero");
@@ -1779,6 +1780,7 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
          x.GetSubVector(vdofs, el_x);
          dx.GetSubVector(vdofs, el_dx);
          doftrans.InvTransformPrimal(el_x);
+         doftrans.InvTransformPrimal(el_dx);
          for (int k = 0; k < tbnfi.Size(); k++)
          {
             if (tbnfi_marker[k] &&
@@ -1789,12 +1791,12 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
       }
    }
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from interior face terms");
    }
 
-   if (bfnfi.Size())
+   if (tbfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from boundary face terms");
    }

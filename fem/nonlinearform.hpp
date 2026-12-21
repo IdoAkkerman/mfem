@@ -442,7 +442,7 @@ protected:
    Array<Array<int>*>              tbfnfi_marker; // not owned
 
    Vector x0;
-   real_t dt, t;
+   real_t dt = 0.0, t = 0.0;
 
    mutable Vector x;
 
@@ -524,6 +524,11 @@ public:
        be fes->GetVSize(). */
    real_t GetGridFunctionEnergy(const Vector &x) const;
 
+   /** @brief Compute the energy corresponding to the true-dof rate @a dx,
+       evaluated at the state x0 + dt*dx. */
+   real_t GetEnergy(const Vector &dx) const override
+   { return GetGridFunctionEnergy(Prolongate(dx)); }
+
    /// Evaluate the action of the TimeDepNonlinearForm.
    /** The input essential dofs in @a x will, generally, be non-zero. However,
        the output essential dofs in @a y will always be set to zero.
@@ -595,7 +600,7 @@ protected:
    const BlockVector &ProlongateRate(const BlockVector &bdx) const;
 
    Vector x0;
-   real_t dt, t;
+   real_t dt = 0.0, t = 0.0;
 
    mutable Vector x;
 

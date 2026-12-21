@@ -1161,6 +1161,7 @@ void ConvectiveVectorConvectionNLFIntegrator::AssembleElementGrad(
    dshapex.SetSize(nd, dim);
    elmat.SetSize(nd * dim);
    elmat_comp.SetSize(nd);
+   elmat_comp = 0.0;
    gradEF.SetSize(dim);
 
    EF.UseExternalData(elfun.GetData(), nd, dim);
@@ -1210,6 +1211,7 @@ void SkewSymmetricVectorConvectionNLFIntegrator::AssembleElementGrad(
    dshapex.SetSize(nd, dim);
    elmat.SetSize(nd * dim);
    elmat_comp.SetSize(nd);
+   elmat_comp = 0.0;
    gradEF.SetSize(dim);
 
    DenseMatrix elmat_comp_T(nd);
@@ -1293,9 +1295,9 @@ void StabilizedCDRIntegrator::AssembleElementVector(
 
       m = mass->Eval(T, ip);
       conv->Eval(a, T, ip);
-      mu = diff->Eval(T, ip);
-      r = react->Eval(T, ip);
-      f = force->Eval(T, ip);
+      mu = diff ? diff->Eval(T, ip) : 0.0;
+      r = react ? react->Eval(T, ip) : 0.0;
+      f = force ? force->Eval(T, ip) : 0.0;
 
       // Evaluate shape functions and related interpolated values
       el.CalcShape(ip, shape);
@@ -1382,9 +1384,9 @@ void StabilizedCDRIntegrator::AssembleElementGrad(
 
       m = mass->Eval(T, ip);
       conv->Eval(a, T, ip);
-      mu = diff->Eval(T, ip);
-      r = react->Eval(T, ip);
-      f = force->Eval(T, ip);
+      mu = diff ? diff->Eval(T, ip) : 0.0;
+      r = react ? react->Eval(T, ip) : 0.0;
+      f = force ? force->Eval(T, ip) : 0.0;
 
       // Evaluate shape functions and related interpolated values
       el.CalcShape(ip, shape);
@@ -1411,8 +1413,8 @@ void StabilizedCDRIntegrator::AssembleElementGrad(
          dshape.AddMult_a((*tau_fun)(T, dt, a, dudt, dudx, res), a, test);
       }
 
-      // Derivative of trail space -- acceleration and convection
-      trail = shape;
+      // Derivative of trail space -- acceleration, convection and reaction
+      trail.Set(m + dt*r, shape);
       dshape.AddMult_a(dt, a, trail);
 
       // Add Galerkin and stabilization terms

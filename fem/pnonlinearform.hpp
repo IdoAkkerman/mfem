@@ -336,6 +336,10 @@ public:
 
    BlockOperator &GetGradient(const Vector &x) const override;
 
+   /** @brief Compute the global boundary fluxes at the true-dof rate @a dx,
+       see BlockTimeDepNonlinearForm::ConservativeFlux(). */
+   void ConservativeFlux(const Vector &dx, DenseMatrix &flux) override;
+
    /** @brief Set the operator type id for the blocks of the parallel gradient
        matrix/operator. The default type is Operator::Hypre_ParCSR. */
    void SetGradientType(Operator::Type tid);

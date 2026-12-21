@@ -806,7 +806,7 @@ real_t ParTimeDepNonlinearForm::GetParGridFunctionEnergy(const Vector &x) const
 
    loc_energy = GetGridFunctionEnergy(x);
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from shared faces");
    }
@@ -907,6 +907,9 @@ void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &px,
    pgf_x.ExchangeFaceNbrData();
    pgf_dx.ExchangeFaceNbrData();
 
+   // Columns of the face-neighbor dofs are offset by the local vsize, see
+   // ParTimeDepNonlinearForm::GetGradient().
+   const int lvsize = pfes->GetVSize();
    int nfaces = pmesh->GetNSharedFaces();
    for (int i = 0; i < nfaces; i++)
    {
@@ -929,11 +932,11 @@ void ParTimeDepNonlinearForm::GradientSharedFaces(const Vector &px,
       {
          if (vdofs2[j] >= 0)
          {
-            vdofs2[j] += height;
+            vdofs2[j] += lvsize;
          }
          else
          {
-            vdofs2[j] -= height;
+            vdofs2[j] -= lvsize;
          }
       }
       vdofs_all.Append(vdofs2);
@@ -1303,6 +1306,17 @@ const BlockOperator & ParBlockTimeDepNonlinearForm::GetLocalGradient(
       }
    }
    return *BlockGrad;
+}
+
+void ParBlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
+                                                    DenseMatrix &flux)
+{
+   BlockTimeDepNonlinearForm::ConservativeFlux(dx, flux);
+
+   // Each rank sums only the essential true dofs it owns.
+   MPI_Allreduce(MPI_IN_PLACE, flux.GetData(), flux.Height()*flux.Width(),
+                 MPITypeMap<real_t>::mpi_type, MPI_SUM,
+                 ParFESpace(0)->GetComm());
 }
 
 // Set the operator type id for the parallel gradient matrix/operator.

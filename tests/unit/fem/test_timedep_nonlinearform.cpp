@@ -44,6 +44,23 @@ class RateNonlinearIntegrator : public TimeDepNonlinearFormIntegrator
    }
 
 public:
+   /// Energy (u + 2 k, 1), linear but distinct in the state and the rate.
+   real_t GetElementEnergy(const FiniteElement &el, ElementTransformation &Tr,
+                           const Vector &elfun, const Vector &elrate) override
+   {
+      shape.SetSize(el.GetDof());
+      real_t energy = 0.0;
+      const IntegrationRule &ir = GetRule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         el.CalcPhysShape(Tr, shape);
+         energy += ip.weight*Tr.Weight()*(shape*elfun + 2.0*(shape*elrate));
+      }
+      return energy;
+   }
+
    void AssembleElementVector(const FiniteElement &el,
                               ElementTransformation &Tr,
                               const Vector &elfun, const Vector &elrate,
@@ -658,6 +675,46 @@ void CheckBlockEnergy(Array<FesT *> &fes)
    REQUIRE(form.GetEnergy(k) == MFEM_Approx(u + 2.0*ku + 3.0*v + 4.0*kv));
 }
 
+/** Energy of RateNonlinearIntegrator for a constant state and rate on the
+    unit square: u + 2 k, with u = c + dt k. GetEnergy is global in
+    parallel. */
+template <typename FormT, typename FesT>
+void CheckEnergy(FesT &fes)
+{
+   FormT form(&fes);
+   form.AddTimeDepDomainIntegrator(new RateNonlinearIntegrator);
+
+   const real_t c = 0.3, k0 = -0.7;
+   Vector x0(fes.GetTrueVSize()), k(fes.GetTrueVSize());
+   x0 = c;
+   k = k0;
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(x0);
+   REQUIRE(form.GetEnergy(k) == MFEM_Approx(c + dt*k0 + 2.0*k0));
+}
+
+/** Gradient error of StabilizedCDRIntegrator without stabilization, with
+    non-unit mass and nonzero reaction, diffusion and force. */
+real_t CDRGradientError(FiniteElementSpace &fes)
+{
+   ConstantCoefficient mass(2.0), diff(0.1), react(0.7), force(1.0);
+   Vector a({1.0, 0.5});
+   VectorConstantCoefficient conv(a);
+
+   TimeDepNonlinearForm form(&fes);
+   form.AddTimeDepDomainIntegrator(
+      new StabilizedCDRIntegrator(&mass, &conv, &diff, &react, &force));
+
+   const int n = fes.GetTrueVSize();
+   form.SetTimeAndStep(0.0, dt);
+   form.SetInitialSolution(RandomVector(n, 1));
+   Vector k = RandomVector(n, 2), v = RandomVector(n, 3), Jv, fd;
+
+   GradientAndFD(form, k, v, Jv, fd);
+   Jv -= fd;
+   return Jv.Norml2()/fd.Norml2();
+}
+
 real_t FaceX0(const Vector &p) { return 0.5*sin(3.0*p(0)) + 0.3*cos(2.0*p(1)); }
 real_t FaceK(const Vector &p) { return 0.4*cos(2.0*p(0) + p(1)) - 0.2; }
 real_t FaceV(const Vector &p) { return sin(p(0) - 2.0*p(1)); }
@@ -867,6 +924,22 @@ TEST_CASE("TimeDepNonlinearForm boundary faces", "[TimeDepNLForm]")
       Array<FiniteElementSpace *> spaces({&fes, &fes_v});
       CheckBlockBdr<BlockTimeDepNonlinearForm>(spaces, sum);
    }
+}
+
+TEST_CASE("TimeDepNonlinearForm energy", "[TimeDepNLForm]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+   H1_FECollection fec(2, 2);
+   FiniteElementSpace fes(&mesh, &fec);
+   CheckEnergy<TimeDepNonlinearForm>(fes);
+}
+
+TEST_CASE("StabilizedCDRIntegrator gradient", "[TimeDepNLForm]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+   H1_FECollection fec(2, 2);
+   FiniteElementSpace fes(&mesh, &fec);
+   REQUIRE(CDRGradientError(fes) < 1e-6);
 }
 
 TEST_CASE("BlockTimeDepNonlinearForm energy", "[TimeDepNLForm]")
@@ -1081,6 +1154,16 @@ TEST_CASE("ParTimeDepNonlinearForm boundary faces",
    CheckBlockBdr<ParBlockTimeDepNonlinearForm>(spaces, ParSum);
 }
 
+TEST_CASE("ParTimeDepNonlinearForm energy", "[TimeDepNLForm][Parallel]")
+{
+   Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   mesh.Clear();
+   H1_FECollection fec(2, 2);
+   ParFiniteElementSpace pfes(&pmesh, &fec);
+   CheckEnergy<ParTimeDepNonlinearForm>(pfes);
+}
+
 TEST_CASE("ParBlockTimeDepNonlinearForm energy", "[TimeDepNLForm][Parallel]")
 {
    Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
@@ -1105,6 +1188,17 @@ TEST_CASE("ParTimeDepNonlinearForm shared faces", "[TimeDepNLForm][Parallel]")
    SECTION("Scalar")
    {
       L2_FECollection fec(1, 2);
+      FiniteElementSpace fes(&mesh, &fec);
+      ParFiniteElementSpace pfes(&pmesh, &fec);
+      FaceTermNorms<TimeDepNonlinearForm, GridFunction>(
+         fes, ser_norm, r_s, Jv_s, err_s);
+      FaceTermNorms<ParTimeDepNonlinearForm, ParGridFunction>(
+         pfes, par_norm, r_p, Jv_p, err_p);
+   }
+
+   SECTION("Scalar, H1")
+   {
+      H1_FECollection fec(1, 2);
       FiniteElementSpace fes(&mesh, &fec);
       ParFiniteElementSpace pfes(&pmesh, &fec);
       FaceTermNorms<TimeDepNonlinearForm, GridFunction>(
