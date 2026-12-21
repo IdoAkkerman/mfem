@@ -1026,6 +1026,27 @@ public:
                           bool smooth = false);
    /// Return true if the periodic connection is C^{p-1} (smooth).
    bool IsPeriodicSmooth() const { return periodic_smooth; }
+
+   /** @brief Transfer a scalar field exactly from the space of @a coarse to
+       the space of this extension, by knot insertion.
+
+       Both extensions must have the same patch topology and orders, the
+       knots of @a coarse must be a subset of the knots of this extension
+       (nested spaces, e.g. this extension is built on a refined copy of the
+       coarse mesh), and each patch direction must be periodic (unclamped, see
+       ConnectBoundaries() with smooth = true) in both or in neither. For a
+       periodic direction the N periodic coefficients are unwrapped to the
+       periodic B-spline sequence, the new knots (and their periodic images)
+       are inserted, and the result is wrapped again.
+
+       @a xc holds the coefficients for all (global) DOFs of @a coarse, size
+       coarse.GetNTotalDof(); @a coarse must not be distributed. @a xf is set
+       for the active (local) DOFs of this extension, size GetNDof(). So this
+       extension may be the ParNURBSExtension of a ParFiniteElementSpace, and
+       @a xf its local (ParGridFunction) DOF vector. For a vector field call
+       this per component. */
+   void KnotInsertionTransfer(const NURBSExtension &coarse, const Vector &xc,
+                              Vector &xf) const;
    const Array<int> &GetMaster() const { return master; }
    Array<int> &GetMaster()  { return master; }
    const Array<int> &GetSlave() const { return slave; }

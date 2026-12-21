@@ -21,6 +21,7 @@
 #include <fstream>
 #include <algorithm>
 #include <unordered_map>
+#include <vector>
 #if defined(_MSC_VER) && (_MSC_VER < 1800)
 #include <float.h>
 #define copysign _copysign
@@ -3708,6 +3709,238 @@ void NURBSExtension::ConnectBoundariesSmooth()
    }
 
    for (int i = 0; i < NumOfDofs; i++) { d_to_d[i] = find(i); }
+}
+
+namespace
+{
+
+// Insert the knot u into the knot vector t (order p) with control
+// coefficients P (one Vector per control point), using Boehm's algorithm.
+void BoehmInsertKnot(int p, std::vector<real_t> &t, std::vector<Vector> &P,
+                     real_t u)
+{
+   const int n = (int) P.size();
+   int k = -1;
+   for (int i = p; i < n; i++)
+   {
+      if (t[i] <= u && u < t[i+1]) { k = i; break; }
+   }
+   MFEM_VERIFY(k >= p, "BoehmInsertKnot: knot " << u << " outside the "
+               "valid range of the knot vector.");
+   std::vector<Vector> Q(n + 1);
+   for (int i = 0; i <= k - p; i++) { Q[i] = P[i]; }
+   for (int i = k - p + 1; i <= k; i++)
+   {
+      const real_t a = (u - t[i])/(t[i+p] - t[i]);
+      Q[i] = P[i];
+      Q[i] *= a;
+      Q[i].Add(1.0 - a, P[i-1]);
+   }
+   for (int i = k + 1; i <= n; i++) { Q[i] = P[i-1]; }
+   t.insert(t.begin() + k + 1, u);
+   P.swap(Q);
+}
+
+// Knots in 'fine' (one period [lo, hi) if 'periodic', otherwise the interior
+// (lo, hi)) that are not in 'coarse', counting multiplicity.
+std::vector<real_t> KnotDifference(const KnotVector &kc, const KnotVector &kf,
+                                   bool periodic, real_t tol)
+{
+   auto interior = [&](const KnotVector &kv)
+   {
+      const int p = kv.GetOrder(), n = kv.GetNCP();
+      std::vector<real_t> v;
+      // periodic: knots p .. n-1 cover [lo, hi); clamped: p+1 .. n-1
+      for (int i = periodic ? p : p + 1; i < n; i++) { v.push_back(kv[i]); }
+      return v;
+   };
+   const std::vector<real_t> c = interior(kc), f = interior(kf);
+   std::vector<real_t> diff;
+   size_t i = 0;
+   for (size_t j = 0; j < f.size(); j++)
+   {
+      if (i < c.size() && std::abs(c[i] - f[j]) <= tol) { i++; }
+      else { diff.push_back(f[j]); }
+   }
+   MFEM_VERIFY(i == c.size(), "KnotInsertionTransfer: the coarse knots are "
+               "not a subset of the fine knots.");
+   return diff;
+}
+
+// Matrix T with fine coefficients = T * coarse coefficients, for one
+// direction. For a periodic direction the columns are the N periodic
+// coefficients (control points 0..N-1, control point j is identified with
+// N+j) and the rows are all NCP fine control points.
+void KnotInsertionMatrix(const KnotVector &kc, const KnotVector &kf,
+                         DenseMatrix &T)
+{
+   const int p = kc.GetOrder();
+   MFEM_VERIFY(kf.GetOrder() == p, "KnotInsertionTransfer: orders differ.");
+   MFEM_VERIFY(kc.IsPeriodic() == kf.IsPeriodic(), "KnotInsertionTransfer: "
+               "a direction is periodic in only one of the two spaces.");
+   const bool periodic = kc.IsPeriodic();
+   const real_t a = kc[p], b = kc[kc.GetNCP()];
+   const real_t L = b - a, tol = 1e-12*L;
+   MFEM_VERIFY(std::abs(kf[p] - a) <= tol &&
+               std::abs(kf[kf.GetNCP()] - b) <= tol,
+               "KnotInsertionTransfer: knot vectors with different ranges.");
+   const std::vector<real_t> diff = KnotDifference(kc, kf, periodic, tol);
+
+   std::vector<real_t> t;
+   std::vector<Vector> P;
+   int nc, offset;
+   if (!periodic)
+   {
+      nc = kc.GetNCP();
+      for (int i = 0; i < kc.Size(); i++) { t.push_back(kc[i]); }
+      P.resize(nc);
+      for (int i = 0; i < nc; i++) { P[i].SetSize(nc); P[i] = 0.0; P[i](i) = 1.0; }
+      for (real_t u : diff) { BoehmInsertKnot(p, t, P, u); }
+      offset = 0;
+   }
+   else
+   {
+      // Unwrap: the periodic knot sequence t_i, i in Z, with t_{i+N} = t_i + L
+      // and t_i = kc[i] for 0 <= i < NCP+p+1, on the window i = p-2N .. p+3N.
+      nc = kc.GetNCP() - p; // N
+      const int N = nc, i0 = p - 2*N, i1 = p + 3*N;
+      auto knot = [&](int i)
+      {
+         const int q = (i - p >= 0) ? (i - p)/N : -((p - i + N - 1)/N);
+         const int r = i - p - q*N;
+         return kc[p + r] + q*L;
+      };
+      for (int i = i0; i <= i1; i++) { t.push_back(knot(i)); }
+      const int nw = (int) t.size() - p - 1;
+      P.resize(nw);
+      for (int w = 0; w < nw; w++)
+      {
+         const int cls = (((i0 + w) % N) + N) % N;
+         P[w].SetSize(N);
+         P[w] = 0.0;
+         P[w](cls) = 1.0;
+      }
+      // Insert the new knots and their images in [a-L, b+L), which are at
+      // least N > p spans away from the ends of the window.
+      for (int q = -1; q <= 1; q++)
+      {
+         for (real_t u : diff) { BoehmInsertKnot(p, t, P, u + q*L); }
+      }
+      // Wrap: fine control point j corresponds to the window knot index of
+      // the (single) knot a, plus j - p.
+      int wa = -1;
+      for (int w = 0; w < (int) t.size(); w++)
+      {
+         if (std::abs(t[w] - a) <= tol)
+         {
+            MFEM_VERIFY(wa < 0, "KnotInsertionTransfer: repeated knot at the "
+                        "periodic seam.");
+            wa = w;
+         }
+      }
+      offset = wa - p;
+   }
+
+   const int nf = kf.GetNCP();
+   for (int i = 0; i < kf.Size(); i++)
+   {
+      MFEM_VERIFY(offset + i >= 0 && offset + i < (int) t.size() &&
+                  std::abs(t[offset + i] - kf[i]) <= tol,
+                  "KnotInsertionTransfer: refined knots do not match the "
+                  "fine knot vector.");
+   }
+   T.SetSize(nf, nc);
+   for (int j = 0; j < nf; j++)
+   {
+      for (int i = 0; i < nc; i++) { T(j, i) = P[offset + j](i); }
+   }
+}
+
+} // anonymous namespace
+
+void NURBSExtension::KnotInsertionTransfer(const NURBSExtension &coarse,
+                                           const Vector &xc, Vector &xf) const
+{
+   const int dim = Dimension();
+   MFEM_VERIFY(coarse.Dimension() == dim && coarse.GetNP() == GetNP(),
+               "KnotInsertionTransfer: different patch topologies.");
+   MFEM_VERIFY(xc.Size() == coarse.GetNTotalDof(),
+               "KnotInsertionTransfer: invalid size of the coarse vector.");
+   MFEM_VERIFY(coarse.GetNDof() == coarse.GetNTotalDof(),
+               "KnotInsertionTransfer: the coarse extension must not be "
+               "distributed.");
+   xf.SetSize(GetNDof());
+
+   NURBSPatchMap p2gc(&coarse), p2gf(this);
+   const KnotVector *kvc[3], *kvf[3];
+   DenseMatrix T[3];
+
+   for (int p = 0; p < GetNP(); p++)
+   {
+      p2gc.SetPatchDofMap(p, kvc);
+      p2gf.SetPatchDofMap(p, kvf);
+      int nc[3] = {1, 1, 1}, nf[3] = {1, 1, 1};
+      for (int d = 0; d < dim; d++)
+      {
+         KnotInsertionMatrix(*kvc[d], *kvf[d], T[d]);
+         nf[d] = T[d].Height();
+         nc[d] = T[d].Width();
+      }
+      for (int d = dim; d < 3; d++) { T[d].SetSize(1); T[d] = 1.0; }
+
+      auto gdof = [dim](const NURBSPatchMap &m, int i, int j, int k)
+      {
+         return (dim == 1) ? m(i) : ((dim == 2) ? m(i,j) : m(i,j,k));
+      };
+
+      // Coarse coefficients, then apply T[0], T[1], T[2] (sum factorization)
+      Vector A(nc[0]*nc[1]*nc[2]);
+      for (int k = 0; k < nc[2]; k++)
+         for (int j = 0; j < nc[1]; j++)
+            for (int i = 0; i < nc[0]; i++)
+            {
+               A(i + nc[0]*(j + nc[1]*k)) =
+                  xc(coarse.DofMap(gdof(p2gc, i, j, k)));
+            }
+      Vector B(nf[0]*nc[1]*nc[2]);
+      B = 0.0;
+      for (int k = 0; k < nc[2]; k++)
+         for (int j = 0; j < nc[1]; j++)
+            for (int i = 0; i < nc[0]; i++)
+            {
+               const real_t v = A(i + nc[0]*(j + nc[1]*k));
+               if (v == 0.0) { continue; }
+               for (int ii = 0; ii < nf[0]; ii++)
+               {
+                  B(ii + nf[0]*(j + nc[1]*k)) += T[0](ii, i)*v;
+               }
+            }
+      Vector C(nf[0]*nf[1]*nc[2]);
+      C = 0.0;
+      for (int k = 0; k < nc[2]; k++)
+         for (int j = 0; j < nc[1]; j++)
+            for (int jj = 0; jj < nf[1]; jj++)
+            {
+               const real_t t = T[1](jj, j);
+               if (t == 0.0) { continue; }
+               for (int ii = 0; ii < nf[0]; ii++)
+               {
+                  C(ii + nf[0]*(jj + nf[1]*k)) += t*B(ii + nf[0]*(j + nc[1]*k));
+               }
+            }
+      for (int kk = 0; kk < nf[2]; kk++)
+         for (int jj = 0; jj < nf[1]; jj++)
+            for (int ii = 0; ii < nf[0]; ii++)
+            {
+               real_t v = 0.0;
+               for (int k = 0; k < nc[2]; k++)
+               {
+                  v += T[2](kk, k)*C(ii + nf[0]*(jj + nf[1]*k));
+               }
+               const int g = DofMap(gdof(p2gf, ii, jj, kk));
+               if (activeDof[g] > 0) { xf(activeDof[g] - 1) = v; }
+            }
+   }
 }
 
 void NURBSExtension::GenerateActiveVertices()

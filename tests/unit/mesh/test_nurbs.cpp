@@ -1211,6 +1211,85 @@ TEST_CASE("NURBS periodic H2 convergence", "[NURBS][NURBSPeriodic]")
    REQUIRE(rH2 > (p - 1) - 0.2);
 }
 
+TEST_CASE("NURBS periodic field transfer", "[NURBS][NURBSPeriodic]")
+{
+   using namespace nurbs_periodic;
+   const int dim = GENERATE(1, 2, 3);
+   const int p = GENERATE(2, 3);
+   const bool permuted = GENERATE(false, true);
+   const bool all_periodic = GENERATE(true, false);
+   const int rf = GENERATE(2, 3);
+   if (dim == 1 && !all_periodic) { return; }
+   const int N = (dim == 3) ? 4 : 5;
+   CAPTURE(dim, p, permuted, all_periodic, rf);
+
+   Array<int> master, slave;
+   if (all_periodic) { AllPeriodic(dim, master, slave); }
+   else
+   {
+      master.SetSize(1);
+      slave.SetSize(1);
+      master[0] = (dim == 2) ? 3 : 1;
+      slave[0] = (dim == 2) ? 4 : 2;
+   }
+
+   // Coarse mesh with non-uniform knots, fine mesh refined from it
+   std::unique_ptr<Mesh> cmesh(MakeMesh(dim, N, permuted, true));
+   Mesh fmesh(*cmesh);
+   fmesh.NURBSUniformRefinement(rf);
+   REQUIRE(fmesh.GetNE() == cmesh->GetNE()*std::pow(rf, dim));
+
+   // Note: one FE collection per space, NURBS elements cache knot vectors.
+   NURBSFECollection cfec(p), ffec(p);
+   NURBSExtension *cext = new NURBSExtension(cmesh->NURBSExt(), p);
+   cext->ConnectBoundaries(master, slave, true);
+   FiniteElementSpace cfes(cmesh.get(), cext, &cfec);
+   NURBSExtension *fext = new NURBSExtension(fmesh.NURBSExt(), p);
+   fext->ConnectBoundaries(master, slave, true);
+   FiniteElementSpace ffes(&fmesh, fext, &ffec);
+
+   GridFunction xc(&cfes), xf(&ffes);
+   xc.Randomize(5);
+   fext->KnotInsertionTransfer(*cext, xc, xf);
+
+   // Compare at random points of each fine element
+   std::mt19937 gen(11);
+   std::uniform_real_distribution<real_t> uni(0.0, 1.0);
+   const int npts = 3*ffes.GetNE();
+   DenseMatrix pts(dim, npts);
+   Vector fvals(npts), x;
+   for (int e = 0, n = 0; e < ffes.GetNE(); e++)
+   {
+      for (int q = 0; q < 3; q++, n++)
+      {
+         IntegrationPoint ip;
+         ip.Set3(uni(gen), uni(gen), uni(gen));
+         fmesh.GetElementTransformation(e)->Transform(ip, x);
+         pts.SetCol(n, x);
+         fvals(n) = xf.GetValue(e, ip);
+      }
+   }
+   Array<int> elem_ids;
+   Array<IntegrationPoint> ips;
+   cmesh->FindPoints(pts, elem_ids, ips, false);
+   real_t err = 0.0, scale = 0.0;
+   for (int n = 0; n < npts; n++)
+   {
+      REQUIRE(elem_ids[n] >= 0);
+      const real_t vc = xc.GetValue(elem_ids[n], ips[n]);
+      err = std::max(err, std::abs(vc - fvals(n)));
+      scale = std::max(scale, std::abs(vc));
+   }
+   REQUIRE(scale > 0.1);
+   REQUIRE(err < 1e-12*scale);
+
+   // C^{p-1} smoothness is preserved
+   for (int n = 0; n < p; n++)
+   {
+      REQUIRE(SeamMismatch(ffes, xf, n) < 1e-11);
+   }
+}
+
 #ifdef MFEM_USE_EXCEPTIONS
 TEST_CASE("NURBS periodic guards", "[NURBS][NURBSPeriodic]")
 {
@@ -1282,12 +1361,13 @@ TEST_CASE("NURBS periodic parallel", "[Parallel][NURBSPeriodic]")
       return r + x(0)*x(0); // not periodic: fine for both problems
    });
 
-   // Serial reference
+   // Serial reference. One FE collection per space, NURBS elements cache
+   // knot vectors.
    std::unique_ptr<Mesh> smesh(MakeMesh(dim, N, permuted, true));
-   NURBSFECollection fec(p);
+   NURBSFECollection sfec(p), pfec(p);
    NURBSExtension *sext = new NURBSExtension(smesh->NURBSExt(), p);
    sext->ConnectBoundaries(master, slave, smooth);
-   FiniteElementSpace sfes(smesh.get(), sext, &fec);
+   FiniteElementSpace sfes(smesh.get(), sext, &sfec);
 
    // Parallel: 'strips' partitions the mesh into slabs normal to x, so that
    // the first and last elements in x live on the first and last rank.
@@ -1307,7 +1387,7 @@ TEST_CASE("NURBS periodic parallel", "[Parallel][NURBSPeriodic]")
    ParMesh pmesh(MPI_COMM_WORLD, *mesh, part);
    NURBSExtension *pext = new NURBSExtension(pmesh.NURBSExt(), p);
    pext->ConnectBoundaries(master, slave, smooth);
-   ParFiniteElementSpace pfes(&pmesh, pext, &fec);
+   ParFiniteElementSpace pfes(&pmesh, pext, &pfec);
 
    REQUIRE(pfes.GlobalTrueVSize() == sfes.GetTrueVSize());
    REQUIRE(sfes.GetTrueVSize() == std::pow(smooth ? N : N + p - 1, dim));
@@ -1402,5 +1482,102 @@ TEST_CASE("NURBS periodic parallel", "[Parallel][NURBSPeriodic]")
       REQUIRE(gmax[1] > 0.1);
       REQUIRE(gmax[0] < 1e-9*gmax[1]);
    }
+}
+
+TEST_CASE("NURBS periodic field transfer parallel",
+          "[Parallel][NURBSPeriodic]")
+{
+   using namespace nurbs_periodic;
+   const int dim = GENERATE(2, 3);
+   const int p = GENERATE(2, 3);
+   const int N = 4, rf = 2;
+   CAPTURE(dim, p);
+
+   int nranks;
+   MPI_Comm_size(MPI_COMM_WORLD, &nranks);
+   Array<int> master, slave;
+   AllPeriodic(dim, master, slave);
+   // One FE collection per space, NURBS elements cache knot vectors.
+   NURBSFECollection cfec(p), sfec(p), pfec(p);
+
+   // Coarse serial space with random coefficients (same on all ranks)
+   std::unique_ptr<Mesh> cmesh(MakeMesh(dim, N, true, true));
+   NURBSExtension *cext = new NURBSExtension(cmesh->NURBSExt(), p);
+   cext->ConnectBoundaries(master, slave, true);
+   FiniteElementSpace cfes(cmesh.get(), cext, &cfec);
+   GridFunction xc(&cfes);
+   xc.Randomize(5);
+
+   // Serial fine reference
+   std::unique_ptr<Mesh> fmesh(MakeMesh(dim, N, true, true));
+   fmesh->NURBSUniformRefinement(rf);
+   NURBSExtension *sext = new NURBSExtension(fmesh->NURBSExt(), p);
+   sext->ConnectBoundaries(master, slave, true);
+   FiniteElementSpace sfes(fmesh.get(), sext, &sfec);
+   GridFunction sx(&sfes);
+   sext->KnotInsertionTransfer(*cext, xc, sx);
+
+   // Parallel fine space, x-strips: the seam spans the first and last rank
+   std::unique_ptr<Mesh> fmesh2(MakeMesh(dim, N, true, true));
+   fmesh2->NURBSUniformRefinement(rf);
+   Array<int> part(fmesh2->GetNE());
+   Vector c;
+   for (int e = 0; e < fmesh2->GetNE(); e++)
+   {
+      fmesh2->GetElementCenter(e, c);
+      part[e] = std::min(nranks - 1, int(c(0)*nranks));
+   }
+   ParMesh pmesh(MPI_COMM_WORLD, *fmesh2, part.GetData());
+   NURBSExtension *pext = new NURBSExtension(pmesh.NURBSExt(), p);
+   pext->ConnectBoundaries(master, slave, true);
+   ParFiniteElementSpace pfes(&pmesh, pext, &pfec);
+   ParGridFunction px(&pfes);
+   pfes.GetNURBSext()->KnotInsertionTransfer(*cext, xc, px);
+
+   // Shared dofs are consistent across ranks: px == P R px
+   {
+      Vector tx(pfes.GetTrueVSize());
+      px.GetTrueDofs(tx);
+      ParGridFunction py(&pfes);
+      py.SetFromTrueDofs(tx);
+      py -= px;
+      real_t loc = py.Normlinf(), glob;
+      MPI_Allreduce(&loc, &glob, 1, MPITypeMap<real_t>::mpi_type, MPI_MAX,
+                    MPI_COMM_WORLD);
+      REQUIRE(glob < 1e-14);
+   }
+
+   // Compare with the serial transfer at element points
+   std::map<std::array<long,3>, int> c2e;
+   auto key = [](const Vector &cc)
+   {
+      std::array<long,3> k = {0, 0, 0};
+      for (int d = 0; d < cc.Size(); d++) { k[d] = std::lround(cc(d)*1e8); }
+      return k;
+   };
+   for (int e = 0; e < fmesh->GetNE(); e++)
+   {
+      fmesh->GetElementCenter(e, c);
+      c2e[key(c)] = e;
+   }
+   real_t maxdiff = 0.0;
+   for (int e = 0; e < pmesh.GetNE(); e++)
+   {
+      pmesh.GetElementCenter(e, c);
+      REQUIRE(c2e.count(key(c)) == 1);
+      const int se = c2e[key(c)];
+      const IntegrationRule &ir =
+         IntRules.Get(pmesh.GetElementGeometry(e), 3);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         maxdiff = std::max(maxdiff, std::abs(sx.GetValue(se, ip) -
+                                              px.GetValue(e, ip)));
+      }
+   }
+   real_t gmax;
+   MPI_Allreduce(&maxdiff, &gmax, 1, MPITypeMap<real_t>::mpi_type, MPI_MAX,
+                 MPI_COMM_WORLD);
+   REQUIRE(gmax < 1e-13);
 }
 #endif
