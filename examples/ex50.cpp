@@ -4,6 +4,7 @@
 //
 // Sample runs:
 //    ex50 -m ../data/periodic-square.mesh
+//    ex50 -m ../data/periodic-square.mesh -adt 1e-3 -tf 1
 //
 // Description: This examples solves the unsteady convection-diffusion-reaction
 //              using a stabilized formulation.
@@ -166,6 +167,13 @@ int main(int argc, char *argv[])
                   "Final time; start time is 0.");
    args.AddOption(&dt, "-dt", "--time-step",
                   "Time step.");
+   real_t adaptive_tol = 0.0;
+   args.AddOption(&adaptive_tol, "-adt", "--adaptive-dt",
+                  "If positive, use adaptive time stepping with this\n\t"
+                  "tolerance: generalized-alpha (rho_inf = 0.5) with a\n\t"
+                  "backward-Euler error estimate. Then -s is ignored and\n\t"
+                  "-dt is the initial time step. 0 (default) uses a fixed\n\t"
+                  "time step.");
 
    // Solver parameters
    real_t GMRES_RelTol = 1e-3;
@@ -221,7 +229,18 @@ int main(int argc, char *argv[])
 
    // 3. Define the ODE solver used for time integration. Several explicit
    //    Runge-Kutta methods are available.
-   unique_ptr<ODESolver> ode_solver = ODESolver::Select(ode_solver_type);
+   //    With -adt, use the adaptive generalized-alpha method instead.
+   unique_ptr<ODESolver> ode_solver;
+   AdaptiveGeneralizedAlphaSolver *adaptive_solver = nullptr;
+   if (adaptive_tol > 0.0)
+   {
+      adaptive_solver = new AdaptiveGeneralizedAlphaSolver(0.5, adaptive_tol);
+      ode_solver.reset(adaptive_solver);
+   }
+   else
+   {
+      ode_solver = ODESolver::Select(ode_solver_type);
+   }
 
    // 4. Refine the mesh to increase the resolution. In this example we do
    //    'ref_levels' of uniform refinement, where 'ref_levels' is a
@@ -373,12 +392,21 @@ int main(int argc, char *argv[])
    {
       real_t dt_real = min(dt, t_final - t);
       ode_solver->Step(u, t, dt_real);
+      // The adaptive solver returns the proposed next time step.
+      if (adaptive_solver) { dt = dt_real; }
       ti++;
       done = (t >= t_final - 1e-8*dt);
 
       if (done || ti % vis_steps == 0)
       {
-         cout << "time step: " << ti << ", time: " << t << endl;
+         cout << "time step: " << ti << ", time: " << t;
+         if (adaptive_solver)
+         {
+            cout << ", dt: " << adaptive_solver->GetLastStepSize()
+                 << ", rejected steps: "
+                 << adaptive_solver->GetNumRejectedSteps();
+         }
+         cout << endl;
 
          if (visualization)
          {

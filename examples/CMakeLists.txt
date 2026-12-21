@@ -155,6 +155,12 @@ if (MFEM_ENABLE_TESTING)
     endif()
   endforeach()
 
+  # Additional runs: adaptive time stepping in ex50 and ex51.
+  foreach(TEST_NAME ex50 ex51)
+    add_test(NAME ${TEST_NAME}_adt_ser
+      COMMAND ${TEST_NAME} -no-vis -adt 1e-3 -tf 1)
+  endforeach()
+
   # Add CUDA/HIP tests.
   set(DEVICE_EXAMPLES
       # serial examples with device support:
