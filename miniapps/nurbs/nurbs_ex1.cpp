@@ -11,6 +11,8 @@
 //               nurbs_ex1 -m ../../data/disc-nurbs.mesh -o -1
 //               nurbs_ex1 -m ../../data/pipe-nurbs.mesh -o -1
 //               nurbs_ex1 -m ../../data/beam-hex-nurbs.mesh -pm 1 -ps 2
+//               nurbs_ex1 -m meshes/square-nurbs.mesh -r 4 -o 3 -pm 1 -ps 2 -psm
+//               nurbs_ex1 -m meshes/cube-nurbs.mesh -r 3 -o 2 -pm 1 -ps 2 -psm
 //               nurbs_ex1 -m meshes/two-squares-nurbs.mesh -o 1 -rf meshes/two-squares.ref
 //               nurbs_ex1 -m meshes/two-squares-nurbs-rot.mesh -o 1 -rf meshes/two-squares.ref
 //               nurbs_ex1 -m meshes/two-squares-nurbs-autoedge.mesh -o 1 -rf meshes/two-squares.ref
@@ -173,6 +175,7 @@ int main(int argc, char *argv[])
    int ref_levels = -1;
    Array<int> master(0);
    Array<int> slave(0);
+   bool periodic_smooth = false;
    Array<int> neu(0);
    bool static_cond = false;
    bool visualization = 1;
@@ -200,6 +203,9 @@ int main(int argc, char *argv[])
                   "Master boundaries for periodic BCs");
    args.AddOption(&slave, "-ps", "--slave",
                   "Slave boundaries for periodic BCs");
+   args.AddOption(&periodic_smooth, "-psm", "--periodic-smooth", "-pc0",
+                  "--periodic-c0",
+                  "Use C^{p-1} (smooth) or C^0 periodic BCs.");
    args.AddOption(&neu, "-n", "--neu",
                   "Boundaries with Neumann BCs");
    args.AddOption(&homogenousBC, "-h", "--hom",
@@ -313,7 +319,7 @@ int main(int argc, char *argv[])
          slave.Load(in, psize);
          in.close();
       }
-      NURBSext->ConnectBoundaries(master,slave);
+      NURBSext->ConnectBoundaries(master,slave,periodic_smooth);
    }
    else if (order[0] == -1) // Isoparametric
    {

@@ -85,6 +85,8 @@ EX1_ARGS_16 := -m meshes/two-cubes-nurbs-rot.mesh -o 1 -r 3 -rf meshes/two-cubes
 EX1_ARGS_17 := -m meshes/two-cubes-nurbs-autoedge.mesh -o 1 -r 3 -rf meshes/two-cubes.ref
 EX1_ARGS_18 := -m meshes/cube-nurbs.mesh -pm "1" -ps "2" -rf meshes/cube.ref
 EX1_ARGS_19 := -m meshes/square-nurbs-distorted.mesh -o 2 -mo 3 -r 1 -no-ibp
+EX1_ARGS_20 := -m meshes/square-nurbs.mesh -r 4 -o 3 -pm "1" -ps "2" -psm
+EX1_ARGS_21 := -m meshes/cube-nurbs.mesh -r 3 -o 2 -pm "1" -ps "2" -psm
 
 
 nurbs_ex1-test-seq: nurbs_ex1
@@ -107,6 +109,8 @@ nurbs_ex1-test-seq: nurbs_ex1
 	@$(call mfem-test,$<,, NURBS miniapp,$(EX1_ARGS_17))
 	@$(call mfem-test,$<,, NURBS miniapp,$(EX1_ARGS_18))
 	@$(call mfem-test,$<,, NURBS miniapp,$(EX1_ARGS_19))
+	@$(call mfem-test,$<,, NURBS miniapp,$(EX1_ARGS_20))
+	@$(call mfem-test,$<,, NURBS miniapp,$(EX1_ARGS_21))
 
 EX1PATCH_ARGS_1 := -incdeg 3 -ref 1 -iro 8 -patcha
 EX1PATCH_ARGS_2 := -incdeg 3 -ref 1 -iro 8 -patcha -pa
@@ -194,6 +198,7 @@ EX1P_ARGS_3 := -m ../../data/ball-nurbs.mesh -o 2 --weak-bc -r 0
 EX1P_ARGS_4 := -m ../../data/square-disc-nurbs-patch.mesh -o 2 --weak-bc -r 0
 EX1P_ARGS_5 := -m ../../data/square-disc-nurbs-patch.mesh -o 2 --weak-bc -r 1
 EX1P_ARGS_6 := -m meshes/square-nurbs.mesh -r 4  -pm "1" -ps "2"
+EX1P_ARGS_7 := -m meshes/square-nurbs.mesh -r 4 -o 2 -pm "1" -ps "2" -psm
 
 nurbs_ex1p-test-par: nurbs_ex1p
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_1))
@@ -202,6 +207,7 @@ nurbs_ex1p-test-par: nurbs_ex1p
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_4))
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_5))
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_6))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_7))
 
 EX11P_ARGS_1 :=
 

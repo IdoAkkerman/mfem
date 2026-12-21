@@ -12,6 +12,7 @@
 //               mpirun -np 4 nurbs_ex1p -m ../../data/disc-nurbs.mesh -o -1
 //               mpirun -np 4 nurbs_ex1p -m ../../data/pipe-nurbs.mesh -o -1
 //               mpirun -np 4 nurbs_ex1p -m ../../data/ball-nurbs.mesh -o 2
+//               mpirun -np 4 nurbs_ex1p -m meshes/square-nurbs.mesh -r 4 -o 2 -pm 1 -ps 2 -psm
 //               mpirun -np 4 nurbs_ex1p -m ../../data/star-surf.mesh
 //               mpirun -np 4 nurbs_ex1p -m ../../data/square-disc-surf.mesh
 //               mpirun -np 4 nurbs_ex1p -m ../../data/inline-segment.mesh
@@ -156,6 +157,7 @@ int main(int argc, char *argv[])
    Array<int> master(0);
    int visport = 19916;
    Array<int> slave(0);
+   bool periodic_smooth = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_file, "-m", "--mesh",
@@ -166,6 +168,9 @@ int main(int argc, char *argv[])
                   "Master boundaries for periodic BCs");
    args.AddOption(&slave, "-ps", "--slave",
                   "Slave boundaries for periodic BCs");
+   args.AddOption(&periodic_smooth, "-psm", "--periodic-smooth", "-pc0",
+                  "--periodic-c0",
+                  "Use C^{p-1} (smooth) or C^0 periodic BCs.");
    args.AddOption(&order, "-o", "--order",
                   "Finite element order (polynomial degree) or -1 for"
                   " isoparametric space.");
@@ -290,7 +295,7 @@ int main(int argc, char *argv[])
             cout<<" - slave  : "; slave.Print();
          }
 
-         NURBSext->ConnectBoundaries(master,slave);
+         NURBSext->ConnectBoundaries(master,slave,periodic_smooth);
       }
    }
    else

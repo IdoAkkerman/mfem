@@ -101,6 +101,17 @@ if (MFEM_ENABLE_TESTING)
     COMMAND $<TARGET_FILE:nurbs_ex1> -no-vis
     -m ${PROJECT_SOURCE_DIR}/data/beam-hex-nurbs.mesh -pm 1 -ps 2)
 
+  # C^{p-1} (smooth) periodic spaces
+  add_test(NAME nurbs_ex1_per_smooth_2d_ser
+    COMMAND $<TARGET_FILE:nurbs_ex1> -no-vis
+    -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/square-nurbs.mesh
+    -r 4 -o 3 -pm 1 -ps 2 -psm)
+
+  add_test(NAME nurbs_ex1_per_smooth_3d_ser
+    COMMAND $<TARGET_FILE:nurbs_ex1> -no-vis
+    -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/cube-nurbs.mesh
+    -r 3 -o 2 -pm 1 -ps 2 -psm)
+
   add_test(NAME nurbs_ex1_lap_r0_ser
     COMMAND $<TARGET_FILE:nurbs_ex1> -no-vis
     -m ${PROJECT_SOURCE_DIR}/data/pipe-nurbs-2d.mesh -o 2 -no-ibp -r 0)
@@ -332,6 +343,13 @@ if (MFEM_USE_MPI)
       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex1p> -no-vis
       -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/square-nurbs.mesh
       -r 4  -pm "1" -ps "2"
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_ex1p_periodic_smooth_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex1p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/square-nurbs.mesh
+      -r 4 -o 2 -pm 1 -ps 2 -psm
       ${MPIEXEC_POSTFLAGS})
 
     add_test(NAME nurbs_ex1_weak_patch_format_np=4
