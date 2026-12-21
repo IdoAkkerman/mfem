@@ -618,6 +618,19 @@ public:
    virtual void CalcVHessian(const IntegrationPoint &ip,
                              DenseTensor &vhessian) const;
 
+   /** @brief Evaluate the second derivatives (Hessians) of all shape
+       functions of a *vector* finite element in physical space at the point
+       described by @a Trans. */
+   /** The layout of @a vhessian is as in CalcVHessian(), with physical
+       components and physical derivatives. For H_DIV elements this includes
+       all terms of the contravariant Piola map u = J v / det(J): the first,
+       second and third derivatives of the transformation (see
+       ElementTransformation::ThirdDerivative()) and the first and second
+       derivatives of det(J). The size (#dof x #dim x #dim (#dim+1)/2) must
+       be set in advance. Implemented for the NURBS H(div) elements. */
+   virtual void CalcPhysVHessian(ElementTransformation &Trans,
+                                 DenseTensor &vhessian) const;
+
    /** @brief Get the dofs associated with the given @a face.
        @a *dofs is set to an internal array of the local dofc on the
        face, while *ndofs is set to the number of dofs on that face.
@@ -981,6 +994,15 @@ protected:
        equal to the space dimension of @a Trans. */
    void CalcPhysDVShape_RT(ElementTransformation &Trans,
                            DenseTensor &dvshape) const;
+
+   /** @brief Physical Hessians of the contravariant Piola-mapped (H_DIV)
+       shape functions, including all geometric terms; see
+       FiniteElement::CalcPhysVHessian(). */
+   /** Uses CalcVShape(), CalcDVShape() and CalcVHessian() in reference space
+       and ElementTransformation::ThirdDerivative(). Requires #dim equal to
+       the space dimension of @a Trans. */
+   void CalcPhysVHessian_RT(ElementTransformation &Trans,
+                            DenseTensor &vhessian) const;
 
    void CalcVShape_ND(ElementTransformation &Trans,
                       DenseMatrix &shape) const;

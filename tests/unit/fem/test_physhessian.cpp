@@ -742,3 +742,165 @@ TEST_CASE("NURBS H(div) reference Hessians vs finite differences",
    CAPTURE(dim, order);
    CHECK(err < fd_tol);
 }
+
+/** Max relative errors of CalcPhysVHessian vs FD of CalcPhysDVShape and, on
+    affine meshes, vs the simple formula (1/det J) J_ia Jinv_bk Jinv_cl
+    d2v_a/dxi_b dxi_c. */
+static void CheckPhysVHessian(Mesh &mesh, const FiniteElementSpace &fes,
+                              bool affine, real_t &err_fd, real_t &err_simple,
+                              Vector &vals)
+{
+   const int dim = mesh.Dimension();
+   const int hsize = (dim*(dim+1))/2;
+   const int ne = std::min(mesh.GetNE(), 4);
+   err_fd = err_simple = 0.0;
+   std::vector<real_t> all;
+   for (int e = 0; e < ne; e++)
+   {
+      const FiniteElement *fe = fes.GetFE(e);
+      ElementTransformation *T = mesh.GetElementTransformation(e);
+      const int dof = fe->GetDof();
+      DenseTensor vh(dof, dim, hsize), vh_ref(dof, dim, hsize);
+      DenseMatrix df;
+      for (int p = 0; p < 3; p++)
+      {
+         const IntegrationPoint ip = TestPoint(p);
+         T->SetIntPoint(&ip);
+         fe->CalcPhysVHessian(*T, vh);
+         for (int i = 0; i < vh.TotalSize(); i++)
+         { all.push_back(vh.Data()[i]); }
+
+         PhysFD(*T, ip, [&](ElementTransformation &Tr, Vector &v)
+         {
+            DenseTensor t(dof, dim, dim);
+            fe->CalcPhysDVShape(Tr, t);
+            v.SetSize(dof*dim*dim);
+            std::copy(t.Data(), t.Data() + dof*dim*dim, v.GetData());
+         }, dof*dim*dim, df);
+         Vector a(dof*dim*dim*dim), b(dof*dim*dim*dim);
+         int o = 0;
+         for (int c = 0; c < dim; c++)
+         {
+            for (int k = 0; k < dim; k++)
+            {
+               for (int l = 0; l < dim; l++)
+               {
+                  for (int i = 0; i < dof; i++, o++)
+                  {
+                     a(o) = vh(i, c, Packed(k, l, dim));
+                     b(o) = df(i + dof*(c + dim*k), l);
+                  }
+               }
+            }
+         }
+         err_fd = std::max(err_fd, RelErr(a, b));
+
+         if (affine)
+         {
+            T->SetIntPoint(&ip);
+            fe->CalcVHessian(ip, vh_ref);
+            const DenseMatrix &J = T->Jacobian();
+            const DenseMatrix &Ji = T->InverseJacobian();
+            const real_t s = 1.0/T->Weight();
+            Vector x(vh.TotalSize()), y(vh.TotalSize());
+            o = 0;
+            for (int c = 0; c < dim; c++)
+            {
+               for (int kl = 0; kl < hsize; kl++)
+               {
+                  int k = 0, l = 0;
+                  for (int kk = 0; kk < dim; kk++)
+                  {
+                     for (int ll = kk; ll < dim; ll++)
+                     {
+                        if (Packed(kk, ll, dim) == kl) { k = kk; l = ll; }
+                     }
+                  }
+                  for (int i = 0; i < dof; i++, o++)
+                  {
+                     real_t v = 0.0;
+                     for (int aa = 0; aa < dim; aa++)
+                     {
+                        for (int bb = 0; bb < dim; bb++)
+                        {
+                           for (int cc = 0; cc < dim; cc++)
+                           {
+                              v += s*J(c,aa)*Ji(bb,k)*Ji(cc,l)*
+                                   vh_ref(i, aa, Packed(bb, cc, dim));
+                           }
+                        }
+                     }
+                     x(o) = vh(i, c, kl);
+                     y(o) = v;
+                  }
+               }
+            }
+            err_simple = std::max(err_simple, RelErr(x, y));
+         }
+      }
+   }
+   vals.SetSize((int)all.size());
+   for (int i = 0; i < vals.Size(); i++) { vals(i) = all[i]; }
+}
+
+TEST_CASE("Physical NURBS H(div) Hessians vs finite differences",
+          "[PhysHessian][NURBS]")
+{
+   const int dim = GENERATE(2, 3);
+   const MeshKind kind = GENERATE(MeshKind::Affine, MeshKind::NURBSPoly,
+                                  MeshKind::NURBSRational);
+   const int order = 3;
+
+   const real_t scales[3] = {1.0, 1e-4, 1e4};
+   Vector ref_vals;
+   for (int si = 0; si < 3; si++)
+   {
+      const real_t s = scales[si];
+      Mesh mesh = (kind == MeshKind::Affine) ?
+                  Mesh(dim == 2 ? "../../data/square-nurbs.mesh"
+                       : "../../data/cube-nurbs.mesh", 1, 1)
+                  : MakeMesh(dim, kind, false, true);
+      if (kind == MeshKind::Affine)
+      {
+         mesh.DegreeElevate(1);
+         mesh.NURBSUniformRefinement();
+         MapNodes(mesh, Affine);
+      }
+      if (s != 1.0) { ScaleMesh(mesh, s); }
+
+      NURBS_HDivFECollection fec(order, dim);
+      FiniteElementSpace fes(&mesh, new NURBSExtension(mesh.NURBSExt(), order),
+                             &fec);
+
+      real_t err_fd, err_simple;
+      Vector vals;
+      CheckPhysVHessian(mesh, fes, kind == MeshKind::Affine, err_fd,
+                        err_simple, vals);
+      std::cout << "vhess  " << dim << "D " << std::setw(15)
+                << (kind == MeshKind::Affine ? "affine-NURBS" : KindName(kind))
+                << " scale " << std::setw(6) << s
+                << std::scientific << std::setprecision(2)
+                << "  CalcPhysVHessian " << err_fd;
+      if (kind == MeshKind::Affine)
+      {
+         std::cout << "  vs affine formula " << err_simple;
+      }
+      std::cout << std::defaultfloat << std::endl;
+
+      CAPTURE(dim, KindName(kind), s);
+      CHECK(err_fd < fd_tol);
+      CHECK(err_simple < 1e-12);
+
+      if (si == 0) { ref_vals = vals; }
+      else
+      {
+         // Hess v ~ s^(-2) * s^(1-dim) (Piola)
+         Array<int> orders(vals.Size());
+         orders = 2;
+         Unscale(vals, orders, s, pow(s, dim-1));
+         const real_t err = RelErr(vals, ref_vals);
+         CAPTURE(err);
+         CHECK(err < scale_tol);
+      }
+   }
+}

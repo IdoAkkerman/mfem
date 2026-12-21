@@ -325,6 +325,13 @@ public:
    void CalcVHessian(const IntegrationPoint &ip,
                      DenseTensor &vhessian) const override;
 
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in physical space, including all terms of the
+       Piola map; see FiniteElement::CalcPhysVHessian(). */
+   void CalcPhysVHessian(ElementTransformation &Trans,
+                         DenseTensor &vhessian) const override
+   { CalcPhysVHessian_RT(Trans, vhessian); }
+
    using FiniteElement::Project;
 
    /** Evaluate the dofs that are defined on this element.
@@ -455,6 +462,13 @@ public:
        FiniteElement::CalcVHessian() for the layout. */
    void CalcVHessian(const IntegrationPoint &ip,
                      DenseTensor &vhessian) const override;
+
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in physical space, including all terms of the
+       Piola map; see FiniteElement::CalcPhysVHessian(). */
+   void CalcPhysVHessian(ElementTransformation &Trans,
+                         DenseTensor &vhessian) const override
+   { CalcPhysVHessian_RT(Trans, vhessian); }
 
    using FiniteElement::Project;
 
