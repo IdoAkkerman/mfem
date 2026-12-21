@@ -20,6 +20,7 @@
 
 #include <fstream>
 #include <algorithm>
+#include <unordered_map>
 #if defined(_MSC_VER) && (_MSC_VER < 1800)
 #include <float.h>
 #define copysign _copysign
@@ -167,6 +168,7 @@ KnotVector &KnotVector::operator=(const KnotVector &kv)
    NumOfElements = kv.NumOfElements;
    knot = kv.knot;
    coarse = kv.coarse;
+   periodic = kv.periodic;
    if (kv.spacing) { spacing = kv.spacing->Clone(); }
    ClearDemko();
 
@@ -175,6 +177,8 @@ KnotVector &KnotVector::operator=(const KnotVector &kv)
 
 int KnotVector::GetSpan(real_t u) const
 {
+   MFEM_VERIFY(!periodic, "KnotVector::GetSpan: not valid for an unclamped "
+               "periodic knot vector.");
    int low, mid, high;
 
    if (u == knot(NumOfControlPoints+Order))
@@ -406,6 +410,8 @@ KnotVector *KnotVector::DegreeElevate(int t) const
       mfem_error("KnotVector::DegreeElevate :\n"
                  " Parent KnotVector order higher than child");
    }
+   MFEM_VERIFY(!periodic, "KnotVector::DegreeElevate: can not elevate an "
+               "unclamped periodic knot vector. Elevate first, unclamp last.");
 
    const int nOrder = Order + t;
    KnotVector *newkv = new KnotVector(nOrder, GetNCP() + t);
@@ -431,6 +437,8 @@ KnotVector *KnotVector::DegreeElevate(int t) const
 void KnotVector::UniformRefinement(Vector &new_knots, int rf) const
 {
    MFEM_VERIFY(rf > 1, "Refinement factor must be at least 2.");
+   MFEM_VERIFY(!periodic, "KnotVector::UniformRefinement: can not refine an "
+               "unclamped periodic knot vector. Refine first, unclamp last.");
 
    const real_t h = 1.0 / ((real_t) rf);
 
@@ -539,6 +547,8 @@ Vector KnotVector::GetFineKnots(const int cf) const
 void KnotVector::Refinement(Vector &new_knots, int rf) const
 {
    MFEM_VERIFY(rf > 1, "Refinement factor must be at least 2.");
+   MFEM_VERIFY(!periodic, "KnotVector::Refinement: can not refine an "
+               "unclamped periodic knot vector. Refine first, unclamp last.");
 
    if (spacing)
    {
@@ -615,6 +625,20 @@ void KnotVector::GetElements()
 
 void KnotVector::Flip()
 {
+   if (periodic)
+   {
+      // Reverse all knots, including the ghost knots, about the midpoint of
+      // the interior [knot(Order), knot(NCP)]. This equals unclamping the
+      // flipped clamped knot vector.
+      const real_t apb = knot(Order) + knot(NumOfControlPoints);
+      const int n = knot.Size();
+      Vector old(knot);
+      for (int i = 0; i < n; i++) { knot(i) = apb - old(n-1-i); }
+      if (spacing) { spacing->Flip(); }
+      ClearDemko();
+      return;
+   }
+
    real_t apb = knot(0) + knot(knot.Size()-1);
 
    int ns = (NumOfControlPoints - Order)/2;
@@ -626,6 +650,30 @@ void KnotVector::Flip()
    }
 
    if (spacing) { spacing->Flip(); }
+   ClearDemko();
+}
+
+void KnotVector::MakePeriodic()
+{
+   if (periodic) { return; }
+   const int p = Order;
+   const int N = NumOfControlPoints - Order; // number of knot spans
+   MFEM_VERIFY(N > p, "KnotVector::MakePeriodic: need more knot spans ("
+               << N << ") than the order (" << p << ").");
+   MFEM_VERIFY(knot.Size() == NumOfControlPoints + Order + 1,
+               "KnotVector::MakePeriodic: invalid knot vector size.");
+   for (int m = 1; m <= p; m++)
+   {
+      MFEM_VERIFY(knot(p-m) == knot(p) && knot(N+p+m) == knot(N+p),
+                  "KnotVector::MakePeriodic: the knot vector is not clamped.");
+   }
+   const real_t a = knot(p), b = knot(N+p);
+   for (int m = 1; m <= p; m++)
+   {
+      knot(p-m)   = a - (b - knot(N+p-m));
+      knot(N+p+m) = b + (knot(p+m) - a);
+   }
+   periodic = true;
    ClearDemko();
 }
 
@@ -2590,6 +2638,7 @@ NURBSExtension::NURBSExtension(const NURBSExtension &orig)
      d_to_d(orig.d_to_d),
      master(orig.master),
      slave(orig.slave),
+     periodic_smooth(orig.periodic_smooth),
      v_meshOffsets(orig.v_meshOffsets),
      e_meshOffsets(orig.e_meshOffsets),
      f_meshOffsets(orig.f_meshOffsets),
@@ -2844,6 +2893,7 @@ void NURBSExtension::Load(std::istream &input, bool spacing)
 
 NURBSExtension::NURBSExtension(NURBSExtension *parent, int newOrder)
 {
+   parent->CheckNotPeriodicSmooth("NURBSExtension(parent, newOrder)");
    patchTopo = parent->patchTopo;
    own_topo = false;
 
@@ -2899,6 +2949,7 @@ NURBSExtension::NURBSExtension(NURBSExtension *parent,
                                const Array<int> &newOrders, Mode mode)
    : mode(mode)
 {
+   parent->CheckNotPeriodicSmooth("NURBSExtension(parent, newOrders, mode)");
    newOrders.Copy(mOrders);
    SetOrderFromOrders();
 
@@ -3240,11 +3291,28 @@ void NURBSExtension::InitDofMap()
    d_to_d.SetSize(0);
 }
 
-void NURBSExtension::ConnectBoundaries(Array<int> &bnds0, Array<int> &bnds1)
+void NURBSExtension::ConnectBoundaries(Array<int> &bnds0, Array<int> &bnds1,
+                                       bool smooth)
 {
+   CheckNotPeriodicSmooth("ConnectBoundaries");
+   if (smooth)
+   {
+      MFEM_VERIFY(!own_topo, "NURBSExtension::ConnectBoundaries: smooth "
+                  "periodicity is only for solution-space extensions, e.g. "
+                  "NURBSExtension(mesh->NURBSExt(), order); never unclamp the "
+                  "geometry (mesh) extension.");
+   }
    bnds0.Copy(master);
    bnds1.Copy(slave);
+   periodic_smooth = smooth;
    ConnectBoundaries();
+}
+
+void NURBSExtension::CheckNotPeriodicSmooth(const char *func) const
+{
+   MFEM_VERIFY(!periodic_smooth, "NURBSExtension::" << func << ": not "
+               "possible for a C^{p-1} periodic (unclamped) extension. Refine "
+               "and elevate first, then call ConnectBoundaries(.., .., true).");
 }
 
 void NURBSExtension::ConnectBoundaries()
@@ -3260,7 +3328,8 @@ void NURBSExtension::ConnectBoundaries()
    for (int i = 0; i < NumOfDofs; i++) { d_to_d[i] = i; }
 
    // Connect
-   for (int i = 0; i < master.Size(); i++)
+   if (periodic_smooth) { ConnectBoundariesSmooth(); }
+   for (int i = 0; i < master.Size() && !periodic_smooth; i++)
    {
       int bnd0 = -1, bnd1 = -1;
       for (int b = 0; b < GetNBP(); b++)
@@ -3313,135 +3382,332 @@ void NURBSExtension::ConnectBoundaries()
    GenerateBdrElementDofTable();
 }
 
-void NURBSExtension::ConnectBoundaries1D(int bnd0, int bnd1)
+void NURBSExtension::GetBoundaryDofPairs(int bnd0, int bnd1, Array<int> &dofs0,
+                                         Array<int> &dofs1) const
 {
+   dofs0.SetSize(0);
+   dofs1.SetSize(0);
+
    NURBSPatchMap p2g0(this);
    NURBSPatchMap p2g1(this);
 
-   int okv0[1],okv1[1];
-   const KnotVector *kv0[1],*kv1[1];
+   if (Dimension() == 1)
+   {
+      int okv0[1],okv1[1];
+      const KnotVector *kv0[1],*kv1[1];
 
-   p2g0.SetBdrPatchDofMap(bnd0, kv0, okv0);
-   p2g1.SetBdrPatchDofMap(bnd1, kv1, okv1);
+      p2g0.SetBdrPatchDofMap(bnd0, kv0, okv0);
+      p2g1.SetBdrPatchDofMap(bnd1, kv1, okv1);
 
-   d_to_d[p2g0(0)] = d_to_d[p2g1(0)];
-}
+      dofs0.Append(p2g0(0));
+      dofs1.Append(p2g1(0));
+   }
+   else if (Dimension() == 2)
+   {
+      int okv0[1],okv1[1];
+      const KnotVector *kv0[1],*kv1[1];
 
-void NURBSExtension::ConnectBoundaries2D(int bnd0, int bnd1)
-{
-   NURBSPatchMap p2g0(this);
-   NURBSPatchMap p2g1(this);
+      p2g0.SetBdrPatchDofMap(bnd0, kv0, okv0);
+      p2g1.SetBdrPatchDofMap(bnd1, kv1, okv1);
 
-   int okv0[1],okv1[1];
-   const KnotVector *kv0[1],*kv1[1];
-
-   p2g0.SetBdrPatchDofMap(bnd0, kv0, okv0);
-   p2g1.SetBdrPatchDofMap(bnd1, kv1, okv1);
-
-   int nx = p2g0.nx();
-   int nks0 = kv0[0]->GetNKS();
+      int nx = p2g0.nx();
+      int nks0 = kv0[0]->GetNKS();
 
 #ifdef MFEM_DEBUG
-   bool compatible = true;
-   if (p2g0.nx() != p2g1.nx()) { compatible = false; }
-   if (kv0[0]->GetNKS() != kv1[0]->GetNKS()) { compatible = false; }
-   if (kv0[0]->GetOrder() != kv1[0]->GetOrder()) { compatible = false; }
+      bool compatible = true;
+      if (p2g0.nx() != p2g1.nx()) { compatible = false; }
+      if (kv0[0]->GetNKS() != kv1[0]->GetNKS()) { compatible = false; }
+      if (kv0[0]->GetOrder() != kv1[0]->GetOrder()) { compatible = false; }
 
-   if (!compatible)
-   {
-      mfem::out<<p2g0.nx()<<" "<<p2g1.nx()<<endl;
-      mfem::out<<kv0[0]->GetNKS()<<" "<<kv1[0]->GetNKS()<<endl;
-      mfem::out<<kv0[0]->GetOrder()<<" "<<kv1[0]->GetOrder()<<endl;
-      mfem_error("NURBS boundaries not compatible");
-   }
+      if (!compatible)
+      {
+         mfem::out<<p2g0.nx()<<" "<<p2g1.nx()<<endl;
+         mfem::out<<kv0[0]->GetNKS()<<" "<<kv1[0]->GetNKS()<<endl;
+         mfem::out<<kv0[0]->GetOrder()<<" "<<kv1[0]->GetOrder()<<endl;
+         mfem_error("NURBS boundaries not compatible");
+      }
 #endif
 
-   for (int i = 0; i < nks0; i++)
-   {
-      if (kv0[0]->isElement(i))
+      for (int i = 0; i < nks0; i++)
       {
-         if (!kv1[0]->isElement(i)) { mfem_error("isElement does not match"); }
-         for (int ii = 0; ii <= kv0[0]->GetOrder(); ii++)
+         if (kv0[0]->isElement(i))
          {
-            int ii0 = (okv0[0] >= 0) ? (i+ii) : (nx-i-ii);
-            int ii1 = (okv1[0] >= 0) ? (i+ii) : (nx-i-ii);
+            if (!kv1[0]->isElement(i)) { mfem_error("isElement does not match"); }
+            for (int ii = 0; ii <= kv0[0]->GetOrder(); ii++)
+            {
+               int ii0 = (okv0[0] >= 0) ? (i+ii) : (nx-i-ii);
+               int ii1 = (okv1[0] >= 0) ? (i+ii) : (nx-i-ii);
 
-            d_to_d[p2g0(ii0)] = d_to_d[p2g1(ii1)];
+               dofs0.Append(p2g0(ii0));
+               dofs1.Append(p2g1(ii1));
+            }
          }
-
       }
    }
-}
+   else
+   {
+      int okv0[2],okv1[2];
+      const KnotVector *kv0[2],*kv1[2];
 
-void NURBSExtension::ConnectBoundaries3D(int bnd0, int bnd1)
-{
-   NURBSPatchMap p2g0(this);
-   NURBSPatchMap p2g1(this);
+      p2g0.SetBdrPatchDofMap(bnd0, kv0, okv0);
+      p2g1.SetBdrPatchDofMap(bnd1, kv1, okv1);
 
-   int okv0[2],okv1[2];
-   const KnotVector *kv0[2],*kv1[2];
+      int nx = p2g0.nx();
+      int ny = p2g0.ny();
 
-   p2g0.SetBdrPatchDofMap(bnd0, kv0, okv0);
-   p2g1.SetBdrPatchDofMap(bnd1, kv1, okv1);
-
-   int nx = p2g0.nx();
-   int ny = p2g0.ny();
-
-   int nks0 = kv0[0]->GetNKS();
-   int nks1 = kv0[1]->GetNKS();
+      int nks0 = kv0[0]->GetNKS();
+      int nks1 = kv0[1]->GetNKS();
 
 #ifdef MFEM_DEBUG
-   bool compatible = true;
-   if (p2g0.nx() != p2g1.nx()) { compatible = false; }
-   if (p2g0.ny() != p2g1.ny()) { compatible = false; }
+      bool compatible = true;
+      if (p2g0.nx() != p2g1.nx()) { compatible = false; }
+      if (p2g0.ny() != p2g1.ny()) { compatible = false; }
 
-   if (kv0[0]->GetNKS() != kv1[0]->GetNKS()) { compatible = false; }
-   if (kv0[1]->GetNKS() != kv1[1]->GetNKS()) { compatible = false; }
+      if (kv0[0]->GetNKS() != kv1[0]->GetNKS()) { compatible = false; }
+      if (kv0[1]->GetNKS() != kv1[1]->GetNKS()) { compatible = false; }
 
-   if (kv0[0]->GetOrder() != kv1[0]->GetOrder()) { compatible = false; }
-   if (kv0[1]->GetOrder() != kv1[1]->GetOrder()) { compatible = false; }
+      if (kv0[0]->GetOrder() != kv1[0]->GetOrder()) { compatible = false; }
+      if (kv0[1]->GetOrder() != kv1[1]->GetOrder()) { compatible = false; }
 
-   if (!compatible)
-   {
-      mfem::out<<p2g0.nx()<<" "<<p2g1.nx()<<endl;
-      mfem::out<<p2g0.ny()<<" "<<p2g1.ny()<<endl;
+      if (!compatible)
+      {
+         mfem::out<<p2g0.nx()<<" "<<p2g1.nx()<<endl;
+         mfem::out<<p2g0.ny()<<" "<<p2g1.ny()<<endl;
 
-      mfem::out<<kv0[0]->GetNKS()<<" "<<kv1[0]->GetNKS()<<endl;
-      mfem::out<<kv0[1]->GetNKS()<<" "<<kv1[1]->GetNKS()<<endl;
+         mfem::out<<kv0[0]->GetNKS()<<" "<<kv1[0]->GetNKS()<<endl;
+         mfem::out<<kv0[1]->GetNKS()<<" "<<kv1[1]->GetNKS()<<endl;
 
-      mfem::out<<kv0[0]->GetOrder()<<" "<<kv1[0]->GetOrder()<<endl;
-      mfem::out<<kv0[1]->GetOrder()<<" "<<kv1[1]->GetOrder()<<endl;
-      mfem_error("NURBS boundaries not compatible");
-   }
+         mfem::out<<kv0[0]->GetOrder()<<" "<<kv1[0]->GetOrder()<<endl;
+         mfem::out<<kv0[1]->GetOrder()<<" "<<kv1[1]->GetOrder()<<endl;
+         mfem_error("NURBS boundaries not compatible");
+      }
 #endif
 
-   for (int j = 0; j < nks1; j++)
-   {
-      if (kv0[1]->isElement(j))
+      for (int j = 0; j < nks1; j++)
       {
-         if (!kv1[1]->isElement(j)) { mfem_error("isElement does not match #1"); }
-         for (int i = 0; i < nks0; i++)
+         if (kv0[1]->isElement(j))
          {
-            if (kv0[0]->isElement(i))
+            if (!kv1[1]->isElement(j)) { mfem_error("isElement does not match #1"); }
+            for (int i = 0; i < nks0; i++)
             {
-               if (!kv1[0]->isElement(i)) { mfem_error("isElement does not match #0"); }
-               for (int jj = 0; jj <= kv0[1]->GetOrder(); jj++)
+               if (kv0[0]->isElement(i))
                {
-                  int jj0 = (okv0[1] >= 0) ? (j+jj) : (ny-j-jj);
-                  int jj1 = (okv1[1] >= 0) ? (j+jj) : (ny-j-jj);
-
-                  for (int ii = 0; ii <= kv0[0]->GetOrder(); ii++)
+                  if (!kv1[0]->isElement(i)) { mfem_error("isElement does not match #0"); }
+                  for (int jj = 0; jj <= kv0[1]->GetOrder(); jj++)
                   {
-                     int ii0 = (okv0[0] >= 0) ? (i+ii) : (nx-i-ii);
-                     int ii1 = (okv1[0] >= 0) ? (i+ii) : (nx-i-ii);
+                     int jj0 = (okv0[1] >= 0) ? (j+jj) : (ny-j-jj);
+                     int jj1 = (okv1[1] >= 0) ? (j+jj) : (ny-j-jj);
 
-                     d_to_d[p2g0(ii0,jj0)] = d_to_d[p2g1(ii1,jj1)];
+                     for (int ii = 0; ii <= kv0[0]->GetOrder(); ii++)
+                     {
+                        int ii0 = (okv0[0] >= 0) ? (i+ii) : (nx-i-ii);
+                        int ii1 = (okv1[0] >= 0) ? (i+ii) : (nx-i-ii);
+
+                        dofs0.Append(p2g0(ii0,jj0));
+                        dofs1.Append(p2g1(ii1,jj1));
+                     }
                   }
                }
             }
          }
       }
    }
+}
+
+void NURBSExtension::ConnectBoundaries1D(int bnd0, int bnd1)
+{
+   Array<int> dofs0, dofs1;
+   GetBoundaryDofPairs(bnd0, bnd1, dofs0, dofs1);
+   for (int i = 0; i < dofs0.Size(); i++)
+   {
+      d_to_d[dofs0[i]] = d_to_d[dofs1[i]];
+   }
+}
+
+void NURBSExtension::ConnectBoundaries2D(int bnd0, int bnd1)
+{
+   ConnectBoundaries1D(bnd0, bnd1);
+}
+
+void NURBSExtension::ConnectBoundaries3D(int bnd0, int bnd1)
+{
+   ConnectBoundaries1D(bnd0, bnd1);
+}
+
+bool NURBSExtension::FindPatchFace(const Array<int> &fdofs, int &patch,
+                                   int &dir, int &side, Array<int> &ijk) const
+{
+   const int dim = Dimension();
+   NURBSPatchMap p2g(this);
+   const KnotVector *kv[3];
+   std::unordered_map<int,int> g2l;
+
+   for (int p = 0; p < GetNP(); p++)
+   {
+      p2g.SetPatchDofMap(p, kv);
+      int n[3] = {1, 1, 1};
+      for (int d = 0; d < dim; d++) { n[d] = kv[d]->GetNCP(); }
+
+      // Map from global DOF to patch-local linear index
+      g2l.clear();
+      for (int k = 0; k < n[2]; k++)
+         for (int j = 0; j < n[1]; j++)
+            for (int i = 0; i < n[0]; i++)
+            {
+               const int g = (dim == 1) ? p2g(i) :
+                             ((dim == 2) ? p2g(i,j) : p2g(i,j,k));
+               g2l[g] = i + n[0]*(j + n[1]*k);
+            }
+
+      ijk.SetSize(3*fdofs.Size());
+      bool found = true;
+      for (int m = 0; m < fdofs.Size() && found; m++)
+      {
+         auto it = g2l.find(fdofs[m]);
+         if (it == g2l.end()) { found = false; break; }
+         const int l = it->second;
+         ijk[3*m + 0] = l % n[0];
+         ijk[3*m + 1] = (l / n[0]) % n[1];
+         ijk[3*m + 2] = l / (n[0]*n[1]);
+      }
+      if (!found) { continue; }
+
+      for (int d = 0; d < dim; d++)
+      {
+         for (int s = 0; s < 2; s++)
+         {
+            const int val = (s == 0) ? 0 : n[d] - 1;
+            bool on_face = true;
+            for (int m = 0; m < fdofs.Size(); m++)
+            {
+               if (ijk[3*m + d] != val) { on_face = false; break; }
+            }
+            if (on_face)
+            {
+               patch = p; dir = d; side = s;
+               return true;
+            }
+         }
+      }
+   }
+   return false;
+}
+
+void NURBSExtension::ConnectBoundariesSmooth()
+{
+   const int dim = Dimension();
+
+   for (int i = 0; i < weights.Size(); i++)
+   {
+      MFEM_VERIFY(weights(i) == 1.0, "NURBSExtension::ConnectBoundaries: "
+                  "smooth periodicity requires all weights equal to 1.");
+   }
+
+   // Union-find over all (unconnected) DOFs
+   Array<int> root(NumOfDofs);
+   for (int i = 0; i < NumOfDofs; i++) { root[i] = i; }
+   auto find = [&root](int i)
+   {
+      while (root[i] != i) { root[i] = root[root[i]]; i = root[i]; }
+      return i;
+   };
+
+   // periodic[dim*p + d]: patch p is periodic in direction d
+   Array<bool> periodic(GetNP()*dim);
+   periodic = false;
+
+   NURBSPatchMap p2g(this);
+   const KnotVector *kv[3];
+   Array<int> dofs0, dofs1, ijk0, ijk1;
+
+   for (int i = 0; i < master.Size(); i++)
+   {
+      int bnd0 = -1, bnd1 = -1;
+      for (int b = 0; b < GetNBP(); b++)
+      {
+         if (master[i] == patchTopo->GetBdrAttribute(b)) { bnd0 = b; }
+         if (slave[i]== patchTopo->GetBdrAttribute(b)) { bnd1  = b; }
+      }
+      MFEM_VERIFY(bnd0  != -1,"Bdr 0 not found");
+      MFEM_VERIFY(bnd1  != -1,"Bdr 1 not found");
+
+      // The C^0 pairing gives the tangential correspondence of the two faces.
+      GetBoundaryDofPairs(bnd0, bnd1, dofs0, dofs1);
+
+      int p0, dir0, side0, p1, dir1, side1;
+      MFEM_VERIFY(FindPatchFace(dofs0, p0, dir0, side0, ijk0) &&
+                  FindPatchFace(dofs1, p1, dir1, side1, ijk1),
+                  "NURBSExtension::ConnectBoundaries: boundary patch is not "
+                  "a patch face.");
+      MFEM_VERIFY(p0 == p1 && dir0 == dir1 && side0 != side1,
+                  "NURBSExtension::ConnectBoundaries: smooth periodicity "
+                  "requires master " << master[i] << " and slave " << slave[i]
+                  << " to be opposite faces of a single patch.");
+
+      p2g.SetPatchDofMap(p0, kv);
+      const int ord = kv[dir0]->GetOrder();
+      const int ncp = kv[dir0]->GetNCP();
+      const int nks = kv[dir0]->GetNKS();
+      MFEM_VERIFY(nks > ord, "NURBSExtension::ConnectBoundaries: smooth "
+                  "periodicity requires more knot spans (" << nks << ") than "
+                  "the order (" << ord << ") in the periodic direction.");
+
+      // Identify layer l from the master face with layer ord-1-l from the
+      // slave face, i.e. control point j <-> N+j, j = 0..ord-1.
+      for (int m = 0; m < dofs0.Size(); m++)
+      {
+         for (int l = 0; l < ord; l++)
+         {
+            int i0[3] = {ijk0[3*m], ijk0[3*m+1], ijk0[3*m+2]};
+            int i1[3] = {ijk1[3*m], ijk1[3*m+1], ijk1[3*m+2]};
+            const int l1 = ord - 1 - l;
+            i0[dir0] = (side0 == 0) ? l  : ncp - 1 - l;
+            i1[dir0] = (side1 == 0) ? l1 : ncp - 1 - l1;
+            const int g0 = (dim == 1) ? p2g(i0[0]) : ((dim == 2) ?
+                                                      p2g(i0[0],i0[1]) : p2g(i0[0],i0[1],i0[2]));
+            const int g1 = (dim == 1) ? p2g(i1[0]) : ((dim == 2) ?
+                                                      p2g(i1[0],i1[1]) : p2g(i1[0],i1[1],i1[2]));
+            const int r0 = find(g0), r1 = find(g1);
+            if (r0 != r1) { root[std::max(r0,r1)] = std::min(r0,r1); }
+         }
+      }
+      periodic[dim*p0 + dir0] = true;
+   }
+
+   // Unclamp the knot vectors in the periodic directions: the comprehensive
+   // ones (used for the shape functions) and the unique ones (used on
+   // boundary elements).
+   Array<int> edges;
+   Array<KnotVector *> done;
+   for (int p = 0; p < GetNP(); p++)
+   {
+      GetPatchDirectionEdges(p, edges);
+      for (int d = 0; d < dim; d++)
+      {
+         if (!periodic[dim*p + d]) { continue; }
+         knotVectorsCompr[dim*p + d]->MakePeriodic();
+         KnotVector *ukv = KnotVec(edges[d]);
+         if (done.Find(ukv) < 0)
+         {
+            ukv->MakePeriodic();
+            done.Append(ukv);
+         }
+      }
+   }
+   // A unique knot vector must not be shared with a non-periodic direction.
+   for (int p = 0; p < GetNP(); p++)
+   {
+      GetPatchDirectionEdges(p, edges);
+      for (int d = 0; d < dim; d++)
+      {
+         MFEM_VERIFY(periodic[dim*p + d] || !KnotVec(edges[d])->IsPeriodic(),
+                     "NURBSExtension::ConnectBoundaries: the knot vector of "
+                     "patch " << p << ", direction " << d << " is shared with "
+                     "a periodic direction but is not periodic itself.");
+      }
+   }
+
+   for (int i = 0; i < NumOfDofs; i++) { d_to_d[i] = find(i); }
 }
 
 void NURBSExtension::GenerateActiveVertices()
@@ -5057,6 +5323,7 @@ const
 
 void NURBSExtension::DegreeElevate(int rel_degree, int degree)
 {
+   CheckNotPeriodicSmooth("DegreeElevate");
    for (int p = 0; p < patches.Size(); p++)
    {
       for (int dir = 0; dir < patches[p]->GetNKV(); dir++)
@@ -5104,6 +5371,7 @@ NURBSExtension* NURBSExtension::GetCurlExtension(int component, bool H1)
 
 void NURBSExtension::UniformRefinement(const Array<int> &rf)
 {
+   CheckNotPeriodicSmooth("UniformRefinement");
    for (int p = 0; p < patches.Size(); p++)
    {
       patches[p]->UniformRefinement(rf);
@@ -5119,6 +5387,7 @@ void NURBSExtension::UniformRefinement(int rf)
 
 void NURBSExtension::Coarsen(const Array<int> &cf, real_t tol)
 {
+   CheckNotPeriodicSmooth("Coarsen");
    // First, mark all knot vectors on all patches as not coarse. This prevents
    // coarsening the same knot vector twice.
    for (int p = 0; p < patches.Size(); p++)
@@ -5217,6 +5486,7 @@ void NURBSExtension::GetCoarseningFactors(Array<int> & f) const
 
 void NURBSExtension::KnotInsert(Array<KnotVector *> &kv)
 {
+   CheckNotPeriodicSmooth("KnotInsert");
    Array<int> edges, kvdir;
 
    Array<KnotVector *> pkv(Dimension());
@@ -5253,6 +5523,7 @@ void NURBSExtension::KnotInsert(Array<KnotVector *> &kv)
 
 void NURBSExtension::KnotInsert(Array<Vector *> &kv)
 {
+   CheckNotPeriodicSmooth("KnotInsert");
    Array<int> edges, kvdir;
 
    Array<Vector *> pkv(Dimension());
@@ -5848,6 +6119,7 @@ ParNURBSExtension::ParNURBSExtension(NURBSExtension *parent,
    Swap(d_to_d, parent->d_to_d);
    Swap(master, parent->master);
    Swap(slave,  parent->slave);
+   periodic_smooth = parent->periodic_smooth;
 
    //   Swap(partitioning, par_parent->partitioning);
    // copy 'partitioning_' to 'partitioning'
