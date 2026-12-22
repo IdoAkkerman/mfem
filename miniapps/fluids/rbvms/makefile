@@ -29,7 +29,7 @@ COMMON_LIB = -L$(MFEM_BUILD_DIR)/miniapps/common -lmfem-common
 COMMON_LIB += $(if $(MFEM_SHARED:YES=),,\
    $(MFEM_XLINKER)-rpath,$(abspath $(MFEM_BUILD_DIR)/miniapps/common))
 
-SEQ_MINIAPPS = rbvms
+SEQ_MINIAPPS = rbvms rbvms_qf_test
 PAR_MINIAPPS = prbvms
 
 ifeq ($(MFEM_USE_MPI),NO)
@@ -61,10 +61,15 @@ lib-common:
 	$(MAKE) -C $(MFEM_BUILD_DIR)/miniapps/common
 
 PAR_TEST_EXECS =
+SEQ_TEST_EXECS = rbvms_qf_test
 MFEM_TESTS = TEST_EXECS
 include $(MFEM_TEST_MK)
 
 RUN_MPI = $(MFEM_MPIEXEC) $(MFEM_MPIEXEC_NP) $(MFEM_MPI_NP)
+
+# Pointwise tangents of qf_rbvms.h vs. finite differences
+rbvms_qf_test-test-seq: rbvms_qf_test
+	@$(call mfem-test,$<,, RBVMS miniapp)
 
 # Generate an error message if the MFEM library is not built and exit
 $(MFEM_LIB_FILE):
