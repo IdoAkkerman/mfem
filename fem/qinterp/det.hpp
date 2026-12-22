@@ -241,10 +241,12 @@ inline void Det2DSurface(const int NE,
                }
             }
             DeviceTensor<2> J(J_, 3, 2);
-            const real_t E = J(0,0)*J(0,0) + J(1,0)*J(1,0) + J(2,0)*J(2,0);
-            const real_t F = J(0,0)*J(0,1) + J(1,0)*J(1,1) + J(2,0)*J(2,1);
-            const real_t G = J(0,1)*J(0,1) + J(1,1)*J(1,1) + J(2,1)*J(2,1);
-            Y(qx,qy,e) = std::sqrt(E*G - F*F);
+            // Norm of the cross product of the columns of J, more accurate
+            // than sqrt(E G - F^2) for thin elements.
+            const real_t n0 = J(1,0)*J(2,1) - J(2,0)*J(1,1);
+            const real_t n1 = J(2,0)*J(0,1) - J(0,0)*J(2,1);
+            const real_t n2 = J(0,0)*J(1,1) - J(1,0)*J(0,1);
+            Y(qx,qy,e) = std::sqrt(n0*n0 + n1*n1 + n2*n2);
          }
       }
    });

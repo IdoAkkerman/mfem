@@ -248,7 +248,12 @@ void PADiffusionSetup2D<3>(const int Q1D,
             const real_t E = J11*J11 + J21*J21 + J31*J31;
             const real_t G = J12*J12 + J22*J22 + J32*J32;
             const real_t F = J11*J12 + J21*J22 + J31*J32;
-            const real_t iw = 1.0 / std::sqrt(E*G - F*F);
+            // 1/|J1 x J2|, more accurate than 1/sqrt(E G - F^2) for thin
+            // elements.
+            const real_t n0 = J21*J32 - J31*J22;
+            const real_t n1 = J31*J12 - J11*J32;
+            const real_t n2 = J11*J22 - J21*J12;
+            const real_t iw = 1.0 / std::sqrt(n0*n0 + n1*n1 + n2*n2);
             const real_t coeff = const_c ? C(0,0,0) : C(qx,qy,e);
             const real_t alpha = wq * coeff * iw;
             D(qx,qy,0,e) =  alpha * G; // 1,1

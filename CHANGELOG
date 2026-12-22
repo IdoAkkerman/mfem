@@ -149,6 +149,13 @@ Miscellaneous
   and EA boundary assembly double-counting contributions from reused scratch
   storage.
 
+- Improved the accuracy of the weight (area element) and the left inverse of
+  3x2 Jacobians, i.e. surface elements in 3D, by computing them from the cross
+  product of the columns instead of sqrt(EG - F^2). The old formula lost all
+  accuracy for thin elements and could even return zero or NaN. This affects
+  DenseMatrix::Weight, CalcInverse, future::weight, the geometric factors, the
+  PA diffusion and vector diffusion kernels, and batched LOR.
+
 - Fixed a bug in the Method of Moving Asymptotes (MMA) solver that would cause
   failure if an MPI rank had no design parameters (aka decision variables).
   Also plugged a MPI communicator leak that would cause memory leaks.

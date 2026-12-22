@@ -1251,18 +1251,21 @@ void CalcLeftInverse<3,1>(const real_t *d, real_t *left_inv)
 template<> MFEM_HOST_DEVICE inline
 void CalcLeftInverse<3,2>(const real_t *d, real_t *left_inv)
 {
-   real_t e = d[0]*d[0] + d[1]*d[1] + d[2]*d[2];
-   real_t g = d[3]*d[3] + d[4]*d[4] + d[5]*d[5];
-   real_t f = d[0]*d[3] + d[1]*d[4] + d[2]*d[5];
-   const real_t t = 1.0 / (e*g - f*f);
-   e *= t; g *= t; f *= t;
+   // With the columns a and b and n = a x b, the rows of the left inverse
+   // (A^T A)^{-1} A^T are ((b.b) a - (a.b) b)/|n|^2 = (b x n)/|n|^2 and
+   // ((a.a) b - (a.b) a)/|n|^2 = (n x a)/|n|^2. The cross product form avoids
+   // the cancellation in |a|^2 |b|^2 - (a.b)^2 for nearly parallel columns.
+   const real_t n0 = d[1]*d[5] - d[2]*d[4];
+   const real_t n1 = d[2]*d[3] - d[0]*d[5];
+   const real_t n2 = d[0]*d[4] - d[1]*d[3];
+   const real_t t = 1.0 / (n0*n0 + n1*n1 + n2*n2);
 
-   left_inv[0] = d[0]*g - d[3]*f;
-   left_inv[1] = d[3]*e - d[0]*f;
-   left_inv[2] = d[1]*g - d[4]*f;
-   left_inv[3] = d[4]*e - d[1]*f;
-   left_inv[4] = d[2]*g - d[5]*f;
-   left_inv[5] = d[5]*e - d[2]*f;
+   left_inv[0] = (d[4]*n2 - d[5]*n1) * t;
+   left_inv[1] = (n1*d[2] - n2*d[1]) * t;
+   left_inv[2] = (d[5]*n0 - d[3]*n2) * t;
+   left_inv[3] = (n2*d[0] - n0*d[2]) * t;
+   left_inv[4] = (d[3]*n1 - d[4]*n0) * t;
+   left_inv[5] = (n0*d[1] - n1*d[0]) * t;
 }
 
 // Implementations of CalcEigenvalues and CalcSingularvalue for dim = 2, 3.
