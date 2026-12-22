@@ -259,4 +259,121 @@ CEED_QFUNCTION(tdtest_jac_qf)(void *ctx_, const CeedInt Q,
    return 0;
 }
 
+// ---------------------------------------------------------------------------
+// Single-field (scalar) variant, for TimeDepNonlinearForm. Inputs: geo, qc (2
+// values), the stacked field of u. Outputs: test value and gradient.
+// ---------------------------------------------------------------------------
+
+template <typename T>
+struct TDScalarPoint { T u, gu[3], hu[6], k, gk[3]; };
+
+template <typename T>
+struct TDScalarResidual { T rv, rg[3]; };
+
+template <typename T>
+CEED_QFUNCTION_HELPER void tdscalar_residual(const TDTestContext *ctx, int dim,
+                                             double q0, double q1,
+                                             const TDScalarPoint<T> &s,
+                                             TDScalarResidual<T> &r)
+{
+   const double a = ctx->a, b = ctx->b, c = ctx->c;
+   T lap = 0.0*s.u, gg = 0.0*s.u;
+   if (ctx->hess)
+   {
+      for (int d = 0; d < dim; d++)
+      {
+         int h = (dim == 2) ? 2*d : (d == 0 ? 0 : (d == 1 ? 3 : 5));
+         lap = lap + s.hu[h];
+      }
+   }
+   for (int d = 0; d < dim; d++) { gg = gg + s.gu[d]*s.gu[d]; }
+   r.rv = q1*s.k + s.u*s.u*s.u + q0*s.u + c*lap*s.u + 0.2*gg;
+   for (int j = 0; j < dim; j++)
+   {
+      r.rg[j] = a*(1.0 + s.u*s.u)*s.gu[j] + 0.05*s.gk[j] + b*(s.k*s.u);
+   }
+}
+
+CEED_QFUNCTION_HELPER void tdscalar_jvp(const TDTestContext *ctx, int dim,
+                                        double q0, double q1,
+                                        const TDScalarPoint<double> &s,
+                                        const TDScalarPoint<double> &d,
+                                        TDScalarResidual<double> &dr)
+{
+   const double dt = ctx->hdr.dt;
+   const int nh = (dim*(dim+1))/2;
+   TDScalarPoint<tdt_dual> sd;
+   TDScalarResidual<tdt_dual> rd;
+   sd.u.v = s.u; sd.u.d = dt*d.k;
+   sd.k.v = s.k; sd.k.d = d.k;
+   for (int j = 0; j < dim; j++)
+   {
+      sd.gu[j].v = s.gu[j]; sd.gu[j].d = dt*d.gk[j];
+      sd.gk[j].v = s.gk[j]; sd.gk[j].d = d.gk[j];
+   }
+   for (int h = 0; h < nh; h++) { sd.hu[h].v = s.hu[h]; sd.hu[h].d = dt*d.hu[h]; }
+   tdscalar_residual<tdt_dual>(ctx, dim, q0, q1, sd, rd);
+   dr.rv = rd.rv.d;
+   for (int j = 0; j < dim; j++) { dr.rg[j] = rd.rg[j].d; }
+}
+
+CEED_QFUNCTION_HELPER void tdscalar_point(const TDTestContext *ctx, int Q,
+                                          int q, const CeedScalar *const *in,
+                                          CeedScalar *const *out, int jac)
+{
+   const int dim = ctx->hdr.dim, nh = (dim*(dim+1))/2;
+   CeedTDCursor c; c.in = in; c.i = 0;
+   const CeedScalar *geo = in[c.i++];
+   const CeedScalar *qcp = in[c.i++];
+   CeedTDGeo G;
+   ceedtd_geo(dim, ctx->hdr.hess_geo, geo, Q, q, &G);
+   const double q0 = qcp[q], q1 = qcp[Q + q];
+   const int rat = ctx->hdr.rational & 1;
+   CeedTDField fu;
+   ceedtd_take_field(&c, ceedtd_ncomp(1, jac, rat), ctx->hess, &fu);
+   CeedTDValues v;
+   TDScalarPoint<double> s, d;
+   ceedtd_eval(dim, &fu, CEEDTD_X(1), 1, rat, Q, q, &G, &v);
+   s.u = v.v[0];
+   for (int j = 0; j < dim; j++) { s.gu[j] = v.g[0][j]; }
+   for (int h = 0; h < nh; h++) { s.hu[h] = v.h[0][h]; }
+   ceedtd_eval(dim, &fu, CEEDTD_K(1), 1, rat, Q, q, &G, &v);
+   s.k = v.v[0];
+   for (int j = 0; j < dim; j++) { s.gk[j] = v.g[0][j]; }
+   TDScalarResidual<double> r;
+   if (jac)
+   {
+      ceedtd_eval(dim, &fu, CEEDTD_D(1), 1, rat, Q, q, &G, &v);
+      d.k = v.v[0];
+      for (int j = 0; j < dim; j++) { d.gk[j] = v.g[0][j]; }
+      for (int h = 0; h < nh; h++) { d.hu[h] = v.h[0][h]; }
+      tdscalar_jvp(ctx, dim, q0, q1, s, d, r);
+   }
+   else { tdscalar_residual<double>(ctx, dim, q0, q1, s, r); }
+   int o = 0;
+   double *ov, *og;
+   ceedtd_take_test(out, &o, 1, 1, rat, &ov, &og);
+   double rg[1][CEEDTD_MAX_DIM];
+   for (int j = 0; j < dim; j++) { rg[0][j] = r.rg[j]; }
+   ceedtd_write_test(dim, 1, Q, q, &G, &fu, rat, &r.rv, rg, ov, og);
+}
+
+CEED_QFUNCTION(tdscalar_res_qf)(void *ctx_, const CeedInt Q,
+                                const CeedScalar *const *in,
+                                CeedScalar *const *out)
+{
+   const TDTestContext *ctx = (const TDTestContext *) ctx_;
+   for (CeedInt q = 0; q < Q; q++) { tdscalar_point(ctx, Q, q, in, out, 0); }
+   return 0;
+}
+
+CEED_QFUNCTION(tdscalar_jac_qf)(void *ctx_, const CeedInt Q,
+                                const CeedScalar *const *in,
+                                CeedScalar *const *out)
+{
+   const TDTestContext *ctx = (const TDTestContext *) ctx_;
+   for (CeedInt q = 0; q < Q; q++) { tdscalar_point(ctx, Q, q, in, out, 1); }
+   return 0;
+}
+
 #endif // MFEM_QF_TIMEDEP_TEST_H

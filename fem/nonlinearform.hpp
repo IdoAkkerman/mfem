@@ -461,6 +461,25 @@ protected:
    /// Current state x0 + dt*dx (L-vector).
    mutable Vector x;
 
+   /// libCEED evaluation of the domain integrators, see UseCeed().
+   bool use_ceed = false;
+   /// One entry per domain integrator: its libCEED operator, or NULL.
+   mutable Array<ceed::TimeDepOperator *> ceed_ops;
+   mutable bool ceed_ready = false;
+   /// Matrix-free gradient used with libCEED, see GetGradient().
+   mutable Operator *ceed_grad = nullptr;
+
+   /// Build the libCEED operators (once), see UseCeed().
+   void SetupCeed() const;
+   /// True if domain integrator @a k is evaluated with libCEED.
+   bool CeedHandles(int k) const
+   { return k < ceed_ops.Size() && ceed_ops[k] != nullptr; }
+   /// True if any integrator is evaluated on the CPU (element loops).
+   bool HasCpuIntegrators() const;
+   /** Build the matrix-free gradient at the true-dof rate @a tdx, with the
+       prolongation @a prol (NULL: identity). */
+   Operator &CeedGradient(const Vector &tdx, const Operator *prol) const;
+
 public:
    /// Construct a TimeDepNonlinearForm on the given FiniteElementSpace, @a f.
    /** As an Operator, the TimeDepNonlinearForm has input and output size equal to the
@@ -534,6 +553,28 @@ public:
        AddTimeDepBdrFaceIntegrator(). */
    const Array<TimeDepNonlinearFormIntegrator*> &GetTimeDepBdrFaceIntegrators()
    const { return tbfnfi; }
+
+   /** @brief Evaluate the domain integrators that provide a libCEED path
+       (TimeDepNonlinearFormIntegrator::GetCeedInfo()) with libCEED partial
+       assembly (opt-in, off by default).
+
+       Same as BlockTimeDepNonlinearForm::UseCeed() for a single field: the
+       residual of these integrators is computed by libCEED, the other
+       integrators keep their element loops, and GetGradient() returns a
+       matrix-free operator (libCEED Jacobian actions plus the assembled
+       gradients of the remaining integrators, with the prolongation and the
+       essential dofs applied). Not combined with partial assembly through
+       SetAssemblyLevel(). Interior face integrators are not supported in
+       parallel in this mode. */
+   void UseCeed(bool use = true);
+
+   /// True if UseCeed() was called.
+   bool UsesCeed() const { return use_ceed; }
+
+   /** @brief The libCEED operator of domain integrator @a k (NULL if it is
+       evaluated on the CPU). */
+   ceed::TimeDepOperator *GetCeedOperator(int k) const
+   { SetupCeed(); return CeedHandles(k) ? ceed_ops[k] : nullptr; }
 
    /** @brief Compute the energy corresponding to the rate @a dx, evaluated
        at the state x0 + dt*dx. */

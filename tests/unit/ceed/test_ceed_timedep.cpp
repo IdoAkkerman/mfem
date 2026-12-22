@@ -25,7 +25,8 @@ namespace
 
 // Compare the CPU and the libCEED form on @a mesh with order @a order.
 // Returns the number of element groups of the libCEED operator.
-int CompareForms(Mesh &mesh, int order, bool hess, bool ess)
+int CompareForms(Mesh &mesh, int order, bool hess, bool ess,
+                 bool mixed = false)
 {
    const int dim = mesh.Dimension();
    FiniteElementCollection *fec;
@@ -40,6 +41,12 @@ int CompareForms(Mesh &mesh, int order, bool hess, bool ess)
    BlockTimeDepNonlinearForm cpu(spaces), gpu(spaces);
    cpu.AddTimeDepDomainIntegrator(new TDTestIntegrator(hess));
    gpu.AddTimeDepDomainIntegrator(new TDTestIntegrator(hess));
+   if (mixed)
+   {
+      // A second integrator without a libCEED path stays on the CPU
+      cpu.AddTimeDepDomainIntegrator(new TDTestIntegrator(hess, false, 0.5));
+      gpu.AddTimeDepDomainIntegrator(new TDTestIntegrator(hess, false, 0.5));
+   }
    gpu.UseCeed();
    if (ess)
    {
@@ -72,6 +79,7 @@ int CompareForms(Mesh &mesh, int order, bool hess, bool ess)
    J_gpu.Mult(d, y_gpu);
    const real_t jac_err = RelDiff(y_cpu, y_gpu);
 
+   if (mixed) { REQUIRE(gpu.GetCeedOperator(1) == nullptr); }
    const int ngroups = gpu.GetCeedOperator(0)->GetNumGroups();
    mfem::out << "  NE = " << mesh.GetNE() << ", order = " << order
              << ", groups = " << ngroups << ", residual diff = " << res_err
@@ -80,6 +88,69 @@ int CompareForms(Mesh &mesh, int order, bool hess, bool ess)
    REQUIRE(jac_err < 1e-11);
    delete fec;
    return ngroups;
+}
+
+// Same comparison for the single-field TimeDepNonlinearForm. With @a mixed, a
+// second integrator without a libCEED path stays on the CPU.
+void CompareScalarForms(Mesh &mesh, int order, bool hess, bool ess, bool mixed)
+{
+   const int dim = mesh.Dimension();
+   FiniteElementCollection *fec;
+   if (mesh.IsNURBS()) { fec = new NURBSFECollection(order); }
+   else { fec = new H1_FECollection(order, dim); }
+   FiniteElementSpace fes(&mesh, fec);
+   const int n = fes.GetTrueVSize();
+
+   TimeDepNonlinearForm cpu(&fes), gpu(&fes);
+   cpu.AddTimeDepDomainIntegrator(new TDScalarIntegrator(hess));
+   gpu.AddTimeDepDomainIntegrator(new TDScalarIntegrator(hess));
+   if (mixed)
+   {
+      cpu.AddTimeDepDomainIntegrator(new TDScalarIntegrator(hess, false, 0.5));
+      gpu.AddTimeDepDomainIntegrator(new TDScalarIntegrator(hess, false, 0.5));
+   }
+   gpu.UseCeed();
+   if (ess)
+   {
+      Array<int> marker(mesh.bdr_attributes.Max());
+      marker = 0; marker[0] = 1;
+      Array<int> ess_tdofs;
+      fes.GetEssentialTrueDofs(marker, ess_tdofs);
+      cpu.SetEssentialTrueDofs(ess_tdofs);
+      gpu.SetEssentialTrueDofs(ess_tdofs);
+   }
+
+   const real_t t = 0.3, dt = 0.1;
+   Vector x0(n), k(n), d(n);
+   x0.Randomize(1); k.Randomize(2); d.Randomize(3);
+   x0 -= 0.5; k -= 0.5; d -= 0.5;
+   for (TimeDepNonlinearForm *f : {&cpu, &gpu})
+   {
+      f->SetTimeAndStep(t, dt);
+      f->SetInitialSolution(x0);
+   }
+
+   Vector y_cpu(n), y_gpu(n);
+   cpu.Mult(k, y_cpu);
+   gpu.Mult(k, y_gpu);
+   const real_t res_err = RelDiff(y_cpu, y_gpu);
+
+   Operator &J_cpu = cpu.GetGradient(k);
+   Operator &J_gpu = gpu.GetGradient(k);
+   J_cpu.Mult(d, y_cpu);
+   J_gpu.Mult(d, y_gpu);
+   const real_t jac_err = RelDiff(y_cpu, y_gpu);
+
+   REQUIRE(gpu.GetCeedOperator(0) != nullptr);
+   if (mixed) { REQUIRE(gpu.GetCeedOperator(1) == nullptr); }
+   mfem::out << "  scalar: NE = " << mesh.GetNE() << ", order = " << order
+             << ", mixed = " << mixed << ", groups = "
+             << gpu.GetCeedOperator(0)->GetNumGroups()
+             << ", residual diff = " << res_err
+             << ", Jacobian diff = " << jac_err << '\n';
+   REQUIRE(res_err < 1e-11);
+   REQUIRE(jac_err < 1e-11);
+   delete fec;
 }
 
 // Curve a mesh: order-2 nodes, moved smoothly
@@ -131,6 +202,12 @@ TEST_CASE("CEED time-dependent block form, H1", "[CEED][CeedTimeDep]")
       Curve(mesh);
       REQUIRE(CompareForms(mesh, order, hess, true) == 1);
    }
+   SECTION("curved quads, essential bc, CPU integrator added")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(3, 3, Element::QUADRILATERAL, true);
+      Curve(mesh);
+      REQUIRE(CompareForms(mesh, order, hess, true, true) == 1);
+   }
    SECTION("triangles")
    {
       Mesh mesh = Mesh::MakeCartesian2D(2, 2, Element::TRIANGLE, true);
@@ -179,5 +256,29 @@ TEST_CASE("CEED time-dependent block form, NURBS", "[CEED][CeedTimeDep]")
    {
       Mesh mesh("../../data/pipe-nurbs.mesh", 1, 1);
       CompareForms(mesh, 2, hess, false);
+   }
+}
+
+TEST_CASE("CEED time-dependent form, single field", "[CEED][CeedTimeDep]")
+{
+   const bool hess = GENERATE(false, true);
+   const bool mixed = GENERATE(false, true);
+   SECTION("curved quads, essential bc")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(3, 3, Element::QUADRILATERAL, true);
+      Curve(mesh);
+      CompareScalarForms(mesh, 2, hess, true, mixed);
+   }
+   SECTION("hexes")
+   {
+      Mesh mesh = Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON,
+                                        1.0, 0.9, 1.1);
+      CompareScalarForms(mesh, 2, hess, true, mixed);
+   }
+   SECTION("disc-nurbs")
+   {
+      Mesh mesh("../../data/disc-nurbs.mesh", 1, 1);
+      mesh.UniformRefinement();
+      CompareScalarForms(mesh, 2, hess, true, mixed);
    }
 }

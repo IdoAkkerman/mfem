@@ -945,6 +945,13 @@ Operator &ParTimeDepNonlinearForm::GetGradient(const Vector &dx) const
 {
    if (TimeDepNonlinearForm::ext) { return TimeDepNonlinearForm::GetGradient(dx); }
 
+   if (use_ceed)
+   {
+      MFEM_VERIFY(tfnfi.Size() == 0, "interior face integrators are not "
+                  "supported with UseCeed() in parallel");
+      return CeedGradient(dx, ParFESpace()->GetProlongationMatrix());
+   }
+
    ParFiniteElementSpace *pfes = ParFESpace();
 
    pGrad.Clear();

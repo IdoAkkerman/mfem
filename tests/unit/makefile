@@ -40,6 +40,7 @@ SEQ_MAIN_OBJ = unit_test_main.o
 PAR_MAIN_OBJ = punit_test_main.o
 GPU_MAIN_OBJ = gpu_unit_test_main.o
 PGPU_MAIN_OBJ = pgpu_unit_test_main.o
+PCEED_MAIN_OBJ = pceed_test_main.o
 
 # Sedov numerical seq/par files and tests
 SEDOV_FILES = $(SRC)miniapps/test_sedov.cpp
@@ -91,6 +92,9 @@ PAR_UNIT_TESTS += $(PAR_SEDOV_TESTS) $(PAR_TMOP_TESTS)
 USE_CEED := $(MFEM_USE_CEED:NO=)
 CEED_OBJ = $(CEED_SOURCE_FILES:$(SRC)%.cpp=%.o)
 SEQ_UNIT_TESTS += $(if $(USE_CEED),ceed_tests)
+# Parallel libCEED tests: the [Parallel] tests of the ceed/ directory
+PCEED_OBJ = ceed/ptest_ceed_timedep.o
+PAR_UNIT_TESTS += $(if $(USE_CEED),pceed_tests)
 
 # Debug device tests
 DEBUG_DEVICE_FILE = $(SRC)miniapps/test_debug_device.cpp
@@ -125,6 +129,10 @@ pgpu_unit_tests: $(PGPU_MAIN_OBJ) $(LIBTESTS_O) $(MFEM_LIB_FILE) $(CONFIG_MK) $(
 ceed_tests: $(CEED_OBJ) $(MFEM_LIB_FILE) $(CONFIG_MK) $(DATA_DIR)
 	$(CCC) $(CEED_OBJ) $(MFEM_LINK_FLAGS) $(MFEM_LIBS) -o $(@)
 
+pceed_tests: $(PCEED_MAIN_OBJ) $(PCEED_OBJ) $(MFEM_LIB_FILE) $(CONFIG_MK) \
+ $(DATA_DIR)
+	$(CCC) $(PCEED_MAIN_OBJ) $(PCEED_OBJ) $(MFEM_LINK_FLAGS) $(MFEM_LIBS) -o $(@)
+
 $(DEBUG_DEVICE_TEST): $(DEBUG_DEVICE_OBJ) $(MFEM_LIB_FILE) $(CONFIG_MK)
 	$(CCC) $(DEBUG_DEVICE_OBJ) $(MFEM_LINK_FLAGS) $(MFEM_LIBS) -o $(@)
 
@@ -134,7 +142,7 @@ $(LIBTESTS_O): $(OBJECT_FILES)
 # Note: in this rule, we always use the full path to the source file as a
 # workaround for an issue with coveralls.
 $(OBJECT_FILES) $(SEQ_MAIN_OBJ) $(PAR_MAIN_OBJ) $(GPU_MAIN_OBJ) \
- $(PGPU_MAIN_OBJ) $(DEBUG_DEVICE_OBJ): %.o: $(SRC)%.cpp $(HEADER_FILES) \
+ $(PGPU_MAIN_OBJ) $(PCEED_MAIN_OBJ) $(DEBUG_DEVICE_OBJ): %.o: $(SRC)%.cpp $(HEADER_FILES) \
  $(CONFIG_MK)
 	@mkdir -p $(@D)
 	$(CCC) $(MFEM_FLAGS) $(INCLUDES) -c $(abspath $(<)) -o $(@)
@@ -267,6 +275,13 @@ RUN_MPI = $(MFEM_MPIEXEC) $(MFEM_MPIEXEC_NP)
 %-test-par: %
 	@$(call mfem-test,$<, $(RUN_MPI) 1, Parallel unit tests,$(MFEM_DATA_FLAG),SKIP-NO-VIS)
 	@$(call mfem-test,$<, $(RUN_MPI) $(MFEM_MPI_NP), Parallel unit tests,$(MFEM_DATA_FLAG),SKIP-NO-VIS)
+
+pceed_tests-test-par: pceed_tests
+	@$(call mfem-test,$<, $(RUN_MPI) 1, Parallel CEED unit tests (cpu),--device ceed-cpu,SKIP-NO-VIS)
+	@$(call mfem-test,$<, $(RUN_MPI) $(MFEM_MPI_NP), Parallel CEED unit tests (cpu),--device ceed-cpu,SKIP-NO-VIS)
+ifeq ($(MFEM_USE_CUDA),YES)
+	@$(call mfem-test,$<, $(RUN_MPI) 2, Parallel CEED unit tests (cuda-gen),--device ceed-cuda:/gpu/cuda/gen,SKIP-NO-VIS)
+endif
 
 # With MPI, debug_device_tests calls Mpi::Init(), so it has to be started by the
 # MPI launcher. Running it directly can fail, e.g. inside an srun step using

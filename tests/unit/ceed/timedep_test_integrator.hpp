@@ -32,6 +32,7 @@ inline real_t q1_fun(const Vector &x, real_t t) { return 2.0 + sin(t)*x(1); }
 class TDTestIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
    TDTestContext ctx;
+   bool ceed;
    FunctionCoefficient q0, q1;
    Vector shu, shp;
    DenseMatrix dshu, dshp, hshu, hshp;
@@ -117,12 +118,13 @@ class TDTestIntegrator : public BlockTimeDepNonlinearFormIntegrator
    }
 
 public:
-   TDTestIntegrator(bool hess)
-      : q0(q0_fun), q1(q1_fun)
+   /// With @a ceed_ false the integrator has no libCEED path.
+   TDTestIntegrator(bool hess, bool ceed_ = true, real_t scale = 1.0)
+      : ceed(ceed_), q0(q0_fun), q1(q1_fun)
    {
       ctx.hdr.t = 0.0; ctx.hdr.dt = 0.0; ctx.hdr.dim = 0;
       ctx.hdr.rational = 0; ctx.hdr.hess_geo = 0; ctx.hdr.pad = 0;
-      ctx.a = 0.7; ctx.b = 0.4; ctx.c = 0.3;
+      ctx.a = 0.7*scale; ctx.b = 0.4*scale; ctx.c = 0.3*scale;
       ctx.hess = hess ? 1 : 0; ctx.pad = 0;
    }
 
@@ -224,6 +226,7 @@ public:
                     ceed::TimeDepIntegratorInfo &info) override
    {
 #ifdef MFEM_USE_CEED
+      if (!ceed) { return false; }
       info.residual_loc = tdtest_res_qf_loc;
       info.jacobian_loc = tdtest_jac_qf_loc;
       info.residual_qf = tdtest_res_qf;
@@ -240,6 +243,158 @@ public:
       info.rate[1].value = info.rate[1].grad = true;
       info.test_value.assign(2, true);
       info.test_grad.assign(2, true);
+      info.ctx = &ctx;
+      info.ctx_size = sizeof(ctx);
+      info.n_qcoeff = 2;
+      info.qcoeff = [this](ElementTransformation &T, const IntegrationPoint &ip,
+                           real_t *out)
+      {
+         out[0] = q0.Eval(T, ip);
+         out[1] = q1.Eval(T, ip);
+      };
+      info.qcoeff_set_time = [this](real_t t) { q0.SetTime(t); q1.SetTime(t); };
+      info.rule = [](const Array<const FiniteElement *> &fe,
+                     ElementTransformation &)
+                  -> const IntegrationRule & { return Rule(*fe[0]); };
+      return true;
+#else
+      return false;
+#endif
+   }
+};
+
+/** Single-field (scalar) test integrator for TimeDepNonlinearForm. With
+    @a ceed false it has no libCEED path (stays on the CPU). */
+class TDScalarIntegrator : public TimeDepNonlinearFormIntegrator
+{
+   TDTestContext ctx;
+   bool ceed;
+   FunctionCoefficient q0, q1;
+   Vector sh;
+   DenseMatrix dsh, hsh;
+
+   static const IntegrationRule &Rule(const FiniteElement &fe)
+   {
+      return IntRules.Get(fe.GetGeomType(), 2*fe.GetOrder() + 1);
+   }
+
+   void EvalState(const FiniteElement &el, ElementTransformation &T,
+                  const Vector &x, const Vector &k, TDScalarPoint<double> &s)
+   {
+      const int dim = T.GetSpaceDim(), nh = (dim*(dim+1))/2;
+      const int nd = el.GetDof();
+      sh.SetSize(nd); dsh.SetSize(nd, dim); hsh.SetSize(nd, nh);
+      el.CalcPhysShape(T, sh);
+      el.CalcPhysDShape(T, dsh);
+      if (ctx.hess) { el.CalcPhysHessian(T, hsh); }
+      else { hsh = 0.0; }
+      s.u = sh*x;
+      s.k = sh*k;
+      for (int j = 0; j < dim; j++)
+      {
+         s.gu[j] = s.gk[j] = 0.0;
+         for (int a = 0; a < nd; a++)
+         {
+            s.gu[j] += dsh(a,j)*x(a);
+            s.gk[j] += dsh(a,j)*k(a);
+         }
+      }
+      for (int h = 0; h < nh; h++)
+      {
+         s.hu[h] = 0.0;
+         for (int a = 0; a < nd; a++) { s.hu[h] += hsh(a,h)*x(a); }
+      }
+   }
+
+   real_t Test(int dim, int a, const TDScalarResidual<double> &r)
+   {
+      real_t v = sh(a)*r.rv;
+      for (int j = 0; j < dim; j++) { v += dsh(a,j)*r.rg[j]; }
+      return v;
+   }
+
+public:
+   TDScalarIntegrator(bool hess, bool ceed_ = true, real_t scale = 1.0)
+      : ceed(ceed_), q0(q0_fun), q1(q1_fun)
+   {
+      ctx.hdr.t = 0.0; ctx.hdr.dt = 0.0; ctx.hdr.dim = 0;
+      ctx.hdr.rational = 0; ctx.hdr.hess_geo = 0; ctx.hdr.pad = 0;
+      ctx.a = 0.7*scale; ctx.b = 0.4*scale; ctx.c = 0.3*scale;
+      ctx.hess = hess ? 1 : 0; ctx.pad = 0;
+   }
+
+   void SetTime(const real_t &t) override
+   {
+      ctx.hdr.t = t; q0.SetTime(t); q1.SetTime(t);
+   }
+
+   void AssembleElementVector(const FiniteElement &el,
+                              ElementTransformation &T, const Vector &x,
+                              const Vector &k, Vector &y) override
+   {
+      const int dim = T.GetSpaceDim(), nd = el.GetDof();
+      y.SetSize(nd); y = 0.0;
+      const IntegrationRule &ir = Rule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         T.SetIntPoint(&ip);
+         TDScalarPoint<double> s;
+         EvalState(el, T, x, k, s);
+         TDScalarResidual<double> r;
+         tdscalar_residual<double>(&ctx, dim, q0.Eval(T, ip), q1.Eval(T, ip),
+                                   s, r);
+         const real_t w = ip.weight*T.Weight();
+         for (int a = 0; a < nd; a++) { y(a) += w*Test(dim, a, r); }
+      }
+   }
+
+   void AssembleElementGrad(const FiniteElement &el,
+                            ElementTransformation &T, const Vector &x,
+                            const Vector &k, DenseMatrix &elmat) override
+   {
+      const int dim = T.GetSpaceDim(), nd = el.GetDof();
+      const int nh = (dim*(dim+1))/2;
+      elmat.SetSize(nd); elmat = 0.0;
+      ctx.hdr.dt = dt;
+      const IntegrationRule &ir = Rule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         T.SetIntPoint(&ip);
+         TDScalarPoint<double> s;
+         EvalState(el, T, x, k, s);
+         const real_t a0 = q0.Eval(T, ip), a1 = q1.Eval(T, ip);
+         const real_t w = ip.weight*T.Weight();
+         for (int b = 0; b < nd; b++)
+         {
+            TDScalarPoint<double> d;
+            d.k = sh(b);
+            for (int j = 0; j < 3; j++) { d.gk[j] = j < dim ? dsh(b,j) : 0.0; }
+            for (int h = 0; h < 6; h++) { d.hu[h] = h < nh ? hsh(b,h) : 0.0; }
+            TDScalarResidual<double> r;
+            tdscalar_jvp(&ctx, dim, a0, a1, s, d, r);
+            for (int a = 0; a < nd; a++) { elmat(a,b) += w*Test(dim, a, r); }
+         }
+      }
+   }
+
+   bool GetCeedInfo(const FiniteElementSpace &fes,
+                    ceed::TimeDepIntegratorInfo &info) override
+   {
+#ifdef MFEM_USE_CEED
+      if (!ceed) { return false; }
+      info.residual_loc = tdscalar_res_qf_loc;
+      info.jacobian_loc = tdscalar_jac_qf_loc;
+      info.residual_qf = tdscalar_res_qf;
+      info.jacobian_qf = tdscalar_jac_qf;
+      info.state.resize(1); info.rate.resize(1); info.dir.resize(1);
+      info.state[0].value = info.state[0].grad = true;
+      info.state[0].hess = ctx.hess;
+      info.rate[0].value = info.rate[0].grad = true;
+      info.dir[0] = info.state[0];
+      info.test_value.assign(1, true);
+      info.test_grad.assign(1, true);
       info.ctx = &ctx;
       info.ctx_size = sizeof(ctx);
       info.n_qcoeff = 2;
