@@ -191,6 +191,18 @@ ex50-test-seq: ex50
 ex51-test-seq: ex51
 	@$(call mfem-test,$<,, Serial example)
 	@$(call mfem-test,$<,, Serial example,$(EX51_ARGS_2))
+# Testing: additional runs (boundary reactions of the time-dependent forms)
+.PHONY: ex50-test-flux ex51-test-flux ex50p-test-flux ex51p-test-flux
+ex50-test-flux: ex50
+	@$(call mfem-test,$<,, Serial example,-m ../data/inline-quad.mesh -flux -tf 0.1)
+ex51-test-flux: ex51
+	@$(call mfem-test,$<,, Serial example,-m ../data/inline-quad.mesh -flux -tf 0.1)
+ex50p-test-flux: ex50p
+	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,-m ../data/inline-quad.mesh -flux -tf 0.1)
+ex51p-test-flux: ex51p
+	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,-m ../data/inline-quad.mesh -flux -tf 0.1)
+test-par-YES: ex50-test-flux ex51-test-flux ex50p-test-flux ex51p-test-flux
+test-par-NO: ex50-test-flux ex51-test-flux
 # Testing: optional tests
 ifeq ($(MFEM_USE_STRUMPACK),YES)
 ex11p-test-strumpack: ex11p

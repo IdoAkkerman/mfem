@@ -5,6 +5,7 @@
 // Sample runs:
 //    mpirun -np 4 ex51p -m ../data/periodic-square.mesh -r 3
 //    mpirun -np 4 ex51p -m ../data/periodic-square.mesh -r 3 -s 45 -cs
+//    mpirun -np 4 ex51p -m ../data/inline-quad.mesh -flux -tf 0.1
 //
 // Description:  This example solves the time-dependent Burgers equation
 
@@ -124,6 +125,20 @@ void Kmat (ElementTransformation& Tr,
    Kij *= 0.01*res.Norml2()/(mat1.FNorm() + 1e-10);
 }
 
+// Print the boundary reactions of the last implicit solve, integrated per
+// boundary attribute (rows) and vector component (columns), see
+// TimeDepNonlinearForm::ConservativeFlux().
+void PrintBoundaryFlux(const DenseMatrix &flux)
+{
+   if (flux.Height() == 0) { cout << "   no boundary" << endl; }
+   for (int b = 0; b < flux.Height(); b++)
+   {
+      cout << "   boundary reaction, attribute " << b + 1 << ":";
+      for (int c = 0; c < flux.Width(); c++) { cout << " " << flux(b, c); }
+      cout << endl;
+   }
+}
+
 //
 int main(int argc, char *argv[])
 {
@@ -193,6 +208,7 @@ int main(int argc, char *argv[])
    bool paraview = false;
    bool binary = false;
    int vis_steps = 5;
+   bool flux = false;
    args.AddOption(&visualization, "-vis", "--visualization", "-no-vis",
                   "--no-visualization",
                   "Enable or disable GLVis visualization.");
@@ -207,6 +223,10 @@ int main(int argc, char *argv[])
                   "Use binary (Sidre) or ascii format for VisIt data files.");
    args.AddOption(&vis_steps, "-vs", "--visualization-steps",
                   "Visualize every n-th timestep.");
+   args.AddOption(&flux, "-flux", "--boundary-flux", "-no-flux",
+                  "--no-boundary-flux",
+                  "Fix the solution on the whole boundary (essential b.c.)"
+                  " and print the boundary reactions per attribute.");
    args.Parse();
    if (!args.Good())
    {
@@ -369,6 +389,15 @@ int main(int argc, char *argv[])
    form.AddTimeDepDomainIntegrator(new StabilizedVectorConvectionNLFIntegrator(
                                       &tau, &kmat));
 
+   // With -flux, hold the solution at its initial value on the whole
+   // boundary. The boundary reactions, i.e. the residual at the boundary
+   // dofs with the essential b.c. released, are then the consistent
+   // boundary fluxes needed to do so.
+   Array<int> ess_bdr(pmesh.bdr_attributes.Size() ?
+                      pmesh.bdr_attributes.Max() : 0);
+   ess_bdr = 1;
+   if (flux) { form.SetEssentialBC(ess_bdr); }
+
    // 8. Define the time-dependent evolution operator describing the ODE
    //    right-hand side, and perform time-integration (looping over the time
    //    iterations, ti, with a time-step dt).
@@ -390,6 +419,7 @@ int main(int argc, char *argv[])
 
    Evolution adv(form, newton_solver);
    adv.SetConsistentStart(consistent_start);
+   adv.SetComputeBoundaryFlux(flux);
 
    real_t t = 0.0;
    adv.SetTime(t);
@@ -409,6 +439,7 @@ int main(int argc, char *argv[])
          if (Mpi::Root())
          {
             cout << "time step: " << ti << ", time: " << t << endl;
+            if (flux) { PrintBoundaryFlux(adv.bdr_flux); }
          }
 
          if (visualization)

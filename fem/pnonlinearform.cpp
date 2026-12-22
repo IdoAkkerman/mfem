@@ -1303,12 +1303,23 @@ const BlockOperator & ParBlockTimeDepNonlinearForm::GetLocalGradient(
    return *BlockGrad;
 }
 
+void ParTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
+                                               DenseMatrix &flux)
+{
+   TimeDepNonlinearForm::ConservativeFlux(dx, flux);
+
+   // Each rank sums only the true dofs it owns.
+   MPI_Allreduce(MPI_IN_PLACE, flux.GetData(), flux.Height()*flux.Width(),
+                 MPITypeMap<real_t>::mpi_type, MPI_SUM,
+                 ParFESpace()->GetComm());
+}
+
 void ParBlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
                                                     DenseMatrix &flux)
 {
    BlockTimeDepNonlinearForm::ConservativeFlux(dx, flux);
 
-   // Each rank sums only the essential true dofs it owns.
+   // Each rank sums only the true dofs it owns.
    MPI_Allreduce(MPI_IN_PLACE, flux.GetData(), flux.Height()*flux.Width(),
                  MPITypeMap<real_t>::mpi_type, MPI_SUM,
                  ParFESpace(0)->GetComm());
