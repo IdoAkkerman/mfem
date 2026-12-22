@@ -426,6 +426,16 @@ public:
    virtual ~BlockNonlinearForm();
 };
 
+/** @brief Compute the lumped boundary mass m_A = ∫_Γ N_A of the space
+    @a fes over the boundary attributes marked in @a bdr_marker. */
+/** The result @a mass is a true-dof vector of size fes.GetTrueVSize(), zero
+    at the dofs that are not on the marked boundary. For a vector space every
+    component gets the same scalar mass. In parallel the result holds the
+    global sums at the true dofs owned by each rank, and the call is
+    collective. */
+void LumpedBoundaryMass(FiniteElementSpace &fes, const Array<int> &bdr_marker,
+                        Vector &mass);
+
 /** @brief A nonlinear form for implicit time stepping, whose unknown is the
     rate dx of the state x = x0 + dt*dx. */
 /** The TimeDepNonlinearFormIntegrator%s are evaluated at the state
@@ -566,6 +576,52 @@ public:
    /** @see GetGradient(const Vector &) */
    Operator &GetGradient(const Vector &dx, bool finalize) const override;
 
+   /** @brief Compute the boundary reaction at the true-dof rate @a dx: the
+       residual of Mult() with the essential boundary conditions released. */
+   /** The result @a r is a true-dof vector of size Width(). After a
+       converged solve it vanishes (up to the solver tolerance) at the free
+       dofs, and at an essential dof A it is the consistent (variational)
+       boundary flux tested with the basis function N_A, i.e.
+       r_A ≈ ∫_Γ N_A flux, with the sign convention of the integrators.
+
+       While the reaction is computed, the time-dependent integrators are
+       evaluated only on the attributes whose marker entry is 1: an entry
+       other than 0 and 1 (e.g. 2) keeps an integrator active in Mult() and
+       GetGradient(), but excludes it from the reaction. This allows, e.g.,
+       weakly imposed boundary conditions to be left out so that their
+       boundary flux is recovered. Integrators without a marker are always
+       evaluated.
+
+       The essential dofs and markers are restored before returning. In
+       parallel this is a collective call. */
+   void GetBoundaryReaction(const Vector &dx, Vector &r);
+
+   /** @brief Compute the nodal boundary flux at the true-dof rate @a dx on
+       the boundary attributes marked in @a bdr_marker. */
+   /** The flux at a true dof A on the marked boundary is r_A/m_A, where r is
+       the boundary reaction, see GetBoundaryReaction(), and
+       m_A = ∫_Γ N_A is the lumped boundary mass over the marked attributes,
+       see LumpedBoundaryMass(). This is the consistent boundary flux with a
+       lumped (nodal quadrature) boundary mass matrix. @a bdr_marker should
+       normally mark the boundary where the solution is essential. The result
+       @a flux is a true-dof vector of size Width() that is zero at the dofs
+       not on the marked boundary. All dofs on the marked boundary must have
+       a nonzero lumped mass; this holds for non-negative bases (low-order
+       Lagrange, NURBS, Bernstein) but not, e.g., for the vertices of
+       quadratic Lagrange triangles. */
+   void GetBoundaryFlux(const Vector &dx, const Array<int> &bdr_marker,
+                        Vector &flux);
+
+   /** @brief Compute the integrated boundary reaction at the true-dof rate
+       @a dx over each boundary attribute and vector component. */
+   /** The entry flux(b, c) is the sum of the boundary reaction, see
+       GetBoundaryReaction(), over the true dofs of vector component c on the
+       boundary attribute b+1, whether these dofs are essential or not. A dof
+       that lies on more than one boundary attribute (e.g. at a corner) is
+       counted in the sum of each of them. The serial version sums the local
+       true dofs; ParTimeDepNonlinearForm returns the global sums. */
+   void ConservativeFlux(const Vector &dx, DenseMatrix &flux) override;
+
    /** @brief Destroy the TimeDepNonlinearForm including the owned
        TimeDepNonlinearFormIntegrator%s and gradient Operator. */
    virtual ~TimeDepNonlinearForm();
@@ -696,11 +752,35 @@ public:
    /// GetGradientBlocked directly.
    Operator &GetGradient(const Vector &dx) const override;
 
-   /** @brief Compute the integrated residual at the true-dof rate @a dx over
-       each boundary attribute and vector component of all blocks. */
-   /** The residual is evaluated without essential boundary conditions. The
-       entry flux(b, c) is the sum over the essential true dofs of boundary
-       attribute b+1, where c counts the vector components of all blocks. */
+   /** @brief Compute the boundary reaction at the true-dof rate @a dx: the
+       residual of Mult() with the essential boundary conditions of all
+       blocks released. */
+   /** The result @a r is a block true-dof vector of size Width(). The
+       integrator markers are treated as in
+       TimeDepNonlinearForm::GetBoundaryReaction(): only the entries equal to
+       1 are active while the reaction is computed. In parallel this is a
+       collective call. */
+   void GetBoundaryReaction(const Vector &dx, Vector &r);
+
+   /** @brief Compute the nodal boundary flux at the true-dof rate @a dx,
+       block by block, see TimeDepNonlinearForm::GetBoundaryFlux(). */
+   /** The flux of block s is computed on the boundary attributes marked in
+       @a bdr_marker[s]; if that pointer is NULL the flux of block s is zero.
+       The result @a flux is a block true-dof vector of size Width(). */
+   void GetBoundaryFlux(const Vector &dx,
+                        const Array<Array<int> *> &bdr_marker,
+                        Vector &flux);
+
+   /** @brief Compute the integrated boundary reaction at the true-dof rate
+       @a dx over each boundary attribute and vector component of all
+       blocks. */
+   /** The entry flux(b, c) is the sum of the boundary reaction, see
+       GetBoundaryReaction(), over the true dofs on the boundary attribute
+       b+1, where c counts the vector components of all blocks. A dof that
+       lies on more than one boundary attribute is counted in the sum of each
+       of them, see TimeDepNonlinearForm::ConservativeFlux(). The serial
+       version sums the local true dofs; ParBlockTimeDepNonlinearForm returns
+       the global sums. */
    void ConservativeFlux(const Vector &dx, DenseMatrix &flux) override;
 
    /// Destructor.

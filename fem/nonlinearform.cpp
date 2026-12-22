@@ -11,6 +11,7 @@
 
 #include "fem.hpp"
 #include "../general/forall.hpp"
+#include <vector>
 
 namespace mfem
 {
@@ -2276,6 +2277,159 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
    return *mGrad;
 }
 
+namespace
+{
+
+/* While alive, replace each non-NULL integrator marker in @a markers by a copy
+   in which only the entries equal to 1 are active, see
+   TimeDepNonlinearForm::GetBoundaryReaction(). The destructor restores the
+   original markers. */
+class ReactionMarkers
+{
+   Array<Array<int> *> &markers;
+   Array<Array<int> *> saved;
+
+public:
+   explicit ReactionMarkers(Array<Array<int> *> &markers_)
+      : markers(markers_), saved(markers_)
+   {
+      for (int i = 0; i < markers.Size(); i++)
+      {
+         if (!saved[i]) { continue; }
+         Array<int> *m = new Array<int>(*saved[i]);
+         for (int b = 0; b < m->Size(); b++)
+         {
+            (*m)[b] = ((*m)[b] == 1) ? 1 : 0;
+         }
+         markers[i] = m;
+      }
+   }
+
+   ~ReactionMarkers()
+   {
+      for (int i = 0; i < markers.Size(); i++)
+      {
+         if (markers[i] != saved[i]) { delete markers[i]; }
+         markers[i] = saved[i];
+      }
+   }
+};
+
+/* Divide the boundary reaction @a r (true dofs of @a fes) by the lumped
+   boundary mass on the attributes in @a bdr_marker. The result @a flux must
+   have the size of @a r; it is zero away from the marked boundary. */
+void NodalBoundaryFlux(FiniteElementSpace &fes, const Array<int> &bdr_marker,
+                       const Vector &r, Vector &flux)
+{
+   Vector mass;
+   LumpedBoundaryMass(fes, bdr_marker, mass);
+   Array<int> dofs;
+   fes.GetEssentialTrueDofs(bdr_marker, dofs);
+
+   MFEM_VERIFY(flux.Size() == r.Size(), "invalid flux size");
+   flux = 0.0;
+   r.HostRead();
+   mass.HostRead();
+   flux.HostReadWrite();
+   for (int i = 0; i < dofs.Size(); i++)
+   {
+      const int d = dofs[i];
+      MFEM_VERIFY(mass(d) != 0.0, "zero lumped boundary mass at true dof "
+                  << d << ", see TimeDepNonlinearForm::GetBoundaryFlux()");
+      flux(d) = r(d)/mass(d);
+   }
+}
+
+/* Set the columns col, ..., col + vdim - 1 of @a flux to the sums of the
+   reaction @a r (true dofs of @a fes) over the dofs of each boundary attribute
+   and vector component. */
+void BoundaryAttributeSums(const FiniteElementSpace &fes, const Vector &r,
+                           DenseMatrix &flux, int col)
+{
+   const int nbdr = flux.Height();
+   Array<int> bdr(nbdr), dofs;
+   r.HostRead();
+   for (int b = 0; b < nbdr; b++)
+   {
+      bdr = 0;
+      bdr[b] = 1;
+      for (int v = 0; v < fes.GetVDim(); v++)
+      {
+         fes.GetEssentialTrueDofs(bdr, dofs, v);
+         real_t sum = 0.0;
+         for (int i = 0; i < dofs.Size(); i++) { sum += r(dofs[i]); }
+         flux(b, col + v) = sum;
+      }
+   }
+}
+
+/// Number of boundary attributes (the largest one) of @a mesh, 0 if none.
+int NumBdrAttributes(const Mesh &mesh)
+{
+   return mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+}
+
+} // anonymous namespace
+
+void LumpedBoundaryMass(FiniteElementSpace &fes, const Array<int> &bdr_marker,
+                        Vector &mass)
+{
+   Array<int> marker(bdr_marker);
+   LinearForm lf(&fes);
+   ConstantCoefficient one(1.0);
+   Vector ones(fes.GetVDim());
+   ones = 1.0;
+   VectorConstantCoefficient vone(ones);
+   if (fes.GetVDim() == 1)
+   {
+      lf.AddBoundaryIntegrator(new BoundaryLFIntegrator(one), marker);
+   }
+   else
+   {
+      lf.AddBoundaryIntegrator(new VectorBoundaryLFIntegrator(vone), marker);
+   }
+   lf.Assemble();
+
+   mass.SetSize(fes.GetTrueVSize());
+   const Operator *P = fes.GetProlongationMatrix();
+   if (P) { P->MultTranspose(lf, mass); }
+   else { mass = lf; }
+}
+
+void TimeDepNonlinearForm::GetBoundaryReaction(const Vector &dx, Vector &r)
+{
+   // Release the essential dofs and restrict the integrators to the marker
+   // entries equal to 1, then restore both.
+   Array<int> ess_saved;
+   ess_saved.Swap(ess_tdof_list);
+   {
+      ReactionMarkers dm(tdnfi_marker), bm(tbnfi_marker), bfm(tbfnfi_marker);
+      r.SetSize(Width());
+      Mult(dx, r);
+   }
+   ess_saved.Swap(ess_tdof_list);
+}
+
+void TimeDepNonlinearForm::GetBoundaryFlux(const Vector &dx,
+                                           const Array<int> &bdr_marker,
+                                           Vector &flux)
+{
+   Vector r;
+   GetBoundaryReaction(dx, r);
+   flux.SetSize(r.Size());
+   NodalBoundaryFlux(*fes, bdr_marker, r, flux);
+}
+
+void TimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
+                                            DenseMatrix &flux)
+{
+   Vector r;
+   GetBoundaryReaction(dx, r);
+   flux.SetSize(NumBdrAttributes(*fes->GetMesh()), fes->GetVDim());
+   BoundaryAttributeSums(*fes, r, flux, 0);
+}
+
+
 TimeDepNonlinearForm::~TimeDepNonlinearForm()
 {
    if (!extern_bfs)
@@ -2803,126 +2957,56 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    }
 }
 
+void BlockTimeDepNonlinearForm::GetBoundaryReaction(const Vector &dx,
+                                                    Vector &r)
+{
+   // Release the essential dofs and restrict the integrators to the marker
+   // entries equal to 1, then restore both.
+   std::vector<Array<int>> ess_saved(fes.Size());
+   for (int s = 0; s < fes.Size(); s++) { ess_saved[s].Swap(*ess_tdofs[s]); }
+   {
+      ReactionMarkers dm(tdnfi_marker), bm(tbnfi_marker), bfm(tbfnfi_marker);
+      r.SetSize(Width());
+      r = 0.0;
+      Mult(dx, r);
+   }
+   for (int s = 0; s < fes.Size(); s++) { ess_saved[s].Swap(*ess_tdofs[s]); }
+}
+
+void BlockTimeDepNonlinearForm::GetBoundaryFlux(
+   const Vector &dx, const Array<Array<int> *> &bdr_marker, Vector &flux)
+{
+   MFEM_VERIFY(bdr_marker.Size() == fes.Size(), "one marker per block");
+   Vector r;
+   GetBoundaryReaction(dx, r);
+   flux.SetSize(r.Size());
+   flux = 0.0;
+   BlockVector br(r, block_trueOffsets), bflux(flux, block_trueOffsets);
+   for (int s = 0; s < fes.Size(); s++)
+   {
+      if (!bdr_marker[s]) { continue; }
+      NodalBoundaryFlux(*fes[s], *bdr_marker[s], br.GetBlock(s),
+                        bflux.GetBlock(s));
+   }
+   bflux.SyncFromBlocks();
+}
+
 void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
                                                  DenseMatrix &flux)
 {
-   // Stash the essential dofs and the integrator markers: the residual is
-   // evaluated without essential b.c. and only on markers equal to 1.
-   Array<Array<int> *> ess_tdofs_tmp(fes.Size());
-   for (int s = 0; s < fes.Size(); s++)
-   {
-      ess_tdofs_tmp[s] = ess_tdofs[s];
-      ess_tdofs[s] = new Array<int>();
-   }
-
-   Array<Array<int> *> tdnfi_marker_tmp(tdnfi.Size());
-   for (int s = 0; s < tdnfi.Size(); s++)
-   {
-      tdnfi_marker_tmp[s] = tdnfi_marker[s];
-      if (tdnfi_marker[s])
-      {
-         tdnfi_marker[s] = new Array<int>(*tdnfi_marker[s]);
-         for (int b = 0; b < tdnfi_marker[s]->Size(); b++)
-         {
-            (*tdnfi_marker[s])[b] = (*tdnfi_marker[s])[b] == 1 ? 1 : 0;
-         }
-      }
-      else
-      {
-         tdnfi_marker[s] = NULL;
-      }
-   }
-
-   Array<Array<int> *> tbnfi_marker_tmp(tbnfi.Size());
-   for (int s = 0; s < tbnfi.Size(); s++)
-   {
-      tbnfi_marker_tmp[s] = tbnfi_marker[s];
-      if (tbnfi_marker[s])
-      {
-         tbnfi_marker[s] = new Array<int>(*tbnfi_marker[s]);
-         for (int b = 0; b < tbnfi_marker[s]->Size(); b++)
-         {
-            (*tbnfi_marker[s])[b] = (*tbnfi_marker[s])[b] == 1 ? 1 : 0;
-         }
-      }
-      else
-      {
-         tbnfi_marker[s] = NULL;
-      }
-   }
-
-   Array<Array<int> *> tbfnfi_marker_tmp(tbfnfi.Size());
-   for (int s = 0; s < tbfnfi.Size(); s++)
-   {
-      tbfnfi_marker_tmp[s] = tbfnfi_marker[s];
-      if (tbfnfi_marker[s])
-      {
-         tbfnfi_marker[s] = new Array<int>(*tbfnfi_marker[s]);
-         for (int b = 0; b < tbfnfi_marker[s]->Size(); b++)
-         {
-            (*tbfnfi_marker[s])[b] = (*tbfnfi_marker[s])[b] == 1 ? 1 : 0;
-         }
-      }
-      else
-      {
-         tbfnfi_marker[s] = NULL;
-      }
-   }
-
-   BlockVector y(block_trueOffsets);
-   y = 0.0;
-   Mult(dx, y);
-
-   int nbdr = fes[0]->GetMesh()->bdr_attributes.Max();
-   Array<int> dofs, bdr(nbdr);
-   Vector vrhs;
+   Vector r;
+   GetBoundaryReaction(dx, r);
+   BlockVector br(r, block_trueOffsets);
 
    int vdim = 0;
+   for (int s = 0; s < fes.Size(); s++) { vdim += fes[s]->GetVDim(); }
+   flux.SetSize(NumBdrAttributes(*fes[0]->GetMesh()), vdim);
+
+   int col = 0;
    for (int s = 0; s < fes.Size(); s++)
    {
-      vdim += fes[s]->GetVDim();
-   }
-   flux.SetSize(nbdr,vdim);
-
-   vdim =0;
-   for (int s = 0; s < fes.Size(); s++)
-   {
-      for (int b=0; b<nbdr; ++b)
-      {
-         bdr = 0; bdr[b] = 1;
-         for (int v = 0; v < fes[s]->GetVDim(); v++)
-         {
-            fes[s]->GetEssentialTrueDofs(bdr, dofs, v);
-            y.GetBlock(s).GetSubVector(dofs, vrhs);
-            flux(b,vdim + v) = vrhs.Sum();
-         }
-      }
-      vdim += fes[s]->GetVDim();
-   }
-
-   // Restore the stashed essential dofs and markers
-   for (int s = 0; s < fes.Size(); s++)
-   {
-      delete ess_tdofs[s];
-      ess_tdofs[s] = ess_tdofs_tmp[s];
-   }
-
-   for (int s = 0; s < tdnfi.Size(); s++)
-   {
-      delete tdnfi_marker[s];
-      tdnfi_marker[s] =  tdnfi_marker_tmp[s];
-   }
-
-   for (int s = 0; s < tbnfi.Size(); s++)
-   {
-      delete tbnfi_marker[s];
-      tbnfi_marker[s] =  tbnfi_marker_tmp[s];
-   }
-
-   for (int s = 0; s < tbfnfi.Size(); s++)
-   {
-      delete tbfnfi_marker[s];
-      tbfnfi_marker[s] =  tbfnfi_marker_tmp[s];
+      BoundaryAttributeSums(*fes[s], br.GetBlock(s), flux, col);
+      col += fes[s]->GetVDim();
    }
 }
 
