@@ -3419,7 +3419,7 @@ void Evolution::ImplicitSolve(const real_t dt, const Vector &u0,
    Vector zero;
    dudt = 0.0;
    solver.Mult(zero, dudt);
-   form->ConservativeFlux(dudt, bdr_flux);
+   if (compute_flux) { form->ConservativeFlux(dudt, bdr_flux); }
 }
 
 
@@ -3441,7 +3441,7 @@ void BlockEvolution::ImplicitSolve(const real_t dt, const Vector &u0,
    Vector zero;
    dudt = 0.0;
    solver.Mult(zero, dudt);
-   bform->ConservativeFlux(dudt, bdr_flux);
+   if (compute_flux) { bform->ConservativeFlux(dudt, bdr_flux); }
 }
 
 }

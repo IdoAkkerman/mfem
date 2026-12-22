@@ -784,6 +784,69 @@ TEST_CASE("TimeDepNonlinearForm boundary reaction NURBS", "[BdrReaction]")
    REQUIRE(flux.Normlinf() > 0.0);
 }
 
+TEST_CASE("Evolution boundary flux switch", "[BdrReaction]")
+{
+   // Evolution computes bdr_flux only on request; BlockEvolution by default.
+   Mesh mesh = Mesh::MakeCartesian2D(4, 4, Element::QUADRILATERAL);
+   H1_FECollection fec(1, 2), fec2(2, 2);
+   FunctionCoefficient u1(u1_exact), f1(f1_exact), u2(u2_exact), f2(f2_exact);
+   Array<int> ess = AllBdr(mesh);
+
+   SECTION("Evolution")
+   {
+      FiniteElementSpace fes(&mesh, &fec);
+      TimeDepNonlinearForm form(&fes);
+      form.AddTimeDepDomainIntegrator(new PoissonIntegrator(f1));
+      form.SetEssentialBC(ess, nullptr);
+      Vector x0, k(form.Width());
+      ProjectTrue(fes, u1, x0);
+      Solvers s(fes);
+      Evolution evo(form, *s.newton);
+      REQUIRE_FALSE(evo.GetComputeBoundaryFlux());
+      evo.ImplicitSolve(1.0, x0, k);
+      REQUIRE(evo.bdr_flux.Height() == 0);
+
+      evo.SetComputeBoundaryFlux(true);
+      evo.ImplicitSolve(1.0, x0, k);
+      DenseMatrix flux;
+      form.ConservativeFlux(k, flux);
+      REQUIRE(evo.bdr_flux.Height() == 4);
+      flux -= evo.bdr_flux;
+      REQUIRE(flux.MaxMaxNorm() == 0.0);
+   }
+
+   SECTION("BlockEvolution")
+   {
+      FiniteElementSpace fes1(&mesh, &fec), fes2(&mesh, &fec2);
+      Array<FiniteElementSpace *> fes({&fes1, &fes2});
+      BlockTimeDepNonlinearForm form(fes);
+      form.AddTimeDepDomainIntegrator(new BlockPoissonIntegrator(f1, f2));
+      Array<Array<int> *> ess_bdr({&ess, &ess});
+      Array<Vector *> rhs({nullptr, nullptr});
+      form.SetEssentialBC(ess_bdr, rhs);
+      BlockVector x0(form.GetBlockTrueOffsets());
+      ProjectTrue(fes1, u1, x0.GetBlock(0));
+      ProjectTrue(fes2, u2, x0.GetBlock(1));
+      x0.SyncFromBlocks();
+      Vector k(form.Width());
+      Solvers s(fes1);
+      BlockEvolution evo(form, *s.newton);
+      REQUIRE(evo.GetComputeBoundaryFlux());
+      evo.ImplicitSolve(1.0, x0, k);
+      DenseMatrix flux;
+      form.ConservativeFlux(k, flux);
+      REQUIRE(evo.bdr_flux.Height() == 4);
+      REQUIRE(evo.bdr_flux.Width() == 2);
+      flux -= evo.bdr_flux;
+      REQUIRE(flux.MaxMaxNorm() == 0.0);
+
+      evo.SetComputeBoundaryFlux(false);
+      evo.bdr_flux.SetSize(0);
+      evo.ImplicitSolve(1.0, x0, k);
+      REQUIRE(evo.bdr_flux.Height() == 0);
+   }
+}
+
 #ifdef MFEM_USE_MPI
 
 TEST_CASE("ParTimeDepNonlinearForm ConservativeFlux balance",

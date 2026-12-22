@@ -797,11 +797,24 @@ class Evolution : public TimeDependentOperator
 private:
    TimeDepNonlinearForm *form;
    IterativeSolver &solver;
+   bool compute_flux = false;
 
 public:
 
-   /// Boundary fluxes of the last time step, see ConservativeFlux().
+   /** @brief Boundary fluxes of the last time step, see
+       TimeDepNonlinearForm::ConservativeFlux(). */
+   /** Only computed if enabled with SetComputeBoundaryFlux(); empty
+       otherwise. */
    mutable DenseMatrix bdr_flux;
+
+   /** @brief Enable or disable the computation of #bdr_flux after each
+       ImplicitSolve(). */
+   /** The default is false. When enabled, every time step costs one more
+       residual evaluation. */
+   void SetComputeBoundaryFlux(bool flag) { compute_flux = flag; }
+
+   /// Return true if #bdr_flux is computed after each ImplicitSolve().
+   bool GetComputeBoundaryFlux() const { return compute_flux; }
 
    /// Construct the operator; sets @a form as the operator of @a solver.
    Evolution(TimeDepNonlinearForm &form,
@@ -828,11 +841,26 @@ class BlockEvolution : public TimeDependentOperator
 private:
    BlockTimeDepNonlinearForm *bform;
    IterativeSolver &solver;
+   bool compute_flux = true;
 
 public:
 
-   /// Boundary fluxes of the last time step, see ConservativeFlux().
+   /** @brief Boundary fluxes of the last time step, see
+       BlockTimeDepNonlinearForm::ConservativeFlux(). */
+   /** Only computed if enabled with SetComputeBoundaryFlux(); empty
+       otherwise. */
    mutable DenseMatrix bdr_flux;
+
+   /** @brief Enable or disable the computation of #bdr_flux after each
+       ImplicitSolve(). */
+   /** The default is true, for compatibility: BlockEvolution has always
+       computed the fluxes. Each time step then costs one more residual
+       evaluation (and, in parallel, a reduction). Note that the default of
+       Evolution is false. */
+   void SetComputeBoundaryFlux(bool flag) { compute_flux = flag; }
+
+   /// Return true if #bdr_flux is computed after each ImplicitSolve().
+   bool GetComputeBoundaryFlux() const { return compute_flux; }
 
    /// Construct the operator; sets @a form as the operator of @a solver.
    BlockEvolution(BlockTimeDepNonlinearForm &form,
