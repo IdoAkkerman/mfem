@@ -199,6 +199,11 @@ public:
    /// Largest error over the B-splines of T, or 0 if T is not set.
    real_t ErrorT();
 
+   /** @brief Error over the B-splines of any spline space @a X on the patch,
+       measured as set by SetNorm(): the largest error, or the root mean
+       square of the errors if @a rms is true. */
+   real_t Error(const SplineSpace1D &X, bool rms = false);
+
    /// Smallest weight of the rule.
    real_t MinWeight();
 

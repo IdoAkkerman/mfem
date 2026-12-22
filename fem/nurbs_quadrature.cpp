@@ -506,6 +506,13 @@ void NURBSPatchRule1D::Compute()
       return mu * (r_S * r_S) + (use_T ? r_T * r_T : 0.0);
    };
 
+   // Which parameters are reference points, which must stay in [0,1].
+   std::vector<bool> is_point(n, false);
+   for (int e = 0; e < ne; ++e)
+   {
+      for (int q = 0; q < Q; ++q) { is_point[PointColumn(e, q)] = true; }
+   }
+
    GetParameters(theta);
    Residual(space_S, rS, &JS);
    if (use_T) { Residual(space_T, rT, &JT); }
@@ -543,77 +550,129 @@ void NURBSPatchRule1D::Compute()
       for (int i = 0; i < n; ++i) { scale = std::max(scale, H(i, i)); }
       const real_t reg = 1e-12 * scale;
 
-      if (hard_S)
+      // Compute the Gauss-Newton step with the parameters in @a fixed held
+      // constant.
+      auto solve_step = [&](const std::vector<bool> &fixed, Vector &d)
       {
-         // Minimize the linearized T error subject to the linearized
-         // exactness on S, via the KKT system.
-         DenseMatrix K(n + mS);
-         Vector rhs(n + mS), sol(n + mS);
-         K = 0.0;
+         d.SetSize(n);
+         if (hard_S)
+         {
+            // Minimize the linearized T error subject to the linearized
+            // exactness on S, via the KKT system.
+            DenseMatrix K(n + mS);
+            Vector rhs(n + mS), sol(n + mS);
+            K = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+               for (int j = 0; j < n; ++j) { K(i, j) = H(i, j); }
+               K(i, i) += reg;
+               rhs(i) = -g(i);
+            }
+            for (int k = 0; k < mS; ++k)
+            {
+               for (int j = 0; j < n; ++j)
+               {
+                  K(n + k, j) = JS(k, j);
+                  K(j, n + k) = JS(k, j);
+               }
+               K(n + k, n + k) = -1e-14;
+               rhs(n + k) = -rS(k);
+            }
+            for (int i = 0; i < n; ++i)
+            {
+               if (!fixed[i]) { continue; }
+               for (int j = 0; j < n + mS; ++j) { K(i, j) = K(j, i) = 0.0; }
+               K(i, i) = 1.0;
+               rhs(i) = 0.0;
+            }
+            DenseMatrixInverse Kinv(K);
+            Kinv.Mult(rhs, sol);
+            for (int i = 0; i < n; ++i) { d(i) = sol(i); }
+         }
+         else
+         {
+            // Least squares on S (weighted by mu) and T together.
+            DenseMatrix A(H);
+            Vector b(g);
+            for (int i = 0; i < n; ++i)
+            {
+               for (int j = 0; j < n; ++j)
+               {
+                  real_t sum = 0.0;
+                  for (int k = 0; k < mS; ++k) { sum += JS(k, i) * JS(k, j); }
+                  A(i, j) += mu * sum;
+               }
+               real_t sum = 0.0;
+               for (int k = 0; k < mS; ++k) { sum += JS(k, i) * rS(k); }
+               b(i) += mu * sum;
+               A(i, i) += mu * reg;
+            }
+            b.Neg();
+            for (int i = 0; i < n; ++i)
+            {
+               if (!fixed[i]) { continue; }
+               for (int j = 0; j < n; ++j) { A(i, j) = A(j, i) = 0.0; }
+               A(i, i) = 1.0;
+               b(i) = 0.0;
+            }
+            DenseMatrixInverse Ainv(A);
+            Ainv.Mult(b, d);
+         }
+      };
+
+      // Backtracking line search on the merit function, along @a d.
+      auto line_search = [&](const Vector &d)
+      {
+         real_t alpha = 1.0;
+         Vector rS_new, rT_new;
+         for (int ls = 0; ls < 40; ++ls, alpha *= 0.5)
+         {
+            theta_new = theta;
+            theta_new.Add(alpha, d);
+            SetParameters(theta_new);
+            Residual(space_S, rS_new, nullptr);
+            if (use_T) { Residual(space_T, rT_new, nullptr); }
+            const real_t phi_new = merit(rS_new, rT_new);
+            if (phi_new < phi)
+            {
+               phi = phi_new;
+               return true;
+            }
+         }
+         return false;
+      };
+
+      // First the plain step, with points projected back into their
+      // elements.
+      std::vector<bool> fixed(n, false);
+      solve_step(fixed, delta);
+      bool accepted = line_search(delta);
+
+      // If that fails, use an active set: points on the boundary of their
+      // element that the step would move out of the element are held fixed,
+      // and the step is recomputed, as long as enough parameters remain free
+      // for exactness on S.
+      int nfree = n;
+      while (!accepted)
+      {
+         bool changed = false;
          for (int i = 0; i < n; ++i)
          {
-            for (int j = 0; j < n; ++j) { K(i, j) = H(i, j); }
-            K(i, i) += reg;
-            rhs(i) = -g(i);
-         }
-         for (int k = 0; k < mS; ++k)
-         {
-            for (int j = 0; j < n; ++j)
+            if (!is_point[i] || fixed[i]) { continue; }
+            if (hard_S && nfree - 1 < mS) { break; }
+            if ((theta(i) <= 0.0 && delta(i) < 0.0) ||
+                (theta(i) >= 1.0 && delta(i) > 0.0))
             {
-               K(n + k, j) = JS(k, j);
-               K(j, n + k) = JS(k, j);
+               fixed[i] = true;
+               nfree--;
+               changed = true;
             }
-            K(n + k, n + k) = -1e-14;
-            rhs(n + k) = -rS(k);
          }
-         DenseMatrixInverse Kinv(K);
-         Kinv.Mult(rhs, sol);
-         delta.SetSize(n);
-         for (int i = 0; i < n; ++i) { delta(i) = sol(i); }
-      }
-      else
-      {
-         // Least squares on S (weighted by mu) and T together.
-         DenseMatrix A(H);
-         Vector b(g);
-         for (int i = 0; i < n; ++i)
-         {
-            for (int j = 0; j < n; ++j)
-            {
-               real_t s = 0.0;
-               for (int k = 0; k < mS; ++k) { s += JS(k, i) * JS(k, j); }
-               A(i, j) += mu * s;
-            }
-            real_t s = 0.0;
-            for (int k = 0; k < mS; ++k) { s += JS(k, i) * rS(k); }
-            b(i) += mu * s;
-            A(i, i) += mu * reg;
-         }
-         b.Neg();
-         DenseMatrixInverse Ainv(A);
-         delta.SetSize(n);
-         Ainv.Mult(b, delta);
+         if (!changed) { break; }
+         solve_step(fixed, delta);
+         accepted = line_search(delta);
       }
 
-      // Backtracking line search on the merit function.
-      bool accepted = false;
-      real_t alpha = 1.0;
-      Vector rS_new, rT_new;
-      for (int ls = 0; ls < 40; ++ls, alpha *= 0.5)
-      {
-         theta_new = theta;
-         theta_new.Add(alpha, delta);
-         SetParameters(theta_new);
-         Residual(space_S, rS_new, nullptr);
-         if (use_T) { Residual(space_T, rT_new, nullptr); }
-         const real_t phi_new = merit(rS_new, rT_new);
-         if (phi_new < phi)
-         {
-            accepted = true;
-            phi = phi_new;
-            break;
-         }
-      }
       if (!accepted)
       {
          SetParameters(theta); // Restore the last accepted parameters.
@@ -648,6 +707,15 @@ real_t NURBSPatchRule1D::ErrorT()
 {
    Compute();
    return use_T ? MaxError(space_T) : 0.0;
+}
+
+real_t NURBSPatchRule1D::Error(const SplineSpace1D &X, bool rms)
+{
+   Compute();
+   if (!rms) { return MaxError(X); }
+   Vector r;
+   Residual(X, r, nullptr);
+   return std::sqrt((r * r) / r.Size());
 }
 
 real_t NURBSPatchRule1D::MinWeight()
