@@ -27,6 +27,9 @@ set(SRCS
   nurbs/orientation.cpp
   nurbs/tensor.cpp
   nurbs/transfer1d.cpp
+  nurbs/mesh_ext.cpp
+  nurbs/patch.cpp
+  nurbs/legacy.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp
@@ -60,6 +63,10 @@ set(HDRS
   nurbs/orientation.hpp
   nurbs/tensor.hpp
   nurbs/transfer1d.hpp
+  nurbs/mesh_ext.hpp
+  nurbs/patch.hpp
+  nurbs/spec.hpp
+  nurbs/legacy.hpp
   point.hpp
   pyramid.hpp
   quadrilateral.hpp

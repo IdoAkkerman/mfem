@@ -828,3 +828,230 @@ TEST_CASE("NURBSNew transfer operators", "[NURBSNew]")
       REQUIRE(err < 1e-12);
    }
 }
+
+namespace
+{
+
+// All conforming NURBS meshes of data/ and miniapps/nurbs/meshes.
+const char *legacy_meshes[] =
+{
+   "../../data/ball-nurbs.mesh",
+   "../../data/ball-nurbs-single-patch.mesh",
+   "../../data/beam-hex-nurbs.mesh",
+   "../../data/beam-quad-nurbs.mesh",
+   "../../data/beam-quad-nurbs-sf.mesh",
+   "../../data/cube-nurbs.mesh",
+   "../../data/disc-nurbs.mesh",
+   "../../data/disc-nurbs-single-patch.mesh",
+   "../../data/nurbs-segments2d.mesh",
+   "../../data/nurbs-segments2d-patches.mesh",
+   "../../data/nurbs-segments2d-patches-multispan.mesh",
+   "../../data/nurbs-segments3d.mesh",
+   "../../data/nurbs-segments3d-patches.mesh",
+   "../../data/pipe-nurbs-2d.mesh",
+   "../../data/pipe-nurbs-log.mesh",
+   "../../data/pipe-nurbs.mesh",
+   "../../data/segment-nurbs.mesh",
+   "../../data/square-disc-nurbs.mesh",
+   "../../data/square-disc-nurbs-patch.mesh",
+   "../../data/square-nurbs.mesh",
+   "../../data/square-nurbs-pw.mesh",
+   "../../miniapps/nurbs/meshes/3patch-nurbs-flipedge.mesh",
+   "../../miniapps/nurbs/meshes/3patch-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/cube-nurbs-deformed.mesh",
+   "../../miniapps/nurbs/meshes/cube-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/ijk-hex-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/plus-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/plus-nurbs-permuted.mesh",
+   "../../miniapps/nurbs/meshes/square-nurbs-deformed.mesh",
+   "../../miniapps/nurbs/meshes/square-nurbs-distorted.mesh",
+   "../../miniapps/nurbs/meshes/square-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/two-cubes-nurbs-autoedge.mesh",
+   "../../miniapps/nurbs/meshes/two-cubes-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh",
+   "../../miniapps/nurbs/meshes/two-squares-nurbs-autoedge.mesh",
+   "../../miniapps/nurbs/meshes/two-squares-nurbs.mesh",
+   "../../miniapps/nurbs/meshes/two-squares-nurbs-rot.mesh"
+};
+
+// Physical point of patch p at parameter u, from the homogeneous net.
+void EvalGeometry(const nurbs::LegacyNURBS &L, int p, const real_t *u,
+                  Vector &x)
+{
+   const nurbs::MeshExtension &mext = *L.mext;
+   std::vector<nurbs::Knots> kv;
+   for (int d = 0; d < mext.Dimension(); d++)
+   {
+      kv.push_back(L.nodes.PatchKnots(mext, p, d));
+   }
+   std::unique_ptr<nurbs::Patch> P(nurbs::Patch::New(kv));
+   Vector hx;
+   P->Evaluate(L.nets[p], L.vdim + 1, u, hx);
+   x.SetSize(L.vdim);
+   for (int l = 0; l < L.vdim; l++) { x(l) = hx(l)/hx(L.vdim); }
+}
+
+} // namespace
+
+TEST_CASE("NURBSNew topology and reader", "[NURBSNew]")
+{
+   for (const char *fname : legacy_meshes)
+   {
+      INFO("mesh: " << fname);
+      Mesh old(fname, 1, 1);
+      REQUIRE(old.NURBSExt() != nullptr);
+      const NURBSExtension &oext = *old.NURBSExt();
+
+      nurbs::LegacyNURBS L;
+      nurbs::TranslateLegacyNURBSMesh(old, L);
+      const nurbs::MeshExtension &mext = *L.mext;
+      const int dim = mext.Dimension();
+      REQUIRE(dim == old.Dimension());
+      REQUIRE(L.vdim == old.SpaceDimension());
+      REQUIRE(mext.NumPatches() == oext.GetNP());
+
+      // Knot classes and directions agree with the old code: the old knot
+      // vector of every patch direction (in the patch direction) equals the
+      // class knot vector read in the patch direction.
+      for (int p = 0; p < mext.NumPatches(); p++)
+      {
+         Array<const KnotVector*> okv;
+         oext.GetPatchKnotVectors(p, okv);
+         for (int d = 0; d < dim; d++)
+         {
+            Vector t(okv[d]->Size());
+            for (int i = 0; i < t.Size(); i++) { t(i) = (*okv[d])[i]; }
+            nurbs::Knots ok(okv[d]->GetOrder(), t);
+            REQUIRE(nurbs::KnotMatch(ok, 1, L.nodes.PatchKnots(mext, p, d), 1));
+         }
+      }
+      // Elements: same count, same order, same patch and knot span.
+      REQUIRE(mext.GetNE() == old.GetNE());
+      REQUIRE(mext.GetNBE() == old.GetNBE());
+      REQUIRE(mext.GetNV() == old.GetNV());
+      for (int e = 0; e < old.GetNE(); e++)
+      {
+         int ijk[3];
+         const int p = mext.GetElementPatch(e, ijk);
+         REQUIRE(p == oext.GetElementPatch(e));
+         Array<int> oijk(std::max(dim, 2)); // the old 1D table has 2 columns
+         oext.GetElementIJK(e, oijk);
+         Array<const KnotVector*> okv;
+         oext.GetPatchKnotVectors(p, okv);
+         for (int d = 0; d < dim; d++)
+         {
+            Vector bp;
+            mext.GetPatchBreakpoints(p, d, bp);
+            const int s = okv[d]->GetOrder() + oijk[d];
+            REQUIRE(bp(ijk[d]) == MFEM_Approx((*okv[d])[s]));
+            REQUIRE(bp(ijk[d] + 1) == MFEM_Approx((*okv[d])[s + 1]));
+         }
+      }
+
+      // Geometry: the translated nets reproduce the old transformation.
+      {
+         const IntegrationRule &ir =
+            IntRules.Get(old.GetElementBaseGeometry(0), 3);
+         Vector xo, xn;
+         for (int e = 0; e < old.GetNE(); e++)
+         {
+            int ijk[3];
+            const int p = mext.GetElementPatch(e, ijk);
+            ElementTransformation *T = old.GetElementTransformation(e);
+            for (int q = 0; q < ir.GetNPoints(); q++)
+            {
+               const IntegrationPoint &ip = ir.IntPoint(q);
+               T->Transform(ip, xo);
+               real_t u[3], ipx[3] = {ip.x, ip.y, ip.z};
+               for (int d = 0; d < dim; d++)
+               {
+                  Vector bp;
+                  mext.GetPatchBreakpoints(p, d, bp);
+                  u[d] = bp(ijk[d]) + ipx[d]*(bp(ijk[d] + 1) - bp(ijk[d]));
+               }
+               EvalGeometry(L, p, u, xn);
+               xn -= xo;
+               REQUIRE(xn.Normlinf() < 1e-12*std::max(real_t(1), xo.Normlinf()));
+            }
+         }
+      }
+
+      // Vertex numbering: a vertex shared by several patches gets the same
+      // physical position from each of them.
+      {
+         const nurbs::EntityNumbering &vn = mext.VertexNumbering();
+         std::vector<Vector> pos(vn.Size());
+         Array<int> n;
+         for (int p = 0; p < mext.NumPatches(); p++)
+         {
+            vn.PatchSizes(p, n);
+            std::vector<Vector> bp(dim);
+            for (int d = 0; d < dim; d++) { mext.GetPatchBreakpoints(p, d, bp[d]); }
+            const Array<int> &map = vn.PatchMap(p);
+            const int n1 = (dim > 1) ? n[1] : 1, n2 = (dim > 2) ? n[2] : 1;
+            for (int k = 0; k < n2; k++)
+               for (int j = 0; j < n1; j++)
+                  for (int i = 0; i < n[0]; i++)
+                  {
+                     real_t u[3];
+                     u[0] = bp[0](i);
+                     if (dim > 1) { u[1] = bp[1](j); }
+                     if (dim > 2) { u[2] = bp[2](k); }
+                     Vector x;
+                     EvalGeometry(L, p, u, x);
+                     const int v = map[i + n[0]*(j + n1*k)];
+                     REQUIRE(v >= 0);
+                     REQUIRE(v < vn.Size());
+                     if (pos[v].Size() == 0) { pos[v] = x; }
+                     else
+                     {
+                        x -= pos[v];
+                        REQUIRE(x.Normlinf() < 1e-12);
+                     }
+                  }
+         }
+         for (int v = 0; v < vn.Size(); v++) { REQUIRE(pos[v].Size() == L.vdim); }
+
+         // Boundary patches: their points are points of the patches.
+         for (int b = 0; b < mext.NumBdrPatches(); b++)
+         {
+            const Array<int> &map = vn.BdrPatchMap(b);
+            for (int i = 0; i < map.Size(); i++)
+            {
+               REQUIRE(map[i] >= 0);
+               REQUIRE(map[i] < vn.Size());
+            }
+         }
+      }
+
+      // Boundary elements are faces of the new mesh: build the mesh topology
+      // and check that every boundary element is a boundary face.
+      {
+         Array<Element*> elements, boundary;
+         mext.GetElementTopo(elements);
+         mext.GetBdrElementTopo(boundary);
+         Mesh m(dim, mext.GetNV(), elements.Size(), boundary.Size(), L.vdim);
+         for (int v = 0; v < mext.GetNV(); v++)
+         {
+            real_t c[3] = {0.0, 0.0, 0.0};
+            m.AddVertex(c);
+         }
+         for (Element *el : elements) { m.AddElement(el); }
+         for (Element *el : boundary) { m.AddBdrElement(el); }
+         m.FinalizeTopology(false);
+         for (int be = 0; be < m.GetNBE(); be++)
+         {
+            const int f = m.GetBdrElementFaceIndex(be);
+            int e1, e2;
+            m.GetFaceElements(f, &e1, &e2);
+            REQUIRE(e1 >= 0);
+            if (dim > 1) { REQUIRE(e2 < 0); }
+         }
+         // attribute counts agree with the old mesh
+         std::map<int, int> na, no;
+         for (int be = 0; be < m.GetNBE(); be++) { na[m.GetBdrAttribute(be)]++; }
+         for (int be = 0; be < old.GetNBE(); be++) { no[old.GetBdrAttribute(be)]++; }
+         REQUIRE(na == no);
+      }
+   }
+}
