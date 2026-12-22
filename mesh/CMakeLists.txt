@@ -23,6 +23,9 @@ set(SRCS
   ncmesh.cpp
   ncnurbs.cpp
   nurbs.cpp
+  nurbs/knots.cpp
+  nurbs/orientation.cpp
+  nurbs/tensor.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp
@@ -52,6 +55,9 @@ set(HDRS
   ncmesh.hpp
   ncnurbs.hpp
   nurbs.hpp
+  nurbs/knots.hpp
+  nurbs/orientation.hpp
+  nurbs/tensor.hpp
   point.hpp
   pyramid.hpp
   quadrilateral.hpp
