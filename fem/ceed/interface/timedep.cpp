@@ -640,24 +640,35 @@ void TimeDepOperator::UpdateQCoeff(real_t t)
 
 namespace
 {
-// z[pos[i]] = w[i]*x[i]
-void Pack(const Vector &x, const Vector &w, const Array<int> &pos, Vector &z)
+// True if the libCEED operators run on the device.
+bool CeedOnDevice()
+{
+   CeedMemType mem;
+   CeedGetPreferredMemType(internal::ceed, &mem);
+   return Device::Allows(Backend::DEVICE_MASK) && mem == CEED_MEM_DEVICE;
+}
+
+// z[pos[i]] = w[i]*x[i], on the device if @a dev (independent of the
+// UseDevice() flags of the vectors)
+void Pack(const Vector &x, const Vector &w, const Array<int> &pos, Vector &z,
+          bool dev)
 {
    const int n = x.Size();
-   const auto xd = x.Read();
-   const auto wd = w.Read();
-   const auto pd = pos.Read();
-   auto zd = z.ReadWrite();
-   mfem::forall(n, [=] MFEM_HOST_DEVICE (int i) { zd[pd[i]] = wd[i]*xd[i]; });
+   const auto xd = mfem::Read(x.GetMemory(), n, dev);
+   const auto wd = mfem::Read(w.GetMemory(), n, dev);
+   const auto pd = mfem::Read(pos.GetMemory(), n, dev);
+   auto zd = mfem::ReadWrite(z.GetMemory(), z.Size(), dev);
+   mfem::forall_switch(dev, n, [=] MFEM_HOST_DEVICE (int i)
+   {
+      zd[pd[i]] = wd[i]*xd[i];
+   });
 }
 }
 
 void TimeDepOperator::Apply(bool jacobian, Vector &y)
 {
-   CeedMemType mem;
-   CeedGetPreferredMemType(internal::ceed, &mem);
-   const bool dev = Device::Allows(Backend::DEVICE_MASK) && mem == CEED_MEM_DEVICE;
-   if (!dev) { mem = CEED_MEM_HOST; }
+   const bool dev = CeedOnDevice();
+   const CeedMemType mem = dev ? CEED_MEM_DEVICE : CEED_MEM_HOST;
 
    Vector &z = jacobian ? zj : zr;
    CeedVector z_ceed = jacobian ? zj_ceed : zr_ceed;
@@ -668,8 +679,8 @@ void TimeDepOperator::Apply(bool jacobian, Vector &y)
       yw.UseDevice(true);
       yw = 0.0;
    }
-   const CeedScalar *zp = dev ? z.Read() : z.HostRead();
-   CeedScalar *yp = dev ? out.ReadWrite() : out.HostReadWrite();
+   const CeedScalar *zp = mfem::Read(z.GetMemory(), z.Size(), dev);
+   CeedScalar *yp = mfem::ReadWrite(out.GetMemory(), out.Size(), dev);
    PCeedChk(CeedVectorSetArray(z_ceed, mem, CEED_USE_POINTER,
                                const_cast<CeedScalar*>(zp)));
    PCeedChk(CeedVectorSetArray(y_ceed, mem, CEED_USE_POINTER, yp));
@@ -695,8 +706,8 @@ void TimeDepOperator::AddMult(real_t t, real_t dt, const Vector &x,
                "invalid vector sizes");
    UpdateQCoeff(t);
    UpdateContext(t, dt);
-   Pack(x, wts, zr_x, zr);
-   Pack(k, wts, zr_k, zr);
+   Pack(x, wts, zr_x, zr, CeedOnDevice());
+   Pack(k, wts, zr_k, zr, CeedOnDevice());
    Apply(false, y);
 }
 
@@ -706,8 +717,8 @@ void TimeDepOperator::SetLinearizationPoint(real_t t, real_t dt,
    MFEM_VERIFY(x.Size() == Size() && k.Size() == Size(),
                "invalid vector sizes");
    lin_t = t; lin_dt = dt;
-   Pack(x, wts, zj_x, zj);
-   Pack(k, wts, zj_k, zj);
+   Pack(x, wts, zj_x, zj, CeedOnDevice());
+   Pack(k, wts, zj_k, zj, CeedOnDevice());
    lin_set = true;
 }
 
@@ -718,7 +729,7 @@ void TimeDepOperator::AddMultJacobian(const Vector &d, Vector &y)
                "invalid vector sizes");
    UpdateQCoeff(lin_t);
    UpdateContext(lin_t, lin_dt);
-   Pack(d, wts, zj_d, zj);
+   Pack(d, wts, zj_d, zj, CeedOnDevice());
    Apply(true, y);
 }
 

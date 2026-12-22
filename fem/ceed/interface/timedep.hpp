@@ -96,7 +96,8 @@ struct TimeDepIntegratorInfo
     All vectors are block L-vectors (the local vectors of the fields,
     concatenated in field order). The elements are grouped by their reference
     basis: one group for standard H1 meshes, one group per knot-span pattern
-    for NURBS meshes. Each group is a sub-operator of a composite CeedOperator
+    for NURBS meshes. Each group is a CeedOperator (applied one after the
+    other; no composite operator, whose number of sub-operators is limited)
     with non-tensor bases that are tabulated from the finite elements at the
     quadrature points. Second derivatives come from two extra "Hessian bases"
     per field. Rational (NURBS) fields use the polynomial basis on weighted

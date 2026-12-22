@@ -388,6 +388,7 @@ int main(int argc, char *argv[])
 
       x_u.GetTrueDofs(xp.GetBlock(0));
       x_p.GetTrueDofs(xp.GetBlock(1));
+      xp.SyncFromBlocks();
 
       if (nstate == 1 && rdc.GetField("du") && rdc.GetField("dp"))
       {
@@ -396,6 +397,7 @@ int main(int argc, char *argv[])
 
          dx_u[0]->GetTrueDofs(dxp.GetBlock(0));
          dx_p[0]->GetTrueDofs(dxp.GetBlock(1));
+         dxp.SyncFromBlocks();
 
          ode_solver_ws->GetState().Append(dxp);
       }
@@ -411,6 +413,7 @@ int main(int argc, char *argv[])
 
       x_u.GetTrueDofs(xp.GetBlock(0));
       x_p.GetTrueDofs(xp.GetBlock(1));
+      xp.SyncFromBlocks();
 
       // Visualize initial condition
       vdc.SetCycle(0);
@@ -545,6 +548,7 @@ int main(int argc, char *argv[])
 
          // Copy solution in grid functions
          add (fac, xp0,(1.0-fac), xp, xpi);
+         xpi.SyncToBlocks();
          x_u = xpi.GetBlock(0);
          x_p = xpi.GetBlock(1);
 

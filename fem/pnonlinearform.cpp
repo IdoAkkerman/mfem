@@ -1166,6 +1166,7 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       fes[s]->GetProlongationMatrix()->Mult(
          dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+   dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
 
@@ -1262,6 +1263,7 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       ys_true.GetBlock(s).SetSubVector(*ess_tdofs[s], 0.0);
    }
    ys_true.SyncFromBlocks();
+   ys_true.SyncAliasMemory(y);
 }
 
 /// Return the local gradient matrix for the given true-dof vector x
@@ -1277,6 +1279,7 @@ const BlockOperator & ParBlockTimeDepNonlinearForm::GetLocalGradient(
       fes[s]->GetProlongationMatrix()->Mult(
          dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+   dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
 
@@ -1461,6 +1464,7 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
       fes[s]->GetProlongationMatrix()->Mult(
          dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+   dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
 

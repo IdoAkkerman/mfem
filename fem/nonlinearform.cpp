@@ -2427,6 +2427,7 @@ const BlockVector &BlockTimeDepNonlinearForm::ProlongateRate(
             aux3.GetBlock(s) = bdx.GetBlock(s);
          }
       }
+      aux3.SyncFromBlocks();
       return aux3;
    }
    return bdx;
@@ -2849,10 +2850,18 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
    by.SyncFromBlocks();
 
    // Domain integrators evaluated with libCEED
+   bool ceed_used = false;
    for (int k = 0; k < ceed_ops.Size(); ++k)
    {
-      if (ceed_ops[k]) { ceed_ops[k]->AddMult(t, dt, bx, bdx, by); }
+      if (ceed_ops[k])
+      {
+         ceed_ops[k]->AddMult(t, dt, bx, bdx, by);
+         ceed_used = true;
+      }
    }
+   // 'by' may be an alias of the caller's vector, whose blocks are used on
+   // the host: move the result to the host (no-op without a device).
+   if (ceed_used) { by.HostReadWrite(); }
 }
 
 void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
@@ -2889,6 +2898,9 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       }
       by.GetBlock(s).SetSubVector(*ess_tdofs[s], 0.0);
    }
+   // The blocks were written through aliases: update by and y
+   by.SyncFromBlocks();
+   by.SyncAliasMemory(y);
 }
 
 void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
@@ -3483,12 +3495,18 @@ TimeDepCeedGradient::TimeDepCeedGradient(
 
 void TimeDepCeedGradient::Mult(const Vector &x, Vector &y) const
 {
-   xt = x;
-   xt.SetSubVector(ess, 0.0);
+   // The prolongations and the assembled CPU part run on the host; the
+   // libCEED operators move their data as needed. Sub-vectors are aliases, so
+   // their memory is synchronized with the base vectors explicitly.
+   xt.SetSize(x.Size());
+   xt = x.HostRead();
+   real_t *xth = xt.HostReadWrite();
+   for (int i = 0; i < ess.Size(); i++) { xth[ess[i]] = 0.0; }
    xl.SetSize(loff.Last());
    xl.UseDevice(true);
    yl.SetSize(loff.Last());
    yl.UseDevice(true);
+   xl.HostWrite();
    const int nb = toff.Size() - 1;
    for (int s = 0; s < nb; s++)
    {
@@ -3496,23 +3514,26 @@ void TimeDepCeedGradient::Mult(const Vector &x, Vector &y) const
       Vector xls(xl, loff[s], loff[s+1] - loff[s]);
       if (P.Size() && P[s]) { P[s]->Mult(xts, xls); }
       else { xls = xts; }
+      xls.SyncAliasMemory(xl);
    }
    yl = 0.0;
    for (int k = 0; k < ops.Size(); k++) { ops[k]->AddMultJacobian(xl, yl); }
+   yl.HostReadWrite();
    if (cpu) { cpu->AddMult(xl, yl); }
+   y.HostWrite();
    for (int s = 0; s < nb; s++)
    {
       Vector yts(y, toff[s], toff[s+1] - toff[s]);
       Vector yls(yl, loff[s], loff[s+1] - loff[s]);
+      yls.SyncMemory(yl);
       if (P.Size() && P[s]) { P[s]->MultTranspose(yls, yts); }
       else { yts = yls; }
+      yts.SyncAliasMemory(y);
    }
    // Essential dofs: identity
-   const int ne = ess.Size();
-   const auto ie = ess.Read();
-   const auto xd = x.Read();
-   auto yd = y.ReadWrite();
-   mfem::forall(ne, [=] MFEM_HOST_DEVICE (int i) { yd[ie[i]] = xd[ie[i]]; });
+   const real_t *xh = x.HostRead();
+   real_t *yh = y.HostReadWrite();
+   for (int i = 0; i < ess.Size(); i++) { yh[ess[i]] = xh[ess[i]]; }
 }
 
 BlockTimeDepNonlinearForm::~BlockTimeDepNonlinearForm()

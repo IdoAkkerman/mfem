@@ -842,9 +842,11 @@ void WeakBCIntegrator
 void NewtonSystemSolver::Norms(const Vector &r, Vector& lnorm) const
 {
    lnorm.SetSize(nvar);
+   // r may be valid only on the device (e.g. after r -= b)
+   real_t *rh = const_cast<real_t *>(r.HostRead());
    for (int i = 0; i < nvar; ++i)
    {
-      Vector r_i(r.GetData() + bOffsets[i], bOffsets[i+1] - bOffsets[i]);
+      Vector r_i(rh + bOffsets[i], bOffsets[i+1] - bOffsets[i]);
 #ifdef MFEM_USE_MPI
       if (parallel)
       {
