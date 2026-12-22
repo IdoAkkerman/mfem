@@ -155,6 +155,20 @@ if (MFEM_ENABLE_TESTING)
     endif()
   endforeach()
 
+  # Additional runs: boundary reactions of the time-dependent forms.
+  foreach(TEST_NAME ex50 ex51)
+    add_test(NAME ${TEST_NAME}_flux_ser
+      COMMAND ${TEST_NAME} -no-vis -m ../data/inline-quad.mesh -flux -tf 0.1)
+    if (MFEM_USE_MPI)
+      add_test(NAME ${TEST_NAME}p_flux_np=${MFEM_MPI_NP}
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+        ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:${TEST_NAME}p> -no-vis -m ../data/inline-quad.mesh
+        -flux -tf 0.1
+        ${MPIEXEC_POSTFLAGS})
+    endif()
+  endforeach()
+
   # Add CUDA/HIP tests.
   set(DEVICE_EXAMPLES
       # serial examples with device support:
