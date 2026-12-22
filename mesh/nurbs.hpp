@@ -342,6 +342,22 @@ public:
    /// Reverse the knots.
    void Flip();
 
+   /** @brief Turn this clamped (open) knot vector into an unclamped periodic
+       one, for C^{p-1} periodic spaces.
+
+       The p repeated knots at each end are replaced by the periodic extension
+       of the interior knot spacing: the left ghost knots copy the last p
+       spacings and the right ghost knots copy the first p spacings. The
+       interior knots, the number of control points and the number of elements
+       are unchanged. Requires more elements than the order (N > p).
+
+       @note An unclamped knot vector can not be refined or degree elevated:
+       refine and elevate first, unclamp last. */
+   void MakePeriodic();
+
+   /// Return true if this knot vector was unclamped by MakePeriodic().
+   bool IsPeriodic() const { return periodic; }
+
    /** @brief Print the order, number of control points, and knots.
 
        The output is formatted for writing a mesh to file. This function is
@@ -386,6 +402,10 @@ public:
    /** @brief Flag to indicate whether the KnotVector has been coarsened, which
        means it is ready for non-nested refinement. */
    bool coarse;
+
+protected:
+   /// True if the knot vector is unclamped periodic, see MakePeriodic().
+   bool periodic = false;
 };
 
 
@@ -706,6 +726,11 @@ protected:
    Array<int> master;
    Array<int> slave;
 
+   /** @brief If true, the periodic boundaries are connected with C^{p-1}
+       continuity (unclamped knots, p identified layers of control points)
+       instead of C^0. See ConnectBoundaries(Array<int>&, Array<int>&, bool). */
+   bool periodic_smooth = false;
+
    /// Global mesh offsets, meshOffsets == meshVertexOffsets
    Array<int> v_meshOffsets;
    Array<int> e_meshOffsets;
@@ -814,6 +839,27 @@ protected:
    void ConnectBoundaries1D(int bnd0, int bnd1);
    void ConnectBoundaries2D(int bnd0, int bnd1);
    void ConnectBoundaries3D(int bnd0, int bnd1);
+
+   /** @brief Return the pairs of DOFs (global, before applying d_to_d) that
+       are identified by a C^0 periodic connection of boundary patches
+       @a bnd0 and @a bnd1: @a dofs0[i] is identified with @a dofs1[i]. */
+   void GetBoundaryDofPairs(int bnd0, int bnd1, Array<int> &dofs0,
+                            Array<int> &dofs1) const;
+
+   /** @brief Connect all master/slave boundary pairs with C^{p-1}
+       continuity: unclamp the knot vectors normal to each pair and identify
+       p layers of control points (j <-> N+j). Sets d_to_d (not cleaned). */
+   void ConnectBoundariesSmooth();
+
+   /** @brief Find the patch face whose DOFs are @a fdofs. Return the patch
+       index, the normal direction @a dir, the @a side (0: low, 1: high) and
+       the patch-local indices @a ijk (3 per DOF). Return false if no patch
+       has these DOFs on one face. */
+   bool FindPatchFace(const Array<int> &fdofs, int &patch, int &dir,
+                      int &side, Array<int> &ijk) const;
+
+   /// Raise an error if this extension is C^{p-1} periodic (unclamped).
+   void CheckNotPeriodicSmooth(const char *func) const;
 
    /** @brief Set the mesh and space offsets, and also count the global
    @a NumOfVertices and the global @a NumOfDofs. */
@@ -955,8 +1001,52 @@ public:
    /// Copy assignment not supported.
    NURBSExtension& operator=(const NURBSExtension&) = delete;
 
-   /// Generate connections between boundaries, such as periodic BCs.
-   void ConnectBoundaries(Array<int> &master, Array<int> &slave);
+   /** @brief Generate connections between boundaries, such as periodic BCs:
+       connect the periodic boundaries @a master[i] <-> @a slave[i]
+       (boundary attributes).
+
+       With @a smooth = false (default), only the boundary control points are
+       identified, which gives a C^0 periodic space.
+
+       With @a smooth = true, the space is C^{p-1} periodic (a true periodic
+       B-spline basis): the knot vector normal to each pair is unclamped (see
+       KnotVector::MakePeriodic()) and the p layers of control points next to
+       the boundaries are identified, j <-> N+j for j = 0..p-1, where N is the
+       number of knot spans. Limits:
+       - only for a solution-space extension, e.g. one made with
+         NURBSExtension(parent, order); never for the mesh (geometry)
+         extension;
+       - refine and elevate before calling this; the extension can not be
+         refined or elevated afterwards;
+       - each master/slave pair must be opposite faces of one patch, with
+         N > p in the normal direction, and all weights equal to 1;
+       - a knot vector shared by several patches must be periodic in all of
+         them. */
+   void ConnectBoundaries(Array<int> &master, Array<int> &slave,
+                          bool smooth = false);
+   /// Return true if the periodic connection is C^{p-1} (smooth).
+   bool IsPeriodicSmooth() const { return periodic_smooth; }
+
+   /** @brief Transfer a scalar field exactly from the space of @a coarse to
+       the space of this extension, by knot insertion.
+
+       Both extensions must have the same patch topology and orders, the
+       knots of @a coarse must be a subset of the knots of this extension
+       (nested spaces, e.g. this extension is built on a refined copy of the
+       coarse mesh), and each patch direction must be periodic (unclamped, see
+       ConnectBoundaries() with smooth = true) in both or in neither. For a
+       periodic direction the N periodic coefficients are unwrapped to the
+       periodic B-spline sequence, the new knots (and their periodic images)
+       are inserted, and the result is wrapped again.
+
+       @a xc holds the coefficients for all (global) DOFs of @a coarse, size
+       coarse.GetNTotalDof(); @a coarse must not be distributed. @a xf is set
+       for the active (local) DOFs of this extension, size GetNDof(). So this
+       extension may be the ParNURBSExtension of a ParFiniteElementSpace, and
+       @a xf its local (ParGridFunction) DOF vector. For a vector field call
+       this per component. */
+   void KnotInsertionTransfer(const NURBSExtension &coarse, const Vector &xc,
+                              Vector &xf) const;
    const Array<int> &GetMaster() const { return master; }
    Array<int> &GetMaster()  { return master; }
    const Array<int> &GetSlave() const { return slave; }
