@@ -103,6 +103,34 @@ ParMesh& ParMesh::operator=(ParMesh &&mesh)
    return *this;
 }
 
+ParMesh::ParMesh(const ParFiniteElementSpace &ho_fes, Mesh &lor_mesh)
+   : ParMesh(ho_fes.GetComm(), lor_mesh,
+             GetDofCompatiblePartitioning(ho_fes, lor_mesh).GetData())
+{
+   // The temporary partitioning array lives until the delegated constructor
+   // has completed.
+}
+
+Array<int> ParMesh::GetDofCompatiblePartitioning(
+   const ParFiniteElementSpace &ho_fes, Mesh &lor_mesh)
+{
+   const ParNURBSExtension *ho_ext =
+      dynamic_cast<const ParNURBSExtension *>(ho_fes.GetNURBSext());
+   MFEM_VERIFY(ho_ext, "The high-order space must be a scalar NURBS space.");
+   MFEM_VERIFY(lor_mesh.IsNURBS(), "The low-order mesh must be a NURBS mesh.");
+   MFEM_VERIFY(lor_mesh.NURBSExt()->GetNP() == ho_ext->GetNP(),
+               "The low- and high-order meshes have a different number of "
+               "patches.");
+
+   NURBSFECollection lor_fec(1);
+   FiniteElementSpace lor_fes(&lor_mesh, &lor_fec);
+
+   Array<int> partitioning;
+   ho_ext->GetDofCompatiblePartitioning(lor_fes.GetElementToDofTable(),
+                                        partitioning);
+   return partitioning;
+}
+
 ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
                  int part_method)
    : glob_elem_offset(-1)

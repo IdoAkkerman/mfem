@@ -5883,6 +5883,7 @@ ParNURBSExtension::ParNURBSExtension(NURBSExtension *parent,
 
    MFEM_VERIFY(par_parent->partitioning,
                "parent ParNURBSExtension has no partitioning!");
+   par_parent->partitioning.Copy(partitioning);
 
    // Support for the case when 'parent' is not a local NURBSExtension, i.e.
    // NumOfActiveElems is not the same as in 'par_parent'. In that case, we
@@ -6070,6 +6071,60 @@ Table *ParNURBSExtension::Get3DGlobalElementDofTable()
    }
    // We must NOT sort gel_dof_list in this case.
    return (new Table(GetGNE(), gel_dof_list));
+}
+
+void ParNURBSExtension::GetDofCompatiblePartitioning(
+   const Table &elem_dof, Array<int> &part) const
+{
+   // GetGlobalElementDofTable() does not modify the object, but it is not
+   // declared const since NURBSPatchMap takes a non-const pointer.
+   Table *glob_elem_dof =
+      const_cast<ParNURBSExtension*>(this)->GetGlobalElementDofTable();
+
+   const int ndof = GetNTotalDof();
+   MFEM_VERIFY(glob_elem_dof->Width() == ndof, "internal error");
+   MFEM_VERIFY(elem_dof.Width() == ndof,
+               "The number of DOFs in 'elem_dof' (" << elem_dof.Width()
+               << ") does not match this extension (" << ndof << ")!");
+
+   // For each global DOF, the sorted list of ranks that hold it, i.e. the
+   // ranks of all elements (in this extension) that contain the DOF.
+   Table dof_rank;
+   Transpose(*glob_elem_dof, dof_rank, ndof);
+   delete glob_elem_dof;
+   for (int i = 0; i < dof_rank.Size_of_connections(); i++)
+   {
+      dof_rank.GetJ()[i] = partitioning[dof_rank.GetJ()[i]];
+   }
+   dof_rank.SortRows();
+
+   // Assign each element to the lowest rank common to all of its DOFs.
+   part.SetSize(elem_dof.Size());
+   for (int e = 0; e < elem_dof.Size(); e++)
+   {
+      const int nd = elem_dof.RowSize(e);
+      const int *dofs = elem_dof.GetRow(e);
+      MFEM_VERIFY(nd > 0, "element " << e << " has no DOFs!");
+
+      // Candidate ranks are those of the first DOF, in increasing order.
+      const int ncand = dof_rank.RowSize(dofs[0]);
+      const int *cand = dof_rank.GetRow(dofs[0]);
+      part[e] = -1;
+      for (int c = 0; c < ncand && part[e] < 0; c++)
+      {
+         if (c > 0 && cand[c] == cand[c-1]) { continue; }
+         bool common = true;
+         for (int j = 1; j < nd && common; j++)
+         {
+            const int *r = dof_rank.GetRow(dofs[j]);
+            const int nr = dof_rank.RowSize(dofs[j]);
+            common = std::binary_search(r, r + nr, cand[c]);
+         }
+         if (common) { part[e] = cand[c]; }
+      }
+      MFEM_VERIFY(part[e] >= 0, "No MPI rank holds all DOFs of element " << e
+                  << "; the DOFs of the two discretizations do not match.");
+   }
 }
 
 void ParNURBSExtension::SetActive(const int *partition,

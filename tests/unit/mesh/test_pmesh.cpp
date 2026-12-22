@@ -316,6 +316,131 @@ TEST_CASE("ParMesh MakeRefined tetrahedra shared faces", "[Parallel][ParMesh]")
    REQUIRE(refined.CheckElementOrientation(false) == 0);
 }
 
+/// Create a linear NURBS mesh with the same patch topology and the same number
+/// of DOFs per patch direction as the NURBS space defined by @a ext, so that
+/// the global DOFs of the two coincide. The geometry is not relevant here: the
+/// control points are placed uniformly in the parameter domain of each patch.
+static Mesh MakeLinearNURBSMesh(const NURBSExtension &ext)
+{
+   const int dim = ext.Dimension();
+   const Mesh patch_topo = ext.GetPatchTopology();
+
+   std::vector<std::unique_ptr<KnotVector>> kvs;
+   Array<const NURBSPatch*> patches(ext.GetNP());
+   for (int p = 0; p < ext.GetNP(); p++)
+   {
+      Array<const KnotVector*> ho_kv, kv(dim);
+      ext.GetPatchKnotVectors(p, ho_kv);
+      int n[3] = {1, 1, 1};
+      for (int d = 0; d < dim; d++)
+      {
+         n[d] = ho_kv[d]->GetNCP();
+         Vector knots(n[d]);
+         for (int i = 0; i < n[d]; i++) { knots[i] = real_t(i)/(n[d] - 1); }
+         kvs.emplace_back(new KnotVector(1, knots));
+         REQUIRE(kvs.back()->GetNCP() == n[d]);
+         kv[d] = kvs.back().get();
+      }
+      NURBSPatch *patch = new NURBSPatch(kv, dim + 1);
+      for (int k = 0; k < n[2]; k++)
+         for (int j = 0; j < n[1]; j++)
+            for (int i = 0; i < n[0]; i++)
+            {
+               const real_t x[4] = {real_t(i)/(n[0] - 1), real_t(j)/(n[1] - 1),
+                                    real_t(k)/(n[2] - 1), 1.0
+                                   };
+               for (int l = 0; l <= dim; l++)
+               {
+                  const real_t xl = (l == dim) ? 1.0 : x[l];
+                  if (dim == 1) { (*patch)(i, l) = xl; }
+                  else if (dim == 2) { (*patch)(i, j, l) = xl; }
+                  else { (*patch)(i, j, k, l) = xl; }
+               }
+            }
+      patches[p] = patch;
+   }
+
+   NURBSExtension lo_ext(&patch_topo, patches);
+   for (auto *p : patches) { delete p; }
+   return Mesh(lo_ext);
+}
+
+TEST_CASE("ParMeshDofCompatiblePartitioning", "[Parallel], [ParMesh], [NURBS]")
+{
+   const auto mesh_fname = GENERATE("../../data/beam-quad-nurbs.mesh",
+                                    "../../data/square-disc-nurbs.mesh",
+                                    "../../miniapps/nurbs/meshes/"
+                                    "two-squares-nurbs-rot.mesh",
+                                    "../../data/cube-nurbs.mesh",
+                                    "../../data/beam-hex-nurbs.mesh");
+   const int order = GENERATE(2, 3);
+   // If true, the mesh is elevated to the space order (same NURBSExtension
+   // order for mesh and space); otherwise only the space has order 'order'.
+   const bool elevate_mesh = GENERATE(false, true);
+   CAPTURE(mesh_fname, order, elevate_mesh);
+
+   const MPI_Comm comm = MPI_COMM_WORLD;
+   int nranks;
+   MPI_Comm_size(comm, &nranks);
+
+   // Serial high-order mesh. Refining before elevating gives repeated knots
+   // (reduced continuity) when the original order is lower than 'order'.
+   Mesh ho_mesh(mesh_fname, 1, 1);
+   ho_mesh.NURBSUniformRefinement(ho_mesh.Dimension() == 3 ? 2 : 3);
+   if (elevate_mesh) { ho_mesh.DegreeElevate(order, order); }
+
+   // Serial high-order space with global DOF values equal to the DOF index.
+   // A NURBS space of a different order than the mesh needs its own extension.
+   NURBSFECollection ho_fec(order);
+   NURBSExtension *ho_ext = (ho_mesh.NURBSExt()->GetOrder() == order) ? nullptr
+                            : new NURBSExtension(ho_mesh.NURBSExt(), order);
+   FiniteElementSpace ho_glob_fes(&ho_mesh, ho_ext, &ho_fec);
+   GridFunction ho_glob_x(&ho_glob_fes);
+   for (int i = 0; i < ho_glob_x.Size(); i++) { ho_glob_x[i] = i; }
+
+   // Partitioned high-order space and DOF-index function.
+   std::unique_ptr<int[]> ho_part(ho_mesh.GeneratePartitioning(nranks));
+   ParMesh ho_pmesh(comm, ho_mesh, ho_part.get());
+   ParGridFunction ho_x(&ho_pmesh, &ho_glob_x, ho_part.get());
+   const ParFiniteElementSpace &ho_fes = *ho_x.ParFESpace();
+
+   // Serial linear mesh with the same DOFs as the high-order space.
+   Mesh lo_mesh = MakeLinearNURBSMesh(*ho_glob_fes.GetNURBSext());
+
+   NURBSFECollection lo_fec(1);
+   FiniteElementSpace lo_glob_fes(&lo_mesh, &lo_fec);
+   REQUIRE(lo_glob_fes.GetVSize() == ho_glob_fes.GetVSize());
+   GridFunction lo_glob_x(&lo_glob_fes);
+   for (int i = 0; i < lo_glob_x.Size(); i++) { lo_glob_x[i] = i; }
+
+   // Partitioning compatible with the high-order space. Note that a serial
+   // NURBS mesh can be partitioned only once, hence the copy of 'lo_mesh'.
+   Mesh lo_mesh_copy(lo_mesh);
+   Array<int> lo_part = ParMesh::GetDofCompatiblePartitioning(ho_fes, lo_mesh);
+   REQUIRE(lo_part.Size() == lo_mesh.GetNE());
+   ParMesh lo_pmesh(ho_fes, lo_mesh);
+   ParMesh lo_pmesh_ref(comm, lo_mesh_copy, lo_part.GetData());
+   REQUIRE(lo_pmesh.GetNE() == lo_pmesh_ref.GetNE());
+   REQUIRE(lo_pmesh.GetNE() == std::count(lo_part.begin(), lo_part.end(),
+                                          lo_pmesh.GetMyRank()));
+
+   ParGridFunction lo_x(&lo_pmesh, &lo_glob_x, lo_part.GetData());
+   const ParFiniteElementSpace &lo_fes = *lo_x.ParFESpace();
+
+   // Identical true DOF distribution: same offsets, same global DOFs in the
+   // same order on every rank.
+   REQUIRE(lo_fes.GlobalTrueVSize() == ho_fes.GlobalTrueVSize());
+   REQUIRE(lo_fes.GetMyTDofOffset() == ho_fes.GetMyTDofOffset());
+   REQUIRE(lo_fes.GetTrueVSize() == ho_fes.GetTrueVSize());
+
+   Vector ho_tx, lo_tx;
+   ho_x.GetTrueDofs(ho_tx);
+   lo_x.GetTrueDofs(lo_tx);
+   REQUIRE(ho_tx.Size() == lo_tx.Size());
+   lo_tx -= ho_tx;
+   REQUIRE(lo_tx.Normlinf() == 0.0);
+}
+
 #endif // MFEM_USE_MPI
 
 } // namespace mfem

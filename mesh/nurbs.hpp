@@ -1256,6 +1256,28 @@ public:
    Table *GetGlobalElementDofTable();
 
    int GetElementProc(int e) { return partitioning[e]; }
+
+   /** @brief Compute a partitioning of the elements of a different
+       discretization that shares the global DOFs of this extension, such that
+       every DOF is owned by the same MPI rank in both discretizations.
+
+       The other discretization is described by its global element-to-DOF
+       table @a elem_dof, whose column indices must be the global DOF numbers
+       of this extension. A typical use is a low-order refined (LOR) NURBS
+       space with the same DOFs as a high-order NURBS space.
+
+       Each element in @a elem_dof is assigned to the lowest rank that holds
+       (as a true or ghost DOF) every DOF of that element. Because the owner of
+       a shared DOF is the lowest rank in its group, the resulting
+       partitioning gives every DOF the same owner, i.e. identical true DOF
+       distributions. The ghost DOFs may differ. No communication is
+       performed; all ranks compute the same result.
+
+       @param[in]  elem_dof      Global element-to-DOF table of the other
+                                 discretization.
+       @param[out] partitioning  MPI rank of each element in @a elem_dof. */
+   void GetDofCompatiblePartitioning(const Table &elem_dof,
+                                     Array<int> &partitioning) const;
 };
 #endif
 

@@ -29,6 +29,7 @@ namespace mfem
 class ParPumiMesh;
 #endif
 class ParGridFunction;
+class ParFiniteElementSpace;
 
 /// Class for parallel meshes
 class ParMesh : public Mesh
@@ -346,6 +347,31 @@ public:
        of face-neighbors). */
    ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_ = nullptr,
            int part_method = 1);
+
+   /** @brief Create a parallel mesh by partitioning the serial low-order NURBS
+       mesh @a lor_mesh such that its linear NURBS space has the same true DOF
+       distribution as the parallel NURBS space @a ho_fes.
+
+       The global DOFs of @a ho_fes and of the order 1 NURBS space on
+       @a lor_mesh must coincide, as is the case for a low-order refined (LOR)
+       NURBS discretization. A ParFiniteElementSpace with a linear
+       NURBSFECollection defined on the new mesh then owns exactly the same
+       global true DOFs on each rank as @a ho_fes, in the same order. See
+       GetDofCompatiblePartitioning() for details. */
+   ParMesh(const ParFiniteElementSpace &ho_fes, Mesh &lor_mesh);
+
+   /** @brief Return a partitioning of the elements of the serial low-order
+       NURBS mesh @a lor_mesh, such that every DOF of the order 1 NURBS space
+       on @a lor_mesh is owned by the same MPI rank as the matching DOF of
+       the parallel NURBS space @a ho_fes.
+
+       Each element of @a lor_mesh is assigned to the lowest rank that holds
+       all of its DOFs in @a ho_fes. Ghost DOFs of the two spaces may differ.
+       The mesh of @a ho_fes must have been created from a serial mesh. All
+       ranks compute the same result without communication.
+       See ParNURBSExtension::GetDofCompatiblePartitioning(). */
+   static Array<int> GetDofCompatiblePartitioning(
+      const ParFiniteElementSpace &ho_fes, Mesh &lor_mesh);
 
    /** Copy constructor. Performs a deep copy of (almost) all data, so that the
        source mesh can be modified (e.g. deleted, refined) without affecting the
