@@ -5,7 +5,7 @@
 // Sample runs:
 //    ex51 -m ../data/periodic-square.mesh
 //
-// Description:  This examples solves a time dependent nonlinear burgers equation
+// Description:  This example solves the time-dependent Burgers equation
 
 #include "mfem.hpp"
 #include <memory>

@@ -108,7 +108,7 @@ int main(int argc, char *argv[])
    args.AddOption(&restart, "-rs", "--restart", "-f", "--fresh",
                   "Restart from solution.");
    args.AddOption(&restart_interval, "-ri", "--restart-interval",
-                  "Interval between archieved time steps.\n\t"
+                  "Interval between archived time steps.\n\t"
                   "For negative values output is skipped.");
    args.AddOption(&dt_vis, "-dtv", "--dt_vis",
                   "Time interval between visualization points.");
