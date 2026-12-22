@@ -192,7 +192,11 @@ void DiffusionIntegrator::AssemblePatchPA(const int patch,
    Mesh *mesh = fes.GetMesh();
    SetupPatchBasisData(mesh, patch);
 
-   SetupPatchPA(patch, mesh);  // For full quadrature, unitWeights = false
+   // Each patch keeps its own quadrature point data, used by AddMultPatchPA.
+   if ((int) ppa_data.size() <= patch) { ppa_data.resize(patch + 1); }
+
+   // For full quadrature, unitWeights = false
+   SetupPatchPA(patch, mesh, ppa_data[patch]);
 }
 
 void DiffusionIntegrator::AddAbsMultPA(const Vector &x, Vector &y) const
@@ -246,7 +250,7 @@ void DiffusionIntegrator::AddMultPatchPA(const int patch, const Vector &x,
    auto X = Reshape(x.Read(), D1D[0], D1D[1], D1D[2]);
    auto Y = Reshape(y.ReadWrite(), D1D[0], D1D[1], D1D[2]);
 
-   const auto qd = Reshape(pa_data.Read(), Q1D[0]*Q1D[1]*Q1D[2],
+   const auto qd = Reshape(ppa_data[patch].Read(), Q1D[0]*Q1D[1]*Q1D[2],
                            (symmetric ? 6 : 9));
 
    // NOTE: the following is adapted from AssemblePatchMatrix_fullQuadrature

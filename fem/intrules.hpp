@@ -328,6 +328,18 @@ public:
    void GetIntegrationPointFrom1D(const int patch, int i, int j, int k,
                                   IntegrationPoint & ip);
 
+   /** @brief For tensor product rules defined on each patch by
+       SetPatchRules1D(), return the integration point with index (i,j,k) in
+       the reference coordinates of the element that contains it, see
+       GetPointElement(). Finalize() must be called first.
+
+       @details GetIntegrationPointFrom1D() returns the point in the knot
+       (patch parameter) coordinates of the 1D rules. An ElementTransformation
+       of a NURBS element expects coordinates in [0,1] on the element's knot
+       span, as returned by this method. The weight is the same in both. */
+   void GetElementIntegrationPointFrom1D(const int patch, int i, int j, int k,
+                                         IntegrationPoint & ip) const;
+
    /// @brief Finalize() must be called before this class can be used for
    /// assembly. In particular, it defines data used by GetPointElement().
    void Finalize(Mesh const& mesh);
@@ -365,6 +377,10 @@ private:
 
    std::vector<Array3D<int>> pointToElem;
    std::vector<std::vector<Array<int>>> patchRules1D_KnotSpan;
+
+   /// For each patch and dimension, the 1D rule points in the reference
+   /// coordinates [0,1] of their knot spans. Set by Finalize().
+   std::vector<std::vector<Array<real_t>>> patchRules1D_ElementCoord;
 
 #ifndef MFEM_THREAD_SAFE
    // This is a temporary quadrature rule for integrating over the

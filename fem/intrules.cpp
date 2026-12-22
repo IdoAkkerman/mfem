@@ -2824,6 +2824,28 @@ void NURBSMeshRules::GetIntegrationPointFrom1D(const int patch, int i, int j,
    }
 }
 
+void NURBSMeshRules::GetElementIntegrationPointFrom1D(
+   const int patch, int i, int j, int k, IntegrationPoint & ip) const
+{
+   MFEM_VERIFY((int) patchRules1D_ElementCoord.size() == npatches,
+               "Finalize() must be called first.");
+
+   ip.weight = (*patchRules1D(patch,0))[i].weight;
+   ip.x = patchRules1D_ElementCoord[patch][0][i];
+
+   if (dim > 1)
+   {
+      ip.weight *= (*patchRules1D(patch,1))[j].weight;
+      ip.y = patchRules1D_ElementCoord[patch][1][j];
+   }
+
+   if (dim > 2)
+   {
+      ip.weight *= (*patchRules1D(patch,2))[k].weight;
+      ip.z = patchRules1D_ElementCoord[patch][2][k];
+   }
+}
+
 void NURBSMeshRules::Finalize(Mesh const& mesh)
 {
    if ((int) pointToElem.size() == npatches) { return; }  // Already set
@@ -2835,6 +2857,7 @@ void NURBSMeshRules::Finalize(Mesh const& mesh)
 
    pointToElem.resize(npatches);
    patchRules1D_KnotSpan.resize(npatches);
+   patchRules1D_ElementCoord.resize(npatches);
 
    // First, find all the elements in each patch.
    std::vector<std::vector<int>> patchElements(npatches);
@@ -2854,6 +2877,7 @@ void NURBSMeshRules::Finalize(Mesh const& mesh)
    for (int p=0; p<npatches; ++p)
    {
       patchRules1D_KnotSpan[p].resize(dim);
+      patchRules1D_ElementCoord[p].resize(dim);
 
       // For each patch, get the range of ijk.
       mesh.NURBSext->GetPatchKnotVectors(p, pkv);
@@ -2885,6 +2909,7 @@ void NURBSMeshRules::Finalize(Mesh const& mesh)
       for (int d=0; d<dim; ++d)
       {
          patchRules1D_KnotSpan[p][d].SetSize(patchRules1D(p,d)->Size());
+         patchRules1D_ElementCoord[p][d].SetSize(patchRules1D(p,d)->Size());
 
          for (int r=0; r<patchRules1D(p,d)->Size(); ++r)
          {
@@ -2905,6 +2930,9 @@ void NURBSMeshRules::Finalize(Mesh const& mesh)
                if (kv0 <= ip.x && (ip.x < kv1 || rightEnd))
                {
                   found = true;
+                  // Reference coordinate of the point on its knot span.
+                  patchRules1D_ElementCoord[p][d][r] =
+                     (ip.x - kv0) / (kv1 - kv0);
                }
                else
                {

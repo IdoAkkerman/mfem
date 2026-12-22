@@ -586,3 +586,110 @@ TEST_CASE("NURBS NC-patch large meshes", "[MFEMData][NURBS]")
    mesh.NURBSUniformRefinement();
    REQUIRE(mesh.GetNE() == ne * std::pow(2, dim));
 }
+
+namespace patch_assembly
+{
+
+// Move the control points of a B-spline mesh (all weights 1) to curve the
+// geometry. The quadratic term makes the curving non-periodic in x, so that
+// patches that are translated copies of each other get different geometry.
+void CurveNodes(Mesh &mesh, real_t amp)
+{
+   GridFunction *nodes = mesh.GetNodes();
+   const FiniteElementSpace *nfes = nodes->FESpace();
+   for (int i = 0; i < nfes->GetNDofs(); ++i)
+   {
+      const int ix = nfes->DofToVDof(i, 0);
+      const int iy = nfes->DofToVDof(i, 1);
+      const int iz = nfes->DofToVDof(i, 2);
+      const real_t x = (*nodes)(ix), y = (*nodes)(iy), z = (*nodes)(iz);
+      (*nodes)(ix) = x + amp * sin(M_PI * y);
+      (*nodes)(iy) = y + amp * sin(M_PI * z);
+      (*nodes)(iz) = z + amp * (sin(M_PI * x) + 0.1 * x * x);
+   }
+}
+
+real_t Coeff(const Vector &x) { return 1.0 + x(0) * x(0) + x(1) * x(2); }
+
+} // namespace patch_assembly
+
+TEST_CASE("NURBS patch-wise diffusion assembly", "[NURBS]")
+{
+   using namespace patch_assembly;
+
+   // Single-patch and two-patch meshes, straight and curved.
+   auto mesh_fname = GENERATE("../../data/cube-nurbs.mesh",
+                              "../../data/beam-hex-nurbs.mesh");
+   const real_t amp = GENERATE(0.0, 0.1);
+   CAPTURE(mesh_fname, amp);
+
+   Mesh mesh(mesh_fname, 1, 1);
+   mesh.DegreeElevate(1);
+   mesh.UniformRefinement();
+   if (amp != 0.0) { CurveNodes(mesh, amp); }
+   const int dim = mesh.Dimension();
+
+   FiniteElementSpace fes(&mesh, mesh.GetNodes()->OwnFEC());
+   FunctionCoefficient q(Coeff);
+
+   // The same 1D Gauss rule on every knot span, for patch-wise and
+   // element-wise assembly, so that all results agree to round-off.
+   const int ir_order = 6;
+   const IntegrationRule &ir1D = IntRules.Get(Geometry::SEGMENT, ir_order);
+   NURBSMeshRules rules(mesh.NURBSext->GetNP(), dim);
+   for (int p = 0; p < mesh.NURBSext->GetNP(); ++p)
+   {
+      Array<const KnotVector*> kv(dim);
+      mesh.NURBSext->GetPatchKnotVectors(p, kv);
+      std::vector<const IntegrationRule*> ir(dim);
+      for (int d = 0; d < dim; ++d)
+      {
+         ir[d] = ir1D.ApplyToKnotIntervals(*kv[d]);
+      }
+      rules.SetPatchRules1D(p, ir);
+   }
+   rules.Finalize(mesh);
+
+   auto patch_integ = [&]()
+   {
+      auto *di = new DiffusionIntegrator(q);
+      di->SetIntegrationMode(NonlinearFormIntegrator::Mode::PATCHWISE);
+      di->SetNURBSPatchIntRule(&rules);
+      return di;
+   };
+
+   BilinearForm a_elem(&fes);
+   a_elem.AddDomainIntegrator(
+      new DiffusionIntegrator(q, &IntRules.Get(Geometry::CUBE, ir_order)));
+   a_elem.Assemble();
+   a_elem.Finalize();
+
+   BilinearForm a_patch(&fes);
+   a_patch.AddDomainIntegrator(patch_integ());
+   a_patch.Assemble();
+   a_patch.Finalize();
+
+   BilinearForm a_pa(&fes);
+   a_pa.SetAssemblyLevel(AssemblyLevel::PARTIAL);
+   a_pa.AddDomainIntegrator(patch_integ());
+   a_pa.Assemble();
+
+   Vector x(fes.GetVSize()), y_elem(x.Size()), y(x.Size());
+   x.Randomize(1);
+   a_elem.Mult(x, y_elem);
+   const real_t scale = y_elem.Normlinf();
+
+   SECTION("Patch-wise matrix assembly")
+   {
+      a_patch.Mult(x, y);
+      y -= y_elem;
+      REQUIRE(y.Normlinf() / scale == MFEM_Approx(0.0, 1e-12));
+   }
+
+   SECTION("Patch-wise partial assembly")
+   {
+      a_pa.Mult(x, y);
+      y -= y_elem;
+      REQUIRE(y.Normlinf() / scale == MFEM_Approx(0.0, 1e-12));
+   }
+}

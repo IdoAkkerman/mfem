@@ -240,6 +240,7 @@ void GetReducedRule(const int nq, const int nd,
 
 // Adapted from AssemblePA
 void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
+                                       Vector &qdata,
                                        bool unitWeights)
 {
    const Array<int>& Q1D = pQ1D[patch];
@@ -283,7 +284,7 @@ void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
          for (int qx=0; qx<Q1D[0]; ++qx)
          {
             const int p = qx + (qy * Q1D[0]) + (qz * Q1D[0] * Q1D[1]);
-            patchRules->GetIntegrationPointFrom1D(patch, qx, qy, qz, ip);
+            patchRules->GetElementIntegrationPointFrom1D(patch, qx, qy, qz, ip);
             const int e = patchRules->GetPointElement(patch, qx, qy, qz);
             ElementTransformation *tr = mesh->GetElementTransformation(e);
 
@@ -320,7 +321,8 @@ void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
                const int p = qx + (qy * Q1D[0]) + (qz * Q1D[0] * Q1D[1]);
                const int e = patchRules->GetPointElement(patch, qx, qy, qz);
                ElementTransformation *tr = mesh->GetElementTransformation(e);
-               patchRules->GetIntegrationPointFrom1D(patch, qx, qy, qz, ip);
+               patchRules->GetElementIntegrationPointFrom1D(patch, qx, qy, qz,
+                                                            ip);
 
                SMQ->Eval(sym_mat, *tr, ip);
                int cnt = 0;
@@ -355,7 +357,8 @@ void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
                const int p = qx + (qy * Q1D[0]) + (qz * Q1D[0] * Q1D[1]);
                const int e = patchRules->GetPointElement(patch, qx, qy, qz);
                ElementTransformation *tr = mesh->GetElementTransformation(e);
-               patchRules->GetIntegrationPointFrom1D(patch, qx, qy, qz, ip);
+               patchRules->GetElementIntegrationPointFrom1D(patch, qx, qy, qz,
+                                                            ip);
 
                MQ->Eval(mat, *tr, ip);
                for (int i=0; i<dim; ++i)
@@ -383,7 +386,8 @@ void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
                const int p = qx + (qy * Q1D[0]) + (qz * Q1D[0] * Q1D[1]);
                const int e = patchRules->GetPointElement(patch, qx, qy, qz);
                ElementTransformation *tr = mesh->GetElementTransformation(e);
-               patchRules->GetIntegrationPointFrom1D(patch, qx, qy, qz, ip);
+               patchRules->GetElementIntegrationPointFrom1D(patch, qx, qy, qz,
+                                                            ip);
 
                VQ->Eval(DM, *tr, ip);
                for (int i=0; i<coeffDim; ++i)
@@ -421,7 +425,8 @@ void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
                const int p = qx + (qy * Q1D[0]) + (qz * Q1D[0] * Q1D[1]);
                const int e = patchRules->GetPointElement(patch, qx, qy, qz);
                ElementTransformation *tr = mesh->GetElementTransformation(e);
-               patchRules->GetIntegrationPointFrom1D(patch, qx, qy, qz, ip);
+               patchRules->GetElementIntegrationPointFrom1D(patch, qx, qy, qz,
+                                                            ip);
 
                C(p) = Q->Eval(*tr, ip);
             }
@@ -435,7 +440,7 @@ void DiffusionIntegrator::SetupPatchPA(const int patch, Mesh *mesh,
    }
 
    SetupPatch3D(Q1D[0], Q1D[1], Q1D[2], coeffDim, symmetric, weights, jac,
-                coeff, pa_data);
+                coeff, qdata);
 
    numPatches = mesh->NURBSext->GetNP();
 
@@ -503,7 +508,7 @@ void DiffusionIntegrator::AssemblePatchMatrix_fullQuadrature(
 
    SetupPatchBasisData(mesh, patch);
 
-   SetupPatchPA(patch, mesh);
+   SetupPatchPA(patch, mesh, pa_data);
 
    const Array<int>& Q1D = pQ1D[patch];
    const Array<int>& D1D = pD1D[patch];
@@ -907,7 +912,7 @@ void DiffusionIntegrator::AssemblePatchMatrix_reducedQuadrature(
    // For each point in patchRules, get the corresponding element and element
    // reference point, in order to use element transformations. This requires
    // data set up in NURBSPatchRule::SetPointToElement.
-   SetupPatchPA(patch, mesh, true);
+   SetupPatchPA(patch, mesh, pa_data, true);
 
    const Array<int>& Q1D = pQ1D[patch];
    const Array<int>& D1D = pD1D[patch];

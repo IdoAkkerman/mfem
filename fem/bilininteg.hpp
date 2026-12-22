@@ -2326,7 +2326,13 @@ private:
 
    std::vector<Array<const IntegrationRule*>> pir1d;
 
-   void SetupPatchPA(const int patch, Mesh *mesh, bool unitWeights=false);
+   /// Quadrature point data for patch-wise partial assembly, one per patch.
+   std::vector<Vector> ppa_data;
+
+   /** Compute the quadrature point data of @a patch (geometric factors,
+       coefficient and weights) and store it in @a qdata. */
+   void SetupPatchPA(const int patch, Mesh *mesh, Vector &qdata,
+                     bool unitWeights=false);
 
    void SetupPatchBasisData(Mesh *mesh, unsigned int patch);
 
