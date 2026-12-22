@@ -1086,6 +1086,7 @@ void ParBlockTimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
       fes[s]->GetProlongationMatrix()->Mult(
          xs_true.GetBlock(s), xs0.GetBlock(s));
    }
+   xs0.SyncFromBlocks(); // blocks were written through aliases
 }
 
 ParFiniteElementSpace * ParBlockTimeDepNonlinearForm::ParFESpace(int k)
@@ -1146,6 +1147,7 @@ real_t ParBlockTimeDepNonlinearForm::GetEnergy(const Vector &dx) const
    }
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    real_t enloc = BlockTimeDepNonlinearForm::GetEnergyBlocked(xs, dxs);
    real_t englo = 0.0;
@@ -1169,6 +1171,7 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    ys.Update(block_offsets);
 
@@ -1282,6 +1285,7 @@ const BlockOperator & ParBlockTimeDepNonlinearForm::GetLocalGradient(
    dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    // (re)assemble Grad without b.c. into 'Grads'
    BlockTimeDepNonlinearForm::ComputeGradientBlocked(xs, dxs);
@@ -1467,6 +1471,7 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
    dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    if (use_ceed)
    {
