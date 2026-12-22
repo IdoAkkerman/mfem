@@ -262,3 +262,96 @@ TEST_CASE("NURBS transfer convergence", "[NURBS][NURBSTransfer]")
       REQUIRE(rate > 1.8);
    }
 }
+
+#ifdef MFEM_USE_MPI
+
+TEST_CASE("NURBS transfer parallel", "[NURBS][NURBSTransfer][Parallel]")
+{
+   auto mesh_fname = GENERATE("../../data/square-disc-nurbs.mesh",
+                              "../../miniapps/nurbs/meshes/two-squares-nurbs-rot.mesh",
+                              "../../data/beam-hex-nurbs.mesh",
+                              "../../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh");
+   const int order = GENERATE(2, 3);
+   auto method = GENERATE(Method::INTERPOLATION, Method::L2_PROJECTION);
+   // Partition the linear mesh compatibly with the high-order DOFs, or
+   // independently.
+   const bool compatible = GENERATE(true, false);
+   const int vdim = GENERATE(1, 2);
+   CAPTURE(mesh_fname, order, int(method), compatible, vdim);
+
+   MPI_Comm comm = MPI_COMM_WORLD;
+   int nranks;
+   MPI_Comm_size(comm, &nranks);
+
+   // Serial reference. The mesh has order 2; for order 3 the space has its
+   // own NURBSExtension.
+   Mesh mesh = LoadRefinedNURBSMesh(mesh_fname, 2);
+   NURBSFECollection fec(order), lo_fec(1);
+   NURBSExtension *ext = (mesh.NURBSExt()->GetOrder() == order) ? nullptr
+                         : new NURBSExtension(mesh.NURBSExt(), order);
+   FiniteElementSpace fes(&mesh, ext, &fec, vdim);
+   Mesh lo_mesh = mesh.GetLinearNURBSMesh(*fes.GetNURBSext(),
+                                          NURBSPointSet::DEMKO);
+   FiniteElementSpace lo_fes(&lo_mesh, &lo_fec, vdim);
+
+   GridFunction ho_x(&fes), lo_x(&lo_fes), ho_y(&fes);
+   for (int i = 0; i < ho_x.Size(); i++) { ho_x(i) = std::sin(0.37*i + 0.1); }
+   NURBSGridTransfer t(fes, lo_fes, method);
+   t.ForwardOperator().Mult(ho_x, lo_x);
+   t.BackwardOperator().Mult(lo_x, ho_y);
+
+   // Parallel. A serial NURBS mesh can be partitioned only once, hence the
+   // copies.
+   Mesh mesh_copy(mesh), lo_mesh_copy(lo_mesh);
+   std::unique_ptr<int[]> part(mesh_copy.GeneratePartitioning(nranks));
+   ParMesh pmesh(comm, mesh_copy, part.get());
+   ParGridFunction ho_px(&pmesh, &ho_x, part.get());
+   ParFiniteElementSpace &pfes = *ho_px.ParFESpace();
+
+   Array<int> lo_part;
+   if (compatible)
+   {
+      lo_part = ParMesh::GetDofCompatiblePartitioning(pfes, lo_mesh_copy);
+   }
+   else
+   {
+      std::unique_ptr<int[]> p(lo_mesh_copy.GeneratePartitioning(nranks));
+      lo_part.SetSize(lo_mesh_copy.GetNE());
+      for (int e = 0; e < lo_part.Size(); e++) { lo_part[e] = p[e]; }
+   }
+   ParMesh lo_pmesh(comm, lo_mesh_copy, lo_part.GetData());
+   ParGridFunction lo_ref(&lo_pmesh, &lo_x, lo_part.GetData());
+   ParGridFunction ho_ref(&pmesh, &ho_y, part.get());
+   ParFiniteElementSpace &lo_pfes = *lo_ref.ParFESpace();
+   if (compatible)
+   {
+      REQUIRE(lo_pfes.GetTrueVSize() == pfes.GetTrueVSize());
+      REQUIRE(lo_pfes.GetMyTDofOffset() == pfes.GetMyTDofOffset());
+   }
+
+   NURBSGridTransfer pt(pfes, lo_pfes, method);
+   ParGridFunction lo_px(&lo_pfes), ho_py(&pfes);
+   pt.ForwardOperator().Mult(ho_px, lo_px);
+   lo_px -= lo_ref;
+   const real_t scale = lo_ref.Normlinf();
+   REQUIRE(lo_px.Normlinf() <= 1e-10*scale);
+
+   // True-DOF operators.
+   Vector ho_tx, lo_tx, lo_ty;
+   ho_px.GetTrueDofs(ho_tx);
+   lo_ref.GetTrueDofs(lo_ty);
+   lo_tx.SetSize(lo_pfes.GetTrueVSize());
+   pt.TrueForwardOperator().Mult(ho_tx, lo_tx);
+   lo_tx -= lo_ty;
+   REQUIRE(lo_tx.Normlinf() <= 1e-10*scale);
+
+   // Backward operator.
+   lo_ref.GetTrueDofs(lo_ty);
+   Vector ho_ty(pfes.GetTrueVSize());
+   pt.TrueBackwardOperator().Mult(lo_ty, ho_ty);
+   ho_py.SetFromTrueDofs(ho_ty);
+   ho_py -= ho_ref;
+   REQUIRE(ho_py.Normlinf() <= 1e-8*ho_ref.Normlinf());
+}
+
+#endif // MFEM_USE_MPI

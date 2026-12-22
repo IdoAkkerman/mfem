@@ -275,8 +275,38 @@ public:
    std::unique_ptr<Solver> S_prec;
    std::unique_ptr<CGSolver> S_inv;
 
+   OperatorHandle E;  ///< Range to domain true-DOF permutation.
+   OperatorHandle AE; ///< Pi E or G E.
    std::unique_ptr<Solver> A_prec;
    std::unique_ptr<GMRESSolver> A_inv;
+
+   /// Whether the two spaces have the same global DOFs (the same number of
+   /// control points in each patch and direction).
+   bool SameDofs() const
+   {
+      if (ho.ntdof != lo.ntdof) { return false; }
+      for (int p = 0; p < ho.eval->GetNP(); p++)
+      {
+         for (int k = 0; k < ho.eval->Dimension(); k++)
+         {
+            if (ho.eval->GetKnotVector(p, k).GetNCP() !=
+                lo.eval->GetKnotVector(p, k).GetNCP()) { return false; }
+         }
+      }
+      return true;
+   }
+
+   /// Build E, with E(t_ho(g), t_lo(g)) = 1 for all global vector DOFs g.
+   void BuildPermutation()
+   {
+      if (E.Ptr()) { return; }
+      GlobalRows rows(ho.TrueVSize());
+      for (size_t g = 0; g < ho.g2lt.size(); g++)
+      {
+         if (ho.g2lt[g] >= 0) { rows.Add(ho.g2lt[g], lo.g2t[g], 1.0); }
+      }
+      E.Reset(rows.MakeMatrix(ho, true, lo));
+   }
 
    static long long GlobalTrueSize(const NURBSSpaceInfo &s)
    {
@@ -638,29 +668,48 @@ const Operator &NURBSGridTransfer::TrueBackwardOperator()
    BuildMassMatrices();
    Data &d = *data;
 
-   if (d.GlobalTrueSize(d.lo) == d.GlobalTrueSize(d.ho))
+   if (d.SameDofs())
    {
-      // Square F: B = F^{-1}, i.e. Pi^{-1} or G^{-1} M. Solve with GMRES and a
-      // Jacobi preconditioner on the assembled Pi or G.
+      // Square F: B = F^{-1}, i.e. Pi^{-1} or G^{-1} M. The two spaces have
+      // the same global DOFs, but their true DOFs can be distributed
+      // differently. With the permutation E from the range true-DOF layout to
+      // the domain true-DOF layout of the same DOFs, solve the (locally
+      // square) system A E z = x with GMRES and a Jacobi preconditioner, A =
+      // Pi or G, and set y = E z.
       const Operator &A = (method == Method::INTERPOLATION) ?
                           static_cast<const Operator&>(GetInterpolationMatrix()) : *d.G;
-      d.A_prec = d.NewJacobi(A);
+      d.BuildPermutation();
+#ifdef MFEM_USE_MPI
+      if (d.ho.Parallel())
+      {
+         d.AE.Reset(ParMult(static_cast<const HypreParMatrix*>(&A),
+                            d.E.As<HypreParMatrix>(), true));
+      }
+      else
+#endif
+      {
+         d.AE.Reset(Mult(*static_cast<const SparseMatrix*>(&A),
+                         *d.E.As<SparseMatrix>()));
+      }
+      d.A_prec = d.NewJacobi(*d.AE);
       d.A_inv = d.NewGMRES();
       d.A_inv->SetKDim(200);
-      d.A_inv->SetOperator(A);
+      d.A_inv->SetOperator(*d.AE);
       d.A_inv->SetPreconditioner(*d.A_prec);
       d.A_inv->SetRelTol(rel_tol);
       d.A_inv->SetAbsTol(abs_tol);
       d.A_inv->SetMaxIter(max_iter);
       d.A_inv->SetPrintLevel(print_level);
       d.A_inv->iterative_mode = false;
+      Operator *EAinv = new ProductOperator(d.E.Ptr(), d.A_inv.get(),
+                                            false, false);
       if (method == Method::INTERPOLATION)
       {
-         B_t.Reset(d.A_inv.get(), false);
+         B_t.Reset(EAinv);
       }
       else
       {
-         B_t.Reset(new ProductOperator(d.A_inv.get(), d.M.Ptr(), false, false));
+         B_t.Reset(new ProductOperator(EAinv, d.M.Ptr(), true, false));
       }
       return *B_t;
    }

@@ -26,6 +26,7 @@
 //               mpirun -np 4 nurbs_ex1p -m ../../data/cube-nurbs.mesh -o 2 -no-ibp
 //               mpirun -np 4 nurbs_ex1p -m ../../data/pipe-nurbs-2d.mesh -o 2 -no-ibp
 //               mpirun -np 4 nurbs_ex1p -m meshes/square-nurbs.mesh -r 4 -pm "1" -ps "2"
+//               mpirun -np 4 nurbs_ex1p -m ../../data/square-disc-nurbs.mesh -o 3 -lin
 //
 
 // Description:  This example code demonstrates the use of MFEM to define a
@@ -156,6 +157,7 @@ int main(int argc, char *argv[])
    Array<int> master(0);
    int visport = 19916;
    Array<int> slave(0);
+   bool linear_output = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_file, "-m", "--mesh",
@@ -184,6 +186,10 @@ int main(int argc, char *argv[])
                   "--no-visualization",
                   "Enable or disable GLVis visualization.");
    args.AddOption(&visport, "-p", "--send-port", "Socket for GLVis.");
+   args.AddOption(&linear_output, "-lin", "--linear-output", "-no-lin",
+                  "--no-linear-output",
+                  "Also save the solution interpolated onto a linear NURBS "
+                  "mesh (NURBS meshes only).");
    args.Parse();
    if (!args.Good())
    {
@@ -232,6 +238,10 @@ int main(int argc, char *argv[])
    // 5. Define a parallel mesh by a partitioning of the serial mesh. Refine
    //    this mesh further in parallel to increase the resolution. Once the
    //    parallel mesh is defined, the serial mesh can be deleted.
+   // A serial NURBS mesh can be partitioned only once: keep a copy to create
+   // the linear NURBS mesh in step 17.
+   Mesh *mesh_copy = (linear_output && mesh->IsNURBS()) ? new Mesh(*mesh)
+                     : nullptr;
    ParMesh *pmesh = new ParMesh(MPI_COMM_WORLD, *mesh);
    delete mesh;
    if (!pmesh->IsNURBS())
@@ -454,7 +464,29 @@ int main(int argc, char *argv[])
    visit_dc.RegisterField("solution", &x);
    visit_dc.Save();
 
-   // 17. Free the used memory.
+   // 17. Optionally, interpolate the solution at the Demko points onto a
+   //     linear NURBS mesh with the same DOFs and the same true-DOF
+   //     distribution, and save it in the VisIt format.
+   if (mesh_copy)
+   {
+      MFEM_VERIFY(master.Size() == 0,
+                  "Linear output is not supported for periodic spaces.");
+      Mesh lo_serial = mesh_copy->GetLinearNURBSMesh(*fespace->GetNURBSext(),
+                                                     NURBSPointSet::DEMKO);
+      ParMesh lo_pmesh(*fespace, lo_serial);
+      NURBSFECollection lo_fec(1);
+      ParFiniteElementSpace lo_fespace(&lo_pmesh, &lo_fec);
+      NURBSGridTransfer transfer(*fespace, lo_fespace);
+      ParGridFunction lo_x(&lo_fespace);
+      transfer.ForwardOperator().Mult(x, lo_x);
+
+      VisItDataCollection lo_visit_dc("Example1-Parallel-linear", &lo_pmesh);
+      lo_visit_dc.RegisterField("solution", &lo_x);
+      lo_visit_dc.Save();
+      delete mesh_copy;
+   }
+
+   // 18. Free the used memory.
    delete pcg;
    delete amg;
    delete a;

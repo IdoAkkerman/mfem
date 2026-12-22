@@ -334,6 +334,12 @@ if (MFEM_USE_MPI)
       -r 4  -pm "1" -ps "2"
       ${MPIEXEC_POSTFLAGS})
 
+    add_test(NAME nurbs_ex1p_linear_output_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex1p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/square-disc-nurbs.mesh -o 3 -r 1 -lin
+      ${MPIEXEC_POSTFLAGS})
+
     add_test(NAME nurbs_ex1_weak_patch_format_np=4
         COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
         ${MPIEXEC_PREFLAGS}  $<TARGET_FILE:nurbs_ex1p> -no-vis
