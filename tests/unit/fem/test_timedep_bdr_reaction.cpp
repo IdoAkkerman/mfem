@@ -369,26 +369,107 @@ void SingleBdrAttribute(Mesh &mesh)
    mesh.SetAttributes();
 }
 
-/** Solve the Poisson problem 1 (all boundaries essential) with a scalar
-    form and return the rate @a k and the per-attribute flux. */
-void SolveScalar(FiniteElementSpace &fes, TimeDepNonlinearForm &form,
-                 Vector &k, DenseMatrix &flux)
+/// Projection of the true-dof coordinates of the nodal space @a fes.
+void TrueCoordinates(FiniteElementSpace &fes, Vector &tx, Vector &ty)
 {
-   FunctionCoefficient u(u1_exact), f(f1_exact);
-   form.AddTimeDepDomainIntegrator(new PoissonIntegrator(f));
-   Array<int> ess = AllBdr(*fes.GetMesh());
-   form.SetEssentialBC(ess, nullptr);
+   FunctionCoefficient cx([](const Vector &x) { return x(0); });
+   FunctionCoefficient cy([](const Vector &x) { return x(1); });
+   ProjectTrue(fes, cx, tx);
+   ProjectTrue(fes, cy, ty);
+}
 
-   Vector x0;
-   ProjectTrue(fes, u, x0);
+/// Marker with a one at boundary attribute @a b only (1-based).
+Array<int> BdrMarker(const Mesh &mesh, int b)
+{
+   Array<int> m(mesh.bdr_attributes.Max());
+   m = 0;
+   m[b-1] = 1;
+   return m;
+}
+
+/** Number of the four sides of MakeCartesian2D a true dof lies on (0 for
+    the interior, 2 for the corners). */
+Array<int> SideCount(FiniteElementSpace &fes)
+{
+   Array<int> count(fes.GetTrueVSize()), dofs;
+   count = 0;
+   for (int b = 1; b <= 4; b++)
+   {
+      fes.GetEssentialTrueDofs(BdrMarker(*fes.GetMesh(), b), dofs);
+      for (int d : dofs) { count[d]++; }
+   }
+   return count;
+}
+
+/** Maximum of |flux_A - ∂u/∂n(x_A)| over the boundary true dofs of the
+    nodal space @a fes that are not at a corner (global in parallel). */
+real_t NodalFluxError(FiniteElementSpace &fes, const Vector &flux,
+                      void (*grad)(const Vector &, Vector &))
+{
+   Vector tx, ty, x(2), g, n(2);
+   TrueCoordinates(fes, tx, ty);
+   const Array<int> count = SideCount(fes);
+   Array<int> dofs;
+   real_t err = 0.0;
+   for (int b = 1; b <= 4; b++)
+   {
+      n = 0.0;
+      if (b == 1) { n(1) = -1.0; }
+      if (b == 2) { n(0) = 1.0; }
+      if (b == 3) { n(1) = 1.0; }
+      if (b == 4) { n(0) = -1.0; }
+      fes.GetEssentialTrueDofs(BdrMarker(*fes.GetMesh(), b), dofs);
+      for (int d : dofs)
+      {
+         if (count[d] != 1) { continue; }
+         x(0) = tx(d); x(1) = ty(d);
+         grad(x, g);
+         err = std::max(err, std::abs(flux(d) - g*n));
+      }
+   }
+   return GlobalMax(fes, err);
+}
+
+/// Global l2 norm of a true-dof vector.
+real_t GlobalNorm(const FiniteElementSpace &fes, const Vector &v)
+{
+   Vector v2(1);
+   v2(0) = v*v;
+   return sqrt(GlobalSum(fes, v2));
+}
+
+/** Take one backward-Euler step of size 1 from @a x0 with the form, which
+    must have its integrators and essential b.c. set, and return the rate
+    @a k. */
+template <class Form, class Evo>
+void Step(const FiniteElementSpace &fes, Form &form, const Vector &x0,
+          Vector &k)
+{
    Solvers s(fes);
-   Evolution evo(form, *s.newton);
+   Evo evo(form, *s.newton);
    k.SetSize(form.Width());
    evo.ImplicitSolve(1.0, x0, k);
    CAPTURE(s.newton->GetNumIterations(), s.newton->GetFinalNorm(),
            s.newton->GetFinalRelNorm(), s.cg->GetNumIterations(),
            s.cg->GetFinalRelNorm());
    REQUIRE(s.newton->GetConverged());
+}
+
+/** Solve the Poisson problem 1 (all boundaries essential) with a scalar
+    form and return the rate @a k and the per-attribute flux. */
+void SolveScalar(FiniteElementSpace &fes, TimeDepNonlinearForm &form,
+                 Vector &k, DenseMatrix &flux)
+{
+   // The integrator keeps a reference to f, which must outlive the form.
+   static FunctionCoefficient f(f1_exact);
+   FunctionCoefficient u(u1_exact);
+   form.AddTimeDepDomainIntegrator(new PoissonIntegrator(f));
+   Array<int> ess = AllBdr(*fes.GetMesh());
+   form.SetEssentialBC(ess, nullptr);
+
+   Vector x0;
+   ProjectTrue(fes, u, x0);
+   Step<TimeDepNonlinearForm, Evolution>(fes, form, x0, k);
    form.ConservativeFlux(k, flux);
 }
 
@@ -397,7 +478,9 @@ void SolveScalar(FiniteElementSpace &fes, TimeDepNonlinearForm &form,
 void SolveBlock(FiniteElementSpace &fes1, FiniteElementSpace &fes2,
                 BlockTimeDepNonlinearForm &form, Vector &k, DenseMatrix &flux)
 {
-   FunctionCoefficient u1(u1_exact), f1(f1_exact), u2(u2_exact), f2(f2_exact);
+   // The integrator keeps references to f1, f2, which must outlive the form.
+   static FunctionCoefficient f1(f1_exact), f2(f2_exact);
+   FunctionCoefficient u1(u1_exact), u2(u2_exact);
    form.AddTimeDepDomainIntegrator(new BlockPoissonIntegrator(f1, f2));
    Array<int> ess = AllBdr(*fes1.GetMesh());
    Array<Array<int> *> ess_bdr({&ess, &ess});
@@ -410,15 +493,34 @@ void SolveBlock(FiniteElementSpace &fes1, FiniteElementSpace &fes2,
    ProjectTrue(fes2, u2, x0.GetBlock(1));
    x0.SyncFromBlocks();
 
-   Solvers s(fes1);
-   BlockEvolution evo(form, *s.newton);
-   k.SetSize(form.Width());
-   evo.ImplicitSolve(1.0, x0, k);
-   CAPTURE(s.newton->GetNumIterations(), s.newton->GetFinalNorm(),
-           s.newton->GetFinalRelNorm(), s.cg->GetNumIterations(),
-           s.cg->GetFinalRelNorm());
-   REQUIRE(s.newton->GetConverged());
+   Step<BlockTimeDepNonlinearForm, BlockEvolution>(fes1, form, x0, k);
    form.ConservativeFlux(k, flux);
+}
+
+/** Check the reaction @a r of problem 1 on @a fes: it vanishes at the free
+    dofs, its sum over all dofs is -(f, 1), and the per-attribute sums
+    @a flux count a corner dof once per side. */
+void CheckReaction(FiniteElementSpace &fes, const Vector &r,
+                   const DenseMatrix &flux, Coefficient &f)
+{
+   const real_t F = IntegrateSource(fes, f);
+   const Array<int> count = SideCount(fes);
+   const real_t rnorm = GlobalNorm(fes, r);
+
+   Vector r_free(r), r_corner(r);
+   for (int d = 0; d < r.Size(); d++)
+   {
+      if (count[d] != 0) { r_free(d) = 0.0; }
+      if (count[d] != 2) { r_corner(d) = 0.0; }
+   }
+   REQUIRE(GlobalNorm(fes, r_free) <= 1e-10*rnorm);
+   REQUIRE(GlobalSum(fes, r) == MFEM_Approx(-F, 1e-10, 1e-10));
+
+   REQUIRE(flux.Height() == 4);
+   real_t flux_sum = 0.0;
+   for (int b = 0; b < 4; b++) { flux_sum += flux(b, 0); }
+   REQUIRE(flux_sum - GlobalSum(fes, r_corner) ==
+           MFEM_Approx(-F, 1e-10, 1e-10));
 }
 
 } // namespace bdr_reaction
@@ -463,6 +565,225 @@ TEST_CASE("TimeDepNonlinearForm ConservativeFlux balance", "[BdrReaction]")
    }
 }
 
+TEST_CASE("TimeDepNonlinearForm boundary reaction", "[BdrReaction]")
+{
+   const int order = GENERATE(1, 2, 3);
+   Mesh mesh = Mesh::MakeCartesian2D(6, 6, Element::QUADRILATERAL);
+   H1_FECollection fec(order, 2);
+   FunctionCoefficient f1(f1_exact), f2(f2_exact);
+
+   SECTION("Scalar")
+   {
+      FiniteElementSpace fes(&mesh, &fec);
+      TimeDepNonlinearForm form(&fes);
+      Vector k, r;
+      DenseMatrix flux;
+      SolveScalar(fes, form, k, flux);
+      form.GetBoundaryReaction(k, r);
+      CheckReaction(fes, r, flux, f1);
+
+      // The essential b.c. are restored: Mult() is zero at the solution.
+      Vector y(form.Height());
+      form.Mult(k, y);
+      REQUIRE(y.Normlinf() <= 1e-10*r.Normlinf());
+   }
+
+   SECTION("Block agrees with scalar")
+   {
+      FiniteElementSpace fes1(&mesh, &fec);
+      H1_FECollection fec2(order + 1, 2);
+      FiniteElementSpace fes2(&mesh, &fec2);
+      Array<FiniteElementSpace *> fes({&fes1, &fes2});
+      BlockTimeDepNonlinearForm bform(fes);
+      Vector bk, br;
+      DenseMatrix bflux;
+      SolveBlock(fes1, fes2, bform, bk, bflux);
+      bform.GetBoundaryReaction(bk, br);
+      BlockVector bbr(br, bform.GetBlockTrueOffsets());
+
+      DenseMatrix flux2(4, 1);
+      for (int b = 0; b < 4; b++) { flux2(b, 0) = bflux(b, 1); }
+      CheckReaction(fes2, bbr.GetBlock(1), flux2, f2);
+
+      TimeDepNonlinearForm form(&fes1);
+      Vector k, r;
+      DenseMatrix flux;
+      SolveScalar(fes1, form, k, flux);
+      form.GetBoundaryReaction(k, r);
+
+      Vector diff(bbr.GetBlock(0));
+      diff -= r;
+      REQUIRE(diff.Normlinf() <= 1e-10*r.Normlinf());
+      for (int b = 0; b < 4; b++)
+      {
+         REQUIRE(bflux(b, 0) == MFEM_Approx(flux(b, 0), 1e-10, 1e-10));
+      }
+
+      Array<int> ess = AllBdr(mesh);
+      Vector nflux, bnflux;
+      form.GetBoundaryFlux(k, ess, nflux);
+      Array<Array<int> *> markers({&ess, static_cast<Array<int> *>(nullptr)});
+      bform.GetBoundaryFlux(bk, markers, bnflux);
+      BlockVector bbnflux(bnflux, bform.GetBlockTrueOffsets());
+      diff = bbnflux.GetBlock(0);
+      diff -= nflux;
+      REQUIRE(diff.Normlinf() <= 1e-10*nflux.Normlinf());
+      REQUIRE(bbnflux.GetBlock(1).Normlinf() == 0.0);
+   }
+}
+
+TEST_CASE("TimeDepNonlinearForm nodal boundary flux convergence",
+          "[BdrReaction]")
+{
+   // The nodal flux r_A/∫_Γ N_A converges to ∂u/∂n at the boundary nodes
+   // (corners excluded), measured in the max norm. Observed rates on the
+   // meshes 4x4 ... 32x32 (last pair): 1.86 for p = 1, 1.92 for p = 2 (both
+   // tend to 2, which the lumped boundary mass limits them to), and 2.96
+   // for p = 3. The test requires the last rate within 0.2 of 2, 2 and 3.
+   const int order = GENERATE(1, 2, 3);
+   const real_t expected_rate = (order < 3) ? 2.0 : 3.0;
+   H1_FECollection fec(order, 2);
+   real_t err_prev = 0.0, rate = 0.0;
+   for (int n = 4; n <= 32; n *= 2)
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(n, n, Element::QUADRILATERAL);
+      FiniteElementSpace fes(&mesh, &fec);
+      TimeDepNonlinearForm form(&fes);
+      Vector k, flux;
+      DenseMatrix aflux;
+      SolveScalar(fes, form, k, aflux);
+      form.GetBoundaryFlux(k, AllBdr(mesh), flux);
+      const real_t err = NodalFluxError(fes, flux, grad1_exact);
+      if (n > 4)
+      {
+         rate = log2(err_prev/err);
+         CAPTURE(order, n, err_prev, err, rate);
+         REQUIRE(rate > 1.5);
+      }
+      err_prev = err;
+   }
+   CAPTURE(order, rate);
+   REQUIRE(rate > expected_rate - 0.2);
+}
+
+TEST_CASE("TimeDepNonlinearForm boundary reaction markers", "[BdrReaction]")
+{
+   // Neumann condition ∂u/∂n = g on side 2 (right), essential elsewhere.
+   // With the Neumann integrator marked 2 it is active in the solve but left
+   // out of the reaction, which then equals the Neumann load at the free dofs
+   // of side 2. Marked 1, it is included and the reaction vanishes there.
+   const int order = GENERATE(1, 2);
+   const int mark = GENERATE(1, 2);
+   Mesh mesh = Mesh::MakeCartesian2D(6, 6, Element::QUADRILATERAL);
+   H1_FECollection fec(order, 2);
+   FunctionCoefficient u1(u1_exact), f1(f1_exact), u2(u2_exact), f2(f2_exact);
+   NormalDerivative g1(grad1_exact, 2), g2(grad2_exact, 2);
+   Array<int> ess({1, 0, 1, 1}), nbc({0, mark, 0, 0}), side2({0, 1, 0, 0});
+
+   SECTION("Scalar")
+   {
+      FiniteElementSpace fes(&mesh, &fec);
+      TimeDepNonlinearForm form(&fes);
+      form.AddTimeDepDomainIntegrator(new PoissonIntegrator(f1));
+      form.AddTimeDepBoundaryIntegrator(new NeumannIntegrator(g1), nbc);
+      form.SetEssentialBC(ess, nullptr);
+      Vector x0, k, r, load(fes.GetTrueVSize()), zero(load.Size());
+      ProjectTrue(fes, u1, x0);
+      Step<TimeDepNonlinearForm, Evolution>(fes, form, x0, k);
+      form.GetBoundaryReaction(k, r);
+
+      // The Neumann load -(N_A, g) with the same quadrature.
+      TimeDepNonlinearForm nform(&fes);
+      nform.AddTimeDepBoundaryIntegrator(new NeumannIntegrator(g1), side2);
+      nform.SetTimeAndStep(0.0, 1.0);
+      nform.SetInitialSolution(x0);
+      zero = 0.0;
+      nform.Mult(zero, load);
+
+      const Array<int> count = SideCount(fes);
+      Array<int> dofs;
+      fes.GetEssentialTrueDofs(side2, dofs);
+      REQUIRE(dofs.Size() > 2);
+      for (int d : dofs)
+      {
+         if (count[d] != 1) { continue; }
+         const real_t expected = (mark == 2) ? -load(d) : 0.0;
+         REQUIRE(r(d) == MFEM_Approx(expected, 1e-10*load.Normlinf()));
+      }
+   }
+
+   SECTION("Block")
+   {
+      FiniteElementSpace fes1(&mesh, &fec);
+      H1_FECollection fec2(order + 1, 2);
+      FiniteElementSpace fes2(&mesh, &fec2);
+      Array<FiniteElementSpace *> fes({&fes1, &fes2});
+      BlockTimeDepNonlinearForm form(fes);
+      form.AddTimeDepDomainIntegrator(new BlockPoissonIntegrator(f1, f2));
+      form.AddTimeDepBoundaryIntegrator(new BlockNeumannIntegrator(g1, g2),
+                                        nbc);
+      Array<Array<int> *> ess_bdr({&ess, &ess});
+      Array<Vector *> rhs({nullptr, nullptr});
+      form.SetEssentialBC(ess_bdr, rhs);
+
+      const Array<int> &toff = form.GetBlockTrueOffsets();
+      BlockVector x0(toff);
+      ProjectTrue(fes1, u1, x0.GetBlock(0));
+      ProjectTrue(fes2, u2, x0.GetBlock(1));
+      x0.SyncFromBlocks();
+      Vector k, r;
+      Step<BlockTimeDepNonlinearForm, BlockEvolution>(fes1, form, x0, k);
+      form.GetBoundaryReaction(k, r);
+      BlockVector br(r, toff);
+
+      BlockTimeDepNonlinearForm nform(fes);
+      nform.AddTimeDepBoundaryIntegrator(new BlockNeumannIntegrator(g1, g2),
+                                         side2);
+      nform.SetTimeAndStep(0.0, 1.0);
+      nform.SetInitialSolution(x0);
+      BlockVector load(toff), zero(toff);
+      zero = 0.0;
+      nform.Mult(zero, load);
+
+      for (int s = 0; s < 2; s++)
+      {
+         const Array<int> count = SideCount(*fes[s]);
+         Array<int> dofs;
+         fes[s]->GetEssentialTrueDofs(side2, dofs);
+         REQUIRE(dofs.Size() > 2);
+         for (int d : dofs)
+         {
+            if (count[d] != 1) { continue; }
+            const real_t expected = (mark == 2) ? -load.GetBlock(s)(d) : 0.0;
+            REQUIRE(br.GetBlock(s)(d) ==
+                    MFEM_Approx(expected, 1e-10*load.Normlinf()));
+         }
+      }
+   }
+}
+
+TEST_CASE("TimeDepNonlinearForm boundary reaction NURBS", "[BdrReaction]")
+{
+   // Global balance on a NURBS space.
+   Mesh mesh("../../data/square-nurbs.mesh", 1, 1);
+   mesh.UniformRefinement();
+   mesh.UniformRefinement();
+   NURBSFECollection fec(2);
+   FiniteElementSpace fes(&mesh, &fec);
+   FunctionCoefficient f1(f1_exact);
+   TimeDepNonlinearForm form(&fes);
+   Vector k, r, flux;
+   DenseMatrix aflux;
+   SolveScalar(fes, form, k, aflux);
+   form.GetBoundaryReaction(k, r);
+   REQUIRE(r.Sum() == MFEM_Approx(-IntegrateSource(fes, f1), 1e-10, 1e-10));
+
+   // The NURBS basis is non-negative, so the nodal flux is defined.
+   form.GetBoundaryFlux(k, AllBdr(mesh), flux);
+   REQUIRE(flux.Size() == r.Size());
+   REQUIRE(flux.Normlinf() > 0.0);
+}
+
 #ifdef MFEM_USE_MPI
 
 TEST_CASE("ParTimeDepNonlinearForm ConservativeFlux balance",
@@ -499,6 +820,79 @@ TEST_CASE("ParTimeDepNonlinearForm ConservativeFlux balance",
       REQUIRE(flux.Height() == 1);
       REQUIRE(flux(0,0) == MFEM_Approx(-IntegrateSource(pfes1, f1), 1e-10, 1e-10));
       REQUIRE(flux(0,1) == MFEM_Approx(-IntegrateSource(pfes2, f2), 1e-10, 1e-10));
+   }
+}
+
+TEST_CASE("ParTimeDepNonlinearForm boundary reaction",
+          "[BdrReaction][Parallel]")
+{
+   // Parallel equals serial, scalar and block.
+   const int order = GENERATE(1, 2);
+   Mesh mesh = Mesh::MakeCartesian2D(8, 8, Element::QUADRILATERAL);
+   ParMesh pmesh(MPI_COMM_WORLD, mesh);
+   H1_FECollection fec(order, 2), fec2(order + 1, 2);
+   FunctionCoefficient f1(f1_exact), f2(f2_exact);
+   Array<int> ess = AllBdr(mesh);
+
+   // Serial reference
+   FiniteElementSpace fes(&mesh, &fec);
+   TimeDepNonlinearForm form(&fes);
+   Vector k, r, nflux;
+   DenseMatrix flux;
+   SolveScalar(fes, form, k, flux);
+   form.GetBoundaryReaction(k, r);
+   form.GetBoundaryFlux(k, ess, nflux);
+   const real_t err = NodalFluxError(fes, nflux, grad1_exact);
+
+   SECTION("Scalar")
+   {
+      ParFiniteElementSpace pfes(&pmesh, &fec);
+      ParTimeDepNonlinearForm pform(&pfes);
+      Vector pk, pr, pnflux;
+      DenseMatrix pflux;
+      SolveScalar(pfes, pform, pk, pflux);
+      pform.GetBoundaryReaction(pk, pr);
+      CheckReaction(pfes, pr, pflux, f1);
+
+      REQUIRE(pflux.Height() == flux.Height());
+      for (int b = 0; b < 4; b++)
+      {
+         REQUIRE(pflux(b, 0) == MFEM_Approx(flux(b, 0), 1e-10, 1e-10));
+      }
+      REQUIRE(GlobalNorm(pfes, pr) == MFEM_Approx(r.Norml2(), 1e-10, 1e-10));
+
+      pform.GetBoundaryFlux(pk, ess, pnflux);
+      REQUIRE(NodalFluxError(pfes, pnflux, grad1_exact) ==
+              MFEM_Approx(err, 1e-10, 1e-8));
+      REQUIRE(GlobalNorm(pfes, pnflux) ==
+              MFEM_Approx(nflux.Norml2(), 1e-10, 1e-10));
+   }
+
+   SECTION("Block")
+   {
+      ParFiniteElementSpace pfes1(&pmesh, &fec), pfes2(&pmesh, &fec2);
+      Array<ParFiniteElementSpace *> pfes({&pfes1, &pfes2});
+      ParBlockTimeDepNonlinearForm pform(pfes);
+      Vector pk, pr, pnflux;
+      DenseMatrix pflux;
+      SolveBlock(pfes1, pfes2, pform, pk, pflux);
+      pform.GetBoundaryReaction(pk, pr);
+      BlockVector bpr(pr, pform.GetBlockTrueOffsets());
+      CheckReaction(pfes1, bpr.GetBlock(0), pflux, f1);
+
+      for (int b = 0; b < 4; b++)
+      {
+         REQUIRE(pflux(b, 0) == MFEM_Approx(flux(b, 0), 1e-10, 1e-10));
+      }
+      REQUIRE(GlobalNorm(pfes1, bpr.GetBlock(0)) ==
+              MFEM_Approx(r.Norml2(), 1e-10, 1e-10));
+
+      Array<Array<int> *> markers({&ess, &ess});
+      pform.GetBoundaryFlux(pk, markers, pnflux);
+      BlockVector bpnflux(pnflux, pform.GetBlockTrueOffsets());
+      REQUIRE(NodalFluxError(pfes1, bpnflux.GetBlock(0), grad1_exact) ==
+              MFEM_Approx(err, 1e-10, 1e-8));
+      REQUIRE(NodalFluxError(pfes2, bpnflux.GetBlock(1), grad2_exact) > 0.0);
    }
 }
 
