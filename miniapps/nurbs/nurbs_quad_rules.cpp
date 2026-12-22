@@ -3,7 +3,7 @@
 // Compile with: make nurbs_quad_rules
 //
 // Sample runs:  nurbs_quad_rules -d 4 -r 1 -ne 16 -type 2 -Q 2
-//               nurbs_quad_rules -d 6 -r 2 -ne 16 -type 3 -Q 3 -tref 2
+//               nurbs_quad_rules -d 6 -r 2 -ne 16 -type 2 -Q 3 -telev 2
 //               nurbs_quad_rules -d 4 -r 1 -ne 16 -grade 1.2
 //               nurbs_quad_rules -scan -dmin 2 -dmax 6 -ne 16
 //
@@ -22,7 +22,8 @@
 //               4: the same reference points and weights on every element.
 //
 //               An extra space T, the space S with every element split into
-//               -tref parts (continuity C^r at the new breakpoints), can be
+//               -tref parts (continuity C^r at the new breakpoints) and/or
+//               elevated by -telev degrees with the same continuity, can be
 //               used to determine any remaining freedom of the rule, or only
 //               to measure its error (-no-tfit).
 
@@ -52,7 +53,7 @@ struct Result
 };
 
 Result Run(const SplineSpace1D &S, int r, int type, int Q, int tref,
-           bool tfit, bool relative, bool print)
+           int telev, bool tfit, bool relative, bool print)
 {
    const NURBSPatchRule1D::Type types[] =
    {
@@ -64,10 +65,12 @@ Result Run(const SplineSpace1D &S, int r, int type, int Q, int tref,
 
    NURBSPatchRule1D rule(S, types[type - 1], Q);
    SplineSpace1D T;
-   if (tref > 1)
+   const bool has_T = (tref > 1 || telev > 0);
+   if (has_T)
    {
       // Same continuity at the new breakpoints as at the old ones.
-      T = S.UniformRefinement(tref, r);
+      T = (tref > 1) ? S.UniformRefinement(tref, r) : S;
+      T = T.DegreeElevate(telev);
       if (tfit) { rule.SetExtraSpace(T); }
    }
    rule.SetNorm(relative ? NURBSPatchRule1D::Norm::RELATIVE :
@@ -92,12 +95,12 @@ Result Run(const SplineSpace1D &S, int r, int type, int Q, int tref,
    Result res;
    res.nparam = rule.GetNumParameters();
    res.dimS = S.Dimension();
-   res.dimT = (tref > 1) ? T.Dimension() : 0;
+   res.dimT = has_T ? T.Dimension() : 0;
    res.iter = rule.GetIterations();
    res.hard = rule.ExactOnS();
    res.errS = rule.ErrorS();
-   res.errT = (tref > 1) ? rule.Error(T) : 0.0;
-   res.rmsT = (tref > 1) ? rule.Error(T, true) : 0.0;
+   res.errT = has_T ? rule.Error(T) : 0.0;
+   res.rmsT = has_T ? rule.Error(T, true) : 0.0;
    res.minw = rule.MinWeight();
    return res;
 }
@@ -125,7 +128,7 @@ int main(int argc, char *argv[])
 {
    int d = 4, r = 1, ne = 16, type = 2, Q = 2;
    real_t grade = 1.0;
-   int tref = 0;
+   int tref = 0, telev = 0;
    bool tfit = true, relative = true;
    bool scan = false, print_rule = false;
    int dmin = 2, dmax = 6;
@@ -144,6 +147,10 @@ int main(int argc, char *argv[])
    args.AddOption(&tref, "-tref", "--t-refine",
                   "Extra space T: S with elements split in this many parts "
                   "(0: none).");
+   args.AddOption(&telev, "-telev", "--t-elevate",
+                  "Extra space T: elevate the degree by this much, with the "
+                  "same continuity, so that every knot is repeated this many "
+                  "times more.");
    args.AddOption(&tfit, "-tfit", "--t-fit", "-no-tfit", "--no-t-fit",
                   "Use T to determine the rule, or only report its error.");
    args.AddOption(&relative, "-rel", "--relative", "-abs", "--absolute",
@@ -167,7 +174,7 @@ int main(int argc, char *argv[])
    if (!scan)
    {
       const SplineSpace1D S = MakeSpace(d, r, ne, grade);
-      PrintRow(d, r, type, Q, Run(S, r, type, Q, tref, tfit, relative,
+      PrintRow(d, r, type, Q, Run(S, r, type, Q, tref, telev, tfit, relative,
                                   print_rule));
       return 0;
    }
@@ -183,8 +190,9 @@ int main(int argc, char *argv[])
          {
             for (int q = 1; q <= Qgauss; ++q)
             {
-               PrintRow(dd, rr, t, q, Run(S, rr, t, q, tref, tfit, relative,
-                                          false));
+               const Result res = Run(S, rr, t, q, tref, telev, tfit,
+                                      relative, false);
+               PrintRow(dd, rr, t, q, res);
             }
          }
       }

@@ -515,6 +515,16 @@ void NURBSPatchRule1D::Compute()
    }
    if (type == Type::GAUSS) { return; }
 
+   // First make the rule exact on S, then, from that rule, use the remaining
+   // freedom to fit T. Fitting T from the Gauss rule directly can end in a
+   // rule that is not exact on S.
+   iterations = Iterate(false);
+   if (use_T) { iterations += Iterate(true); }
+}
+
+int NURBSPatchRule1D::Iterate(bool fit_T)
+{
+   int iter = 0;
    const int n = GetNumParameters();
    const int mS = space_S.Dimension();
    hard_S = (mS <= n);
@@ -528,7 +538,7 @@ void NURBSPatchRule1D::Compute()
 
    auto merit = [&](const Vector &r_S, const Vector &r_T)
    {
-      return mu * (r_S * r_S) + (use_T ? r_T * r_T : 0.0);
+      return mu * (r_S * r_S) + (fit_T ? r_T * r_T : 0.0);
    };
 
    // Which parameters are reference points, which must stay in [0,1].
@@ -540,19 +550,25 @@ void NURBSPatchRule1D::Compute()
 
    GetParameters(theta);
    Residual(space_S, rS, &JS);
-   if (use_T) { Residual(space_T, rT, &JT); }
+
+   // When fitting T to a rule that is already exact on S, every trial step is
+   // followed by corrections that restore exactness on S, so that the
+   // exactness is not traded for a smaller error on T.
+   const bool restore_S = fit_T && hard_S;
+   const real_t s_tol = std::max(real_t(1e-12), 10.0 * rS.Normlinf());
+   if (fit_T) { Residual(space_T, rT, &JT); }
    real_t phi = merit(rS, rT);
 
-   for (iterations = 0; iterations < max_iter; ++iterations)
+   for (iter = 0; iter < max_iter; ++iter)
    {
-      if (!use_T && std::sqrt(rS * rS) < tol) { break; }
+      if (!fit_T && std::sqrt(rS * rS) < tol) { break; }
 
       // Gauss-Newton matrix and gradient of the T part.
       DenseMatrix H(n);
       Vector g(n);
       H = 0.0;
       g = 0.0;
-      if (use_T)
+      if (fit_T)
       {
          for (int i = 0; i < n; ++i)
          {
@@ -655,8 +671,12 @@ void NURBSPatchRule1D::Compute()
             theta_new = theta;
             theta_new.Add(alpha, d);
             SetParameters(theta_new);
-            Residual(space_S, rS_new, nullptr);
-            if (use_T) { Residual(space_T, rT_new, nullptr); }
+            if (restore_S)
+            {
+               if (!RestoreS(s_tol, rS_new)) { continue; }
+            }
+            else { Residual(space_S, rS_new, nullptr); }
+            if (fit_T) { Residual(space_T, rT_new, nullptr); }
             const real_t phi_new = merit(rS_new, rT_new);
             if (phi_new < phi)
             {
@@ -709,10 +729,37 @@ void NURBSPatchRule1D::Compute()
       step -= theta;
       theta = theta_new;
       Residual(space_S, rS, &JS);
-      if (use_T) { Residual(space_T, rT, &JT); }
+      if (fit_T) { Residual(space_T, rT, &JT); }
 
-      if (step.Normlinf() < tol) { iterations++; break; }
+      if (step.Normlinf() < tol) { iter++; break; }
    }
+   return iter;
+}
+
+bool NURBSPatchRule1D::RestoreS(real_t s_tol, Vector &rS)
+{
+   const int n = GetNumParameters();
+   const int mS = space_S.Dimension();
+   DenseMatrix J, JJt(mS);
+   Vector theta, y(mS), step(n);
+   for (int k = 0; k < 10; ++k)
+   {
+      Residual(space_S, rS, &J);
+      if (rS.Normlinf() < s_tol) { return true; }
+      // Minimum-norm Newton correction: step = J^T (J J^T)^{-1} rS.
+      MultABt(J, J, JJt);
+      real_t scale = 0.0;
+      for (int i = 0; i < mS; ++i) { scale = std::max(scale, JJt(i, i)); }
+      for (int i = 0; i < mS; ++i) { JJt(i, i) += 1e-14 * scale; }
+      DenseMatrixInverse inv(JJt);
+      inv.Mult(rS, y);
+      J.MultTranspose(y, step);
+      GetParameters(theta);
+      theta -= step;
+      SetParameters(theta);
+   }
+   Residual(space_S, rS, nullptr);
+   return rS.Normlinf() < s_tol;
 }
 
 real_t NURBSPatchRule1D::MaxError(const SplineSpace1D &X) const

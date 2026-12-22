@@ -217,7 +217,7 @@ public:
    /// Smallest weight of the rule.
    real_t MinWeight();
 
-   /// Number of Gauss-Newton iterations of the last Compute().
+   /// Number of Gauss-Newton iterations of the last Compute(), in total.
    int GetIterations() const { return iterations; }
 
    /// Whether exactness on S was imposed as a hard constraint.
@@ -232,6 +232,14 @@ private:
    Norm norm = Norm::RELATIVE;
    int max_iter = 200;
    real_t tol = 1e-13;
+
+   /** @brief Gauss-Newton iterations from the current rule, with T fitted
+       if @a fit_T is true. Returns the number of iterations. */
+   int Iterate(bool fit_T);
+
+   /** @brief Newton corrections of the current rule until its residual on S,
+       returned in @a rS, is below @a s_tol. Returns true on success. */
+   bool RestoreS(real_t s_tol, Vector &rS);
 
    bool computed = false;
    bool hard_S = false;
