@@ -148,6 +148,18 @@ public:
    const Operator &GetMassMatrix();
 };
 
+/** @brief Return in @a gvals the values of the NURBS GridFunction @a gf at
+    all global DOFs of its space, with the components of global (scalar) DOF
+    @a g at gvals(g*vdim + c), c = 0..vdim-1. For a ParGridFunction, the
+    values of the true DOFs are gathered on all ranks (collective). Sizes are
+    those of the global NURBS space, see NURBSExtension::GetNTotalDof(). */
+void GetGlobalNURBSValues(const GridFunction &gf, Vector &gvals);
+
+/** @brief Return in @a gweights the weights of all global DOFs of the NURBS
+    space @a fes. For a ParFiniteElementSpace, they are gathered on all ranks
+    (collective). */
+void GetGlobalNURBSWeights(const FiniteElementSpace &fes, Vector &gweights);
+
 } // namespace mfem
 
 #endif

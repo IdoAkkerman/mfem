@@ -1198,6 +1198,20 @@ public:
        Cartesian order. */
    void GetPatchDofs(const int patch, Array<int> &dofs);
 
+   /** @brief Return the global degrees of freedom in @a dofs on boundary
+       patch @a bp, in the Cartesian order of the local directions of the
+       boundary element @a bp of the patch topology mesh.
+
+       In @a orient, return for each local direction +1 if it has the
+       direction of the knot vector returned by GetBdrPatchKnotVectors(), and
+       -1 if it has the opposite direction, i.e. the knot vector of the local
+       direction is the flipped knot vector (see KnotVector::Flip()). Only for
+       H1-type extensions of conforming patch topologies in 2D and 3D. */
+   void GetBdrPatchDofs(int bp, Array<int> &dofs, Array<int> &orient) const;
+
+   /// Return the index of the boundary patch containing boundary element @a be.
+   int GetBdrElementPatch(int be) const { return bel_to_patch[be]; }
+
    /// Returns a deep copy of the patch topology mesh
    Mesh GetPatchTopology() const { return Mesh(*patchTopo); }
 

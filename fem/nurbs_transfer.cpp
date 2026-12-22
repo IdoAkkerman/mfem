@@ -796,4 +796,46 @@ const Operator &NURBSGridTransfer::BackwardOperator()
    return *B;
 }
 
+void GetGlobalNURBSWeights(const FiniteElementSpace &fes, Vector &gweights)
+{
+   NURBSSpaceInfo info;
+   info.Init(fes);
+   gweights = info.eval->GetWeights();
+}
+
+void GetGlobalNURBSValues(const GridFunction &gf, Vector &gvals)
+{
+   const FiniteElementSpace &fes = *gf.FESpace();
+   const NURBSExtension *ext = fes.GetNURBSext();
+   MFEM_VERIFY(ext, "Not a NURBS space.");
+   const int vdim = fes.GetVDim(), ntdof = ext->GetNTotalDof();
+   gvals.SetSize(ntdof*vdim);
+   gvals = 0.0;
+#ifdef MFEM_USE_MPI
+   const ParFiniteElementSpace *pfes =
+      dynamic_cast<const ParFiniteElementSpace*>(&fes);
+#endif
+   for (int g = 0; g < ntdof; g++)
+   {
+      const int a = ext->GetActiveDof(g);
+      if (a <= 0) { continue; }
+      for (int c = 0; c < vdim; c++)
+      {
+         const int vl = fes.DofToVDof(a - 1, c);
+#ifdef MFEM_USE_MPI
+         // Only the owner contributes.
+         if (pfes && pfes->GetLocalTDofNumber(vl) < 0) { continue; }
+#endif
+         gvals(g*vdim + c) = gf(vl);
+      }
+   }
+#ifdef MFEM_USE_MPI
+   if (pfes)
+   {
+      MPI_Allreduce(MPI_IN_PLACE, gvals.GetData(), gvals.Size(),
+                    MPITypeMap<real_t>::mpi_type, MPI_SUM, pfes->GetComm());
+   }
+#endif
+}
+
 } // namespace mfem

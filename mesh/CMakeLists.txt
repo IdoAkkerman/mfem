@@ -37,6 +37,7 @@ set(SRCS
   wedge.cpp
   submesh/submesh.cpp
   submesh/ncsubmesh.cpp
+  submesh/nurbs_submesh.cpp
   submesh/submesh_utils.cpp
   submesh/transfermap.cpp
   bb_grid_map.cpp
@@ -66,6 +67,7 @@ set(HDRS
   vtkhdf.hpp
   wedge.hpp
   submesh/ncsubmesh.hpp
+  submesh/nurbs_submesh.hpp
   submesh/submesh.hpp
   submesh/submesh_utils.hpp
   submesh/transfer_category.hpp

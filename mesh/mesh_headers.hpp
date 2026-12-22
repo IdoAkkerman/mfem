@@ -30,6 +30,7 @@
 #include "submesh/submesh_utils.hpp"
 #include "submesh/transfermap.hpp"
 #include "submesh/transfer_category.hpp"
+#include "submesh/nurbs_submesh.hpp"
 #include "nurbs.hpp"
 #include "wedge.hpp"
 #include "pyramid.hpp"

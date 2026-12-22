@@ -78,6 +78,122 @@ inline mfem::real_t Rate(mfem::real_t e0, mfem::real_t e1)
    return std::log2(e0/e1);
 }
 
+/// A point x with field values, used to compare fields on different meshes.
+struct SamplePoint
+{
+   mfem::Vector x, val;
+};
+
+/// The tensor points {0.2, 0.5, 0.8}^dim: invariant under all symmetries of
+/// the reference segment, square and cube, i.e. under changes of orientation.
+inline mfem::IntegrationRule OrbitPoints(int dim)
+{
+   const mfem::real_t t[3] = {0.2, 0.5, 0.8};
+   const int n = (dim == 1) ? 3 : (dim == 2 ? 9 : 27);
+   mfem::IntegrationRule ir(n);
+   for (int k = 0; k < n; k++)
+   {
+      mfem::IntegrationPoint &ip = ir.IntPoint(k);
+      ip.Init(0);
+      ip.x = t[k % 3];
+      if (dim > 1) { ip.y = t[(k / 3) % 3]; }
+      if (dim > 2) { ip.z = t[k / 9]; }
+   }
+   return ir;
+}
+
+/** Sample the GridFunction @a u at the points OrbitPoints() of element @a e
+    or, if @a bdr, of boundary element @a e, of the mesh of @a u. For a
+    boundary element, the values are those of the trace of @a u, computed with
+    the boundary finite element of the space. */
+inline std::vector<SamplePoint> SampleElement(const mfem::GridFunction &u,
+                                              int e, bool bdr)
+{
+   using namespace mfem;
+   const FiniteElementSpace &fes = *u.FESpace();
+   Mesh &mesh = *fes.GetMesh();
+   const int vdim = fes.GetVDim();
+   const int edim = bdr ? mesh.Dimension() - 1 : mesh.Dimension();
+   const IntegrationRule ir = OrbitPoints(edim);
+   std::vector<SamplePoint> pts(ir.GetNPoints());
+   Array<int> vdofs;
+   Vector shape, ue;
+   const FiniteElement *fe = nullptr;
+   if (bdr)
+   {
+      fe = fes.GetBE(e);
+      fes.GetBdrElementVDofs(e, vdofs);
+      u.GetSubVector(vdofs, ue);
+      shape.SetSize(fe->GetDof());
+   }
+   for (int k = 0; k < ir.GetNPoints(); k++)
+   {
+      const IntegrationPoint &ip = ir.IntPoint(k);
+      ElementTransformation *T = bdr ? mesh.GetBdrElementTransformation(e)
+                                 : mesh.GetElementTransformation(e);
+      T->SetIntPoint(&ip);
+      T->Transform(ip, pts[k].x);
+      pts[k].val.SetSize(vdim);
+      if (bdr)
+      {
+         fe = fes.GetBE(e);
+         fe->CalcShape(ip, shape);
+         const int nd = fe->GetDof();
+         for (int c = 0; c < vdim; c++)
+         {
+            real_t s = 0.0;
+            for (int i = 0; i < nd; i++) { s += shape(i)*ue(i + c*nd); }
+            pts[k].val(c) = s;
+         }
+      }
+      else
+      {
+         u.GetVectorValue(*T, ip, pts[k].val);
+      }
+   }
+   return pts;
+}
+
+/** Return the maximum difference between the values of @a a and @a b at the
+    same points, matching the points by position; @a dist returns the maximum
+    distance of the matched points. */
+inline mfem::real_t CompareSamples(const std::vector<SamplePoint> &a,
+                                   const std::vector<SamplePoint> &b,
+                                   mfem::real_t &dist)
+{
+   mfem::real_t diff = 0.0;
+   dist = 0.0;
+   for (const SamplePoint &pa : a)
+   {
+      mfem::real_t dmin = mfem::infinity();
+      const SamplePoint *pb_min = nullptr;
+      for (const SamplePoint &pb : b)
+      {
+         const mfem::real_t d = pa.x.DistanceTo(pb.x);
+         if (d < dmin) { dmin = d; pb_min = &pb; }
+      }
+      dist = std::max(dist, dmin);
+      for (int c = 0; c < pa.val.Size(); c++)
+      {
+         diff = std::max(diff, std::abs(pa.val(c) - pb_min->val(c)));
+      }
+   }
+   return diff;
+}
+
+/// Return the physical center of element @a e (boundary element if @a bdr).
+inline mfem::Vector ElementCenter(mfem::Mesh &mesh, int e, bool bdr)
+{
+   using namespace mfem;
+   ElementTransformation *T = bdr ? mesh.GetBdrElementTransformation(e)
+                              : mesh.GetElementTransformation(e);
+   const Geometry::Type geom = T->GetGeometryType();
+   const IntegrationPoint &c = Geometries.GetCenter(geom);
+   Vector x;
+   T->Transform(c, x);
+   return x;
+}
+
 } // namespace nurbs_interp_test
 
 #endif

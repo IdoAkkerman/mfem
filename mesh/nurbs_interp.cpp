@@ -130,6 +130,39 @@ void NURBSPatchEvaluator::CalcShape(int p, const real_t *u, Array<int> &dofs,
    if (W) { *W = sum; }
 }
 
+void NURBSExtension::GetBdrPatchDofs(int bp, Array<int> &dofs,
+                                     Array<int> &orient) const
+{
+   const int dim = Dimension();
+   MFEM_VERIFY(dim == 2 || dim == 3, "Only for 2D and 3D patches.");
+   MFEM_VERIFY(mode == Mode::H_1, "Only for H1-type extensions.");
+   MFEM_VERIFY(!NonconformingPatches(),
+               "Nonconforming patch topologies are not supported.");
+   const KnotVector *kv[2];
+   int okv[2];
+   NURBSPatchMap p2g(this);
+   p2g.SetBdrPatchDofMap(bp, kv, okv);
+   orient.SetSize(dim - 1);
+   for (int d = 0; d < dim - 1; d++) { orient[d] = (okv[d] >= 0) ? 1 : -1; }
+   // The boundary patch map is indexed in the local directions of the
+   // boundary element (the knot vectors kv may have the opposite direction).
+   if (dim == 2)
+   {
+      const int nx = kv[0]->GetNCP();
+      dofs.SetSize(nx);
+      for (int i = 0; i < nx; i++) { dofs[i] = DofMap(p2g[i]); }
+   }
+   else
+   {
+      const int nx = kv[0]->GetNCP(), ny = kv[1]->GetNCP();
+      dofs.SetSize(nx*ny);
+      for (int j = 0; j < ny; j++)
+      {
+         for (int i = 0; i < nx; i++) { dofs[i + nx*j] = DofMap(p2g(i, j)); }
+      }
+   }
+}
+
 Mesh Mesh::GetLinearNURBSMesh(const Array<const Vector*> &points) const
 {
    MFEM_VERIFY(NURBSExt() && Nodes, "Not a NURBS mesh.");
