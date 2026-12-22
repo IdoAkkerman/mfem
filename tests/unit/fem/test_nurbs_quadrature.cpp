@@ -189,6 +189,21 @@ TEST_CASE("NURBSPatchRule1D", "[NURBS]")
       REQUIRE(rule.ErrorT() > 0.0);
    }
 
+   SECTION("Target space given directly")
+   {
+      // S(2p, p-1) on the breakpoints of kv is the product space V.V.
+      const SplineSpace1D V(kv);
+      const SplineSpace1D S =
+         SplineSpace1D::FromBreakpoints(2 * p, V.Breakpoints(), p - 1);
+      REQUIRE(S.Dimension() == V.Product(V).Dimension());
+      REQUIRE(S.IsSubspaceOf(V.Product(V)));
+
+      const int Q = (p % 2 == 0) ? p / 2 + 1 : (p + 3) / 2;
+      NURBSPatchRule1D rule(S, Type::FREE, Q);
+      REQUIRE(rule.GetNE() == 8);
+      REQUIRE(rule.ErrorS() == MFEM_Approx(0.0, 1e-11));
+   }
+
    SECTION("Shared points and weights with Gauss points are exact")
    {
       // With Q = p + 1 the starting Gauss rule is already exact, for all

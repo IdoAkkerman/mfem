@@ -69,6 +69,15 @@ SplineSpace1D SplineSpace1D::Polynomials(int degree, real_t a, real_t b)
    return SplineSpace1D(degree, br, c);
 }
 
+SplineSpace1D SplineSpace1D::FromBreakpoints(int degree,
+                                             const Vector &breakpoints,
+                                             int continuity)
+{
+   Array<int> c(breakpoints.Size());
+   c = continuity;
+   return SplineSpace1D(degree, breakpoints, c);
+}
+
 void SplineSpace1D::Finalize()
 {
    MFEM_VERIFY(breaks.Size() >= 2, "Invalid breakpoints");
@@ -363,6 +372,22 @@ NURBSPatchRule1D::NURBSPatchRule1D(const KnotVector &kv, Type type_, int Q_)
 
    const SplineSpace1D V(kv);
    space_S = V.Product(V);
+}
+
+NURBSPatchRule1D::NURBSPatchRule1D(const SplineSpace1D &S, Type type_,
+                                   int Q_)
+   : type(type_), Q(Q_), space_S(S)
+{
+   MFEM_VERIFY(Q >= 1, "At least one point per element is required");
+   const Vector &b = S.Breakpoints();
+   ne = S.GetNE();
+   elem_a.SetSize(ne);
+   elem_h.SetSize(ne);
+   for (int e = 0; e < ne; ++e)
+   {
+      elem_a(e) = b(e);
+      elem_h(e) = b(e + 1) - b(e);
+   }
 }
 
 int NURBSPatchRule1D::GetNumParameters() const

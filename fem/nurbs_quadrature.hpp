@@ -59,6 +59,12 @@ public:
    /// Polynomials of degree @a degree on [@a a, @a b].
    static SplineSpace1D Polynomials(int degree, real_t a, real_t b);
 
+   /** @brief Splines of degree @a degree with breakpoints @a breakpoints
+       (including both end points) and the same continuity @a continuity at
+       every interior breakpoint. */
+   static SplineSpace1D FromBreakpoints(int degree, const Vector &breakpoints,
+                                        int continuity);
+
    int Degree() const { return degree; }
    const Vector &Breakpoints() const { return breaks; }
    const Array<int> &Continuity() const { return cont; }
@@ -163,6 +169,10 @@ public:
        The target space S is the product space of @a kv with itself, which
        contains the integrands of the mass matrix; see SetTargetSpace(). */
    NURBSPatchRule1D(const KnotVector &kv, Type type, int Q);
+
+   /** @brief Rules on the intervals between the breakpoints of @a S, with @a Q
+       points per element, exact on the target space @a S. */
+   NURBSPatchRule1D(const SplineSpace1D &S, Type type, int Q);
 
    /// Set the space S on which the rule should be exact.
    void SetTargetSpace(const SplineSpace1D &S) { space_S = S; }
