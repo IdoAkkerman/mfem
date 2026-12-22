@@ -14,6 +14,7 @@
 // to round-off. Run by pceed_tests (tag [Parallel]); ceed_tests skips them.
 
 #include "mfem.hpp"
+#include <cstring>
 #include "unit_tests.hpp"
 #include "timedep_test_integrator.hpp"
 
@@ -24,6 +25,23 @@ using namespace timedep_test;
 
 namespace
 {
+
+// libCEED's /gpu/*/gen backends fail to launch the kernels of the large 3D
+// non-tensor bases used here for order >= 2 (CUDA_ERROR_INVALID_VALUE in
+// libCEED 1.1.2); these cases are skipped on those backends.
+bool SkipOnGen(int dim, int order)
+{
+#ifdef MFEM_USE_CEED
+   const char *res = nullptr;
+   CeedGetResource(internal::ceed, &res);
+   if (dim == 3 && order >= 2 && res && std::strstr(res, "/gen"))
+   {
+      WARN("skipped on " << res << ": 3D, order " << order);
+      return true;
+   }
+#endif
+   return false;
+}
 
 real_t ParRelDiff(const Vector &a, const Vector &b)
 {
@@ -45,6 +63,7 @@ void Random(Vector &v, int seed)
 void CompareParBlockForms(ParMesh &pmesh, int order, bool hess, bool mixed)
 {
    const int dim = pmesh.Dimension();
+   if (SkipOnGen(dim, order)) { return; }
    FiniteElementCollection *fec;
    if (pmesh.IsNURBS()) { fec = new NURBSFECollection(order); }
    else { fec = new H1_FECollection(order, dim); }
@@ -106,6 +125,7 @@ void CompareParBlockForms(ParMesh &pmesh, int order, bool hess, bool mixed)
 void CompareParScalarForms(ParMesh &pmesh, int order, bool hess, bool mixed)
 {
    const int dim = pmesh.Dimension();
+   if (SkipOnGen(dim, order)) { return; }
    FiniteElementCollection *fec;
    if (pmesh.IsNURBS()) { fec = new NURBSFECollection(order); }
    else { fec = new H1_FECollection(order, dim); }

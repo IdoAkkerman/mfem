@@ -14,6 +14,7 @@
 // to round-off, on H1 and NURBS meshes.
 
 #include "mfem.hpp"
+#include <cstring>
 #include "unit_tests.hpp"
 #include "timedep_test_integrator.hpp"
 
@@ -23,12 +24,30 @@ using namespace timedep_test;
 namespace
 {
 
+// libCEED's /gpu/*/gen backends fail to launch the kernels of the large 3D
+// non-tensor bases used here for order >= 2 (CUDA_ERROR_INVALID_VALUE in
+// libCEED 1.1.2); these cases are skipped on those backends.
+bool SkipOnGen(int dim, int order)
+{
+#ifdef MFEM_USE_CEED
+   const char *res = nullptr;
+   CeedGetResource(internal::ceed, &res);
+   if (dim == 3 && order >= 2 && res && std::strstr(res, "/gen"))
+   {
+      WARN("skipped on " << res << ": 3D, order " << order);
+      return true;
+   }
+#endif
+   return false;
+}
+
 // Compare the CPU and the libCEED form on @a mesh with order @a order.
 // Returns the number of element groups of the libCEED operator.
 int CompareForms(Mesh &mesh, int order, bool hess, bool ess,
                  bool mixed = false)
 {
    const int dim = mesh.Dimension();
+   if (SkipOnGen(dim, order)) { return -1; }
    FiniteElementCollection *fec;
    if (mesh.IsNURBS()) { fec = new NURBSFECollection(order); }
    else { fec = new H1_FECollection(order, dim); }
@@ -95,6 +114,7 @@ int CompareForms(Mesh &mesh, int order, bool hess, bool ess,
 void CompareScalarForms(Mesh &mesh, int order, bool hess, bool ess, bool mixed)
 {
    const int dim = mesh.Dimension();
+   if (SkipOnGen(dim, order)) { return; }
    FiniteElementCollection *fec;
    if (mesh.IsNURBS()) { fec = new NURBSFECollection(order); }
    else { fec = new H1_FECollection(order, dim); }
@@ -153,6 +173,12 @@ void CompareScalarForms(Mesh &mesh, int order, bool hess, bool ess, bool mixed)
    delete fec;
 }
 
+// Check the number of element groups (-1: case skipped)
+void CheckGroups(int groups, int expected)
+{
+   if (groups >= 0) { REQUIRE(groups == expected); }
+}
+
 // Curve a mesh: order-2 nodes, moved smoothly
 void Curve(Mesh &mesh)
 {
@@ -182,36 +208,36 @@ TEST_CASE("CEED time-dependent block form, H1", "[CEED][CeedTimeDep]")
    {
       Mesh mesh = Mesh::MakeCartesian2D(3, 2, Element::QUADRILATERAL, true,
                                         1.0, 0.8);
-      REQUIRE(CompareForms(mesh, order, hess, false) == 1);
+      CheckGroups(CompareForms(mesh, order, hess, false), 1);
    }
    SECTION("curved quads, essential bc")
    {
       Mesh mesh = Mesh::MakeCartesian2D(3, 3, Element::QUADRILATERAL, true);
       Curve(mesh);
-      REQUIRE(CompareForms(mesh, order, hess, true) == 1);
+      CheckGroups(CompareForms(mesh, order, hess, true), 1);
    }
    SECTION("hexes")
    {
       Mesh mesh = Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON,
                                         1.0, 0.9, 1.1);
-      REQUIRE(CompareForms(mesh, order, hess, false) == 1);
+      CheckGroups(CompareForms(mesh, order, hess, false), 1);
    }
    SECTION("curved hexes")
    {
       Mesh mesh = Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON);
       Curve(mesh);
-      REQUIRE(CompareForms(mesh, order, hess, true) == 1);
+      CheckGroups(CompareForms(mesh, order, hess, true), 1);
    }
    SECTION("curved quads, essential bc, CPU integrator added")
    {
       Mesh mesh = Mesh::MakeCartesian2D(3, 3, Element::QUADRILATERAL, true);
       Curve(mesh);
-      REQUIRE(CompareForms(mesh, order, hess, true, true) == 1);
+      CheckGroups(CompareForms(mesh, order, hess, true, true), 1);
    }
    SECTION("triangles")
    {
       Mesh mesh = Mesh::MakeCartesian2D(2, 2, Element::TRIANGLE, true);
-      REQUIRE(CompareForms(mesh, order, hess, false) == 1);
+      CheckGroups(CompareForms(mesh, order, hess, false), 1);
    }
 }
 
@@ -224,7 +250,7 @@ TEST_CASE("CEED time-dependent block form, NURBS", "[CEED][CeedTimeDep]")
       mesh.DegreeElevate(1);
       mesh.UniformRefinement();
       mesh.UniformRefinement();
-      REQUIRE(CompareForms(mesh, 2, hess, true) == 9);
+      CheckGroups(CompareForms(mesh, 2, hess, true), 9);
    }
    SECTION("square-nurbs, non-uniform knots")
    {
@@ -250,7 +276,7 @@ TEST_CASE("CEED time-dependent block form, NURBS", "[CEED][CeedTimeDep]")
       Mesh mesh("../../data/cube-nurbs.mesh", 1, 1);
       mesh.DegreeElevate(1);
       mesh.UniformRefinement();
-      REQUIRE(CompareForms(mesh, 2, hess, true) == 8);
+      CheckGroups(CompareForms(mesh, 2, hess, true), 8);
    }
    SECTION("pipe-nurbs (3D, rational)")
    {
