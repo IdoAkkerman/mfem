@@ -22,8 +22,9 @@ MFEM_LIB_FILE = mfem_is_not_built
 
 SEQ_MINIAPPS = nurbs_ex1 nurbs_patch_ex1 nurbs_ex3 nurbs_ex5 nurbs_ex10 \
    nurbs_ex24 nurbs_curveint nurbs_printfunc nurbs_solenoidal nurbs_naca_cmesh \
-   nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes
-PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p
+   nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes \
+   nurbs_bdr_proj
+PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p nurbs_bdr_projp
 
 ifeq ($(MFEM_USE_MPI),NO)
    MINIAPPS = $(SEQ_MINIAPPS)
@@ -205,6 +206,19 @@ nurbs_ex1p-test-par: nurbs_ex1p
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_6))
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_7))
 
+BDR_PROJ_ARGS_1 := -m ../../data/square-disc-nurbs.mesh -o 3 -r 2
+BDR_PROJ_ARGS_2 := -m ../../data/beam-hex-nurbs.mesh -a 3 -o 2 -r 2 -l2
+BDR_PROJ_ARGS_3 := -m ../../data/beam-hex-nurbs.mesh -d -a 2 -o 3 -r 1 -l2
+
+nurbs_bdr_proj-test-seq: nurbs_bdr_proj
+	@$(call mfem-test,$<,, NURBS miniapp,$(BDR_PROJ_ARGS_1))
+	@$(call mfem-test,$<,, NURBS miniapp,$(BDR_PROJ_ARGS_2))
+	@$(call mfem-test,$<,, NURBS miniapp,$(BDR_PROJ_ARGS_3))
+
+nurbs_bdr_projp-test-par: nurbs_bdr_projp
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(BDR_PROJ_ARGS_1))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(BDR_PROJ_ARGS_2))
+
 EX11P_ARGS_1 :=
 
 nurbs_ex11p-test-par: nurbs_ex11p
@@ -225,7 +239,7 @@ clean-build:
 clean-exec:
 	@rm -f refined.mesh sin-fit.mesh ex5.mesh exsol.mesh mesh.* sol.* mode_*
 	@rm -f naca-cmesh.mesh sol_?.gf k?_*.dat *-Surface.mesh
-	@rm -rf Example1* Example3* Example5* Solenoidal_* ParaView
+	@rm -rf Example1* Example3* Example5* Solenoidal_* ParaView NURBS-Bdr-Proj*
 	@rm -rf CurveInt Naca_cmesh glvis_naca-cmesh.mesh solution.dat
 	@rm -rf velocity.* elastic_energy.* deformed.*
 	@rm -rf vdif.mesh stokes.mesh Stokes* VectorDiffusion*

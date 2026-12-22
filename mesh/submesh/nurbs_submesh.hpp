@@ -60,7 +60,12 @@ class ParGridFunction;
     SubMesh::Transfer() and TransferMap work element by element with local
     DOFs, while a NURBS mesh and its spaces are defined patch-wise with global
     DOF numberings created by NURBSExtension. SubMesh with a NURBS parent is
-    unchanged. */
+    unchanged.
+
+    Combined with Mesh::GetLinearNURBSMesh() and NURBSGridTransfer, this gives
+    the projection of a high-order NURBS field on a part of the boundary onto
+    a linear NURBS space, see miniapps/nurbs/nurbs_bdr_proj.cpp and
+    nurbs_bdr_projp.cpp. */
 class NURBSSubMesh : public Mesh
 {
 public:

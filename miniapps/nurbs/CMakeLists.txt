@@ -74,6 +74,10 @@ add_mfem_miniapp(nurbs_surface
   MAIN nurbs_surface.cpp
   LIBRARIES mfem)
 
+add_mfem_miniapp(nurbs_bdr_proj
+  MAIN nurbs_bdr_proj.cpp
+  LIBRARIES mfem)
+
 add_mfem_miniapp(nurbs_vector_diffusion
   MAIN nurbs_vector_diffusion.cpp
   LIBRARIES mfem)
@@ -285,6 +289,18 @@ if (MFEM_ENABLE_TESTING)
   add_test(NAME nurbs_stokes_hybrid_ser
     COMMAND $<TARGET_FILE:nurbs_stokes> -no-vis
         -r 1 --boundary-conditions 1)
+
+  add_test(NAME nurbs_bdr_proj_ser
+    COMMAND $<TARGET_FILE:nurbs_bdr_proj> -no-vis
+        -m ${PROJECT_SOURCE_DIR}/data/square-disc-nurbs.mesh -o 3 -r 2)
+
+  add_test(NAME nurbs_bdr_proj_l2_3d_ser
+    COMMAND $<TARGET_FILE:nurbs_bdr_proj> -no-vis
+        -m ${PROJECT_SOURCE_DIR}/data/beam-hex-nurbs.mesh -a 3 -o 2 -r 2 -l2)
+
+  add_test(NAME nurbs_bdr_proj_domain_ser
+    COMMAND $<TARGET_FILE:nurbs_bdr_proj> -no-vis
+        -m ${PROJECT_SOURCE_DIR}/data/beam-hex-nurbs.mesh -d -a 2 -o 3 -r 1 -l2)
         
 endif()
 
@@ -309,6 +325,10 @@ if (MFEM_USE_MPI)
     LIBRARIES mfem)
     add_dependencies(nurbs_ex24p copy_miniapps_nurbs_data)
 
+  add_mfem_miniapp(nurbs_bdr_projp
+    MAIN nurbs_bdr_projp.cpp
+    LIBRARIES mfem)
+
   if (MFEM_ENABLE_TESTING)
     add_test(NAME nurbs_ex1p_np=4
       COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
@@ -332,6 +352,18 @@ if (MFEM_USE_MPI)
       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex1p> -no-vis
       -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/square-nurbs.mesh
       -r 4  -pm "1" -ps "2"
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_bdr_projp_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_bdr_projp> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/square-disc-nurbs.mesh -o 3 -r 2
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_bdr_projp_l2_3d_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_bdr_projp> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/beam-hex-nurbs.mesh -a 3 -o 2 -r 2 -l2
       ${MPIEXEC_POSTFLAGS})
 
     add_test(NAME nurbs_ex1p_linear_output_np=4

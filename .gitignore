@@ -344,6 +344,8 @@ miniapps/nurbs/nurbs_curveint
 miniapps/nurbs/nurbs_surface
 miniapps/nurbs/nurbs_stokes
 miniapps/nurbs/nurbs_vector_diffusion
+miniapps/nurbs/nurbs_bdr_proj
+miniapps/nurbs/nurbs_bdr_projp
 miniapps/nurbs/refined.mesh
 miniapps/nurbs/mesh.*
 miniapps/nurbs/*.mesh
@@ -354,6 +356,7 @@ miniapps/nurbs/Example1*
 miniapps/nurbs/Example3*
 miniapps/nurbs/Example5*
 miniapps/nurbs/Solenoidal*
+miniapps/nurbs/NURBS-Bdr-Proj*
 miniapps/nurbs/Stokes*
 miniapps/nurbs/VectorDiffusion*
 miniapps/nurbs/ParaView
