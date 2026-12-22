@@ -500,7 +500,36 @@ void NURBSPatchRule1D::Compute()
    computed = true;
    iterations = 0;
 
-   // Start from the Gauss-Legendre rule with Q points on every element.
+   SetGauss();
+   if (type == Type::GAUSS) { return; }
+   const int n = GetNumParameters();
+
+   // If there are enough unknowns, first try to make the rule exact on T
+   // itself, which contains S. This is faster and more reliable than fitting
+   // T in the least-squares sense.
+   if (use_T && space_T.Dimension() <= n && space_S.IsSubspaceOf(space_T))
+   {
+      std::swap(space_S, space_T);
+      iterations = Iterate(false);
+      std::swap(space_S, space_T);
+      hard_S = (space_S.Dimension() <= n);
+      if (MaxError(space_T) < 1e-10 && MaxError(space_S) < 1e-10)
+      {
+         return;
+      }
+      SetGauss();
+   }
+
+   // Otherwise, first make the rule exact on S, then, from that rule, use the
+   // remaining freedom to fit T. Fitting T from the Gauss rule directly can
+   // end in a rule that is not exact on S.
+   iterations += Iterate(false);
+   if (use_T) { iterations += Iterate(true); }
+}
+
+void NURBSPatchRule1D::SetGauss()
+{
+   // The Gauss-Legendre rule with Q points on every element.
    const IntegrationRule &gauss = IntRules.Get(Geometry::SEGMENT, 2 * Q - 1);
    MFEM_VERIFY(gauss.GetNPoints() == Q, "Unexpected Gauss rule");
    xi.SetSize(Q, ne);
@@ -513,13 +542,6 @@ void NURBSPatchRule1D::Compute()
          w(q, e) = gauss.IntPoint(q).weight;
       }
    }
-   if (type == Type::GAUSS) { return; }
-
-   // First make the rule exact on S, then, from that rule, use the remaining
-   // freedom to fit T. Fitting T from the Gauss rule directly can end in a
-   // rule that is not exact on S.
-   iterations = Iterate(false);
-   if (use_T) { iterations += Iterate(true); }
 }
 
 int NURBSPatchRule1D::Iterate(bool fit_T)

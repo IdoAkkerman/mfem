@@ -177,7 +177,10 @@ public:
    /// Set the space S on which the rule should be exact.
    void SetTargetSpace(const SplineSpace1D &S) { space_S = S; }
 
-   /// Set an extra space T to determine any remaining freedom.
+   /** @brief Set an extra space T to determine any remaining freedom. If
+       there are at least as many unknowns as B-splines of T, and S is
+       contained in T, the rule is first made exact on T; otherwise, or if
+       that fails, the error on T is minimized subject to exactness on S. */
    void SetExtraSpace(const SplineSpace1D &T) { space_T = T; use_T = true; }
 
    void SetNorm(Norm n) { norm = n; }
@@ -236,6 +239,9 @@ private:
    /** @brief Gauss-Newton iterations from the current rule, with T fitted
        if @a fit_T is true. Returns the number of iterations. */
    int Iterate(bool fit_T);
+
+   /// Set the rule to Gauss-Legendre with Q points on every element.
+   void SetGauss();
 
    /** @brief Newton corrections of the current rule until its residual on S,
        returned in @a rS, is below @a s_tol. Returns true on success. */
