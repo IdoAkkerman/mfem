@@ -28,6 +28,7 @@
 #include "nurbs/knots.hpp"
 #include "nurbs/orientation.hpp"
 #include "nurbs/tensor.hpp"
+#include "nurbs/transfer1d.hpp"
 #include "submesh/ncsubmesh.hpp"
 #include "submesh/submesh.hpp"
 #include "submesh/submesh_utils.hpp"

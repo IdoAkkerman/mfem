@@ -473,3 +473,358 @@ TEST_CASE("NURBSNew tensor utility", "[NURBSNew]")
       for (int d = 0; d < dim; d++) { delete A[d]; }
    }
 }
+
+namespace
+{
+
+// Evaluate the spline with coefficients c on knots k at u.
+real_t EvalSpline(const nurbs::Knots &k, const Vector &c, real_t u)
+{
+   Vector N;
+   const int s = k.FindSpan(u);
+   k.EvalBasis(s, u, N);
+   real_t v = 0.0;
+   for (int j = 0; j <= k.Degree(); j++) { v += N(j)*c(s - k.Degree() + j); }
+   return v;
+}
+
+real_t MaxDiff(const DenseMatrix &A, const DenseMatrix &B)
+{
+   REQUIRE(A.Height() == B.Height());
+   REQUIRE(A.Width() == B.Width());
+   real_t d = 0.0;
+   for (int i = 0; i < A.Height(); i++)
+   {
+      for (int j = 0; j < A.Width(); j++)
+      {
+         d = std::max(d, std::abs(A(i, j) - B(i, j)));
+      }
+   }
+   return d;
+}
+
+void Dense(const SparseMatrix &S, DenseMatrix &D) { S.ToDenseMatrix(D); }
+
+} // namespace
+
+TEST_CASE("NURBSNew transfer operators", "[NURBSNew]")
+{
+   using namespace nurbs;
+
+   SECTION("quarter circle weights")
+   {
+      Knots k(2, MakeVector({0, 0, 0, 1, 1, 1}));
+      Vector w = MakeVector({1.0, std::sqrt(0.5), 1.0});
+      SparseMatrix T;
+      Transfer1D(k, InsertKnots(k, MakeVector({0.5})), T);
+      Vector wf(T.Height());
+      T.Mult(w, wf);
+      REQUIRE(wf.Size() == 4);
+      const real_t w05 = 0.5 + 0.5*std::sqrt(0.5); // W(0.5)
+      REQUIRE(wf(0) == MFEM_Approx(1.0));
+      REQUIRE(wf(1) == MFEM_Approx(w05));
+      REQUIRE(wf(2) == MFEM_Approx(w05));
+      REQUIRE(wf(3) == MFEM_Approx(1.0));
+      REQUIRE(std::abs(wf(1) - 0.854) < 5e-4);
+      REQUIRE(EvalSpline(k, w, 0.5) == MFEM_Approx(w05));
+   }
+
+   SECTION("agreement with the old NURBSPatch insertion and elevation")
+   {
+      for (int q : {1, 2, 3})
+      {
+         Vector bp = MakeVector({0.0, 0.3, 0.55, 1.0});
+         Array<int> m0({q + 1, 1, std::min(2, q), q + 1});
+         Array<int> m1({q + 1, 1, 1, q + 1});
+         Knots k0(q, bp, m0), k1(q, bp, m1);
+         KnotVector o0(k0.Degree(), k0.Values()), o1(k1.Degree(), k1.Values());
+         const int vdim = 3; // homogeneous (w x, w y, w)
+         const int n0 = k0.NumBasis(), n1 = k1.NumBasis();
+         Vector data(n0*n1*vdim);
+         data.Randomize(q);
+
+         auto MakeOld = [&]()
+         {
+            NURBSPatch *P = new NURBSPatch(&o0, &o1, vdim);
+            for (int j = 0; j < n1; j++)
+               for (int i = 0; i < n0; i++)
+                  for (int l = 0; l < vdim; l++)
+                  {
+                     (*P)(i, j, l) = data(i + n0*(j + n1*l));
+                  }
+            return P;
+         };
+         // max difference between the old patch and the new coefficients
+         auto Compare = [&](NURBSPatch &P, const Vector &y, const Knots &kn0,
+                            const Knots &kn1)
+         {
+            REQUIRE(P.GetKV(0)->GetNCP() == kn0.NumBasis());
+            REQUIRE(P.GetKV(1)->GetNCP() == kn1.NumBasis());
+            for (int i = 0; i < kn0.Size(); i++)
+            {
+               REQUIRE((*P.GetKV(0))[i] == MFEM_Approx(kn0[i]));
+            }
+            for (int i = 0; i < kn1.Size(); i++)
+            {
+               REQUIRE((*P.GetKV(1))[i] == MFEM_Approx(kn1[i]));
+            }
+            const int a = kn0.NumBasis(), b = kn1.NumBasis();
+            real_t err = 0.0;
+            for (int j = 0; j < b; j++)
+               for (int i = 0; i < a; i++)
+                  for (int l = 0; l < vdim; l++)
+                  {
+                     err = std::max(err, std::abs(P(i, j, l) - y(i + a*(j + b*l))));
+                  }
+            return err;
+         };
+         // max pointwise difference of two tensor splines (all components)
+         auto PointErr = [&](const Knots &a0, const Knots &a1, const Vector &ca,
+                             const Knots &b0, const Knots &b1, const Vector &cb)
+         {
+            real_t err = 0.0;
+            const int na0 = a0.NumBasis(), na1 = a1.NumBasis();
+            const int nb0 = b0.NumBasis(), nb1 = b1.NumBasis();
+            for (int l = 0; l < vdim; l++)
+            {
+               for (int qv = 0; qv <= 13; qv++)
+               {
+                  const real_t v = qv/13.0;
+                  // contract direction 1 first
+                  Vector ra(na0), rb(nb0);
+                  for (int i = 0; i < na0; i++)
+                  {
+                     Vector col(na1);
+                     for (int j = 0; j < na1; j++) { col(j) = ca(i + na0*(j + na1*l)); }
+                     ra(i) = EvalSpline(a1, col, v);
+                  }
+                  for (int i = 0; i < nb0; i++)
+                  {
+                     Vector col(nb1);
+                     for (int j = 0; j < nb1; j++) { col(j) = cb(i + nb0*(j + nb1*l)); }
+                     rb(i) = EvalSpline(b1, col, v);
+                  }
+                  for (int qu = 0; qu <= 17; qu++)
+                  {
+                     const real_t u = qu/17.0;
+                     err = std::max(err, std::abs(EvalSpline(a0, ra, u) -
+                                                  EvalSpline(b0, rb, u)));
+                  }
+               }
+            }
+            return err;
+         };
+         // old patch data in the new layout
+         auto OldData = [&](NURBSPatch &P)
+         {
+            const int a = P.GetKV(0)->GetNCP(), b = P.GetKV(1)->GetNCP();
+            Vector y(a*b*vdim);
+            for (int j = 0; j < b; j++)
+               for (int i = 0; i < a; i++)
+                  for (int l = 0; l < vdim; l++) { y(i + a*(j + b*l)) = P(i, j, l); }
+            return y;
+         };
+         // The new result must be exact. It must agree with the old one
+         // wherever the old one is exact; report the cases where it is not.
+         auto Check = [&](NURBSPatch &P, const Vector &y, const Knots &kn0,
+                          const Knots &kn1, const std::string &what)
+         {
+            REQUIRE(PointErr(k0, k1, data, kn0, kn1, y) < 1e-12);
+            const real_t diff = Compare(P, y, kn0, kn1);
+            if (diff > 1e-12)
+            {
+               const real_t old_err = PointErr(k0, k1, data, kn0, kn1, OldData(P));
+               REQUIRE(old_err > 1e-6); // the old result is wrong here
+               WARN("old NURBSPatch " << what << " is not exact here (degree "
+                    << q << "): pointwise error " << old_err);
+            }
+         };
+
+         Array<int> n({n0, n1});
+         // knot insertion in direction 0, and in direction 1
+         Vector ins = MakeVector({0.1, 0.42, 0.8});
+         for (int dir = 0; dir < 2; dir++)
+         {
+            INFO("insertion: q = " << q << ", dir = " << dir);
+            NURBSPatch *P = MakeOld();
+            P->KnotInsert(dir, ins);
+            const Knots &kd = (dir == 0) ? k0 : k1;
+            Knots kn = InsertKnots(kd, ins);
+            SparseMatrix T;
+            Transfer1D(kd, kn, T);
+            Vector y;
+            ApplyAlongDirection(T, dir, n, vdim, data, y);
+            Check(*P, y, dir == 0 ? kn : k0, dir == 0 ? k1 : kn,
+                  "KnotInsert, dir " + std::to_string(dir));
+            delete P;
+         }
+         // degree elevation, keeping the continuity
+         for (int dir = 0; dir < 2; dir++)
+         {
+            for (int t : {1, 2})
+            {
+               INFO("elevation: q = " << q << ", dir = " << dir << ", t = " << t);
+               NURBSPatch *P = MakeOld();
+               P->DegreeElevate(dir, t);
+               const Knots &kd = (dir == 0) ? k0 : k1;
+               Knots kn = ElevateDegree(kd, t);
+               SparseMatrix T;
+               Transfer1D(kd, kn, T);
+               Vector y;
+               ApplyAlongDirection(T, dir, n, vdim, data, y);
+               Check(*P, y, dir == 0 ? kn : k0, dir == 0 ? k1 : kn,
+                     "DegreeElevate, dir " + std::to_string(dir) + ", t " +
+                     std::to_string(t));
+               delete P;
+            }
+         }
+      }
+   }
+
+   SECTION("left inverses, nestedness, geometry-respecting construction")
+   {
+      // coarse geometry: degree 2 with a C0 crease at 0.5
+      Knots A(2, MakeVector({0, 0, 0, 0.3, 0.5, 0.5, 1, 1, 1}));
+      Vector ins = MakeVector({0.15, 0.4, 0.75});
+      Knots B = GeometryRespecting(2, A, ins); // knot insertion only
+      Knots C = GeometryRespecting(4, A, ins); // the degree-4 space
+
+      // the multiplicity table
+      Vector bp;
+      Array<int> mult;
+      C.GetBreakpoints(bp, mult);
+      // breakpoints 0, .15, .3, .4, .5, .75, 1
+      REQUIRE(bp.Size() == 7);
+      Array<int> want({5, 1, 3, 1, 4, 1, 5});
+      for (int i = 0; i < bp.Size(); i++) { REQUIRE(mult[i] == want[i]); }
+
+      SparseMatrix TAB, TBC, TAC;
+      Transfer1D(A, B, TAB);
+      Transfer1D(B, C, TBC);
+      Transfer1D(A, C, TAC);
+      SparseMatrix *TABC = mfem::Mult(TBC, TAB);
+      DenseMatrix D1, D2;
+      Dense(*TABC, D1);
+      Dense(TAC, D2);
+      REQUIRE(MaxDiff(D1, D2) < 1e-12);
+      delete TABC;
+
+      // exactness: the coarse function equals its transfer everywhere
+      Vector c(A.NumBasis()), cC(C.NumBasis());
+      c.Randomize(5);
+      TAC.Mult(c, cC);
+      for (int q = 0; q <= 50; q++)
+      {
+         const real_t u = q/50.0;
+         REQUIRE(EvalSpline(C, cC, u) == MFEM_Approx(EvalSpline(A, c, u)));
+      }
+
+      // the maximally smooth space misses the crease
+      Knots S = MaxSmooth(4, A, ins);
+      SparseMatrix TAS;
+      Transfer1D(A, S, TAS);
+      Vector cS(S.NumBasis());
+      TAS.Mult(c, cS);
+      real_t err = 0.0;
+      for (int q = 0; q <= 50; q++)
+      {
+         const real_t u = q/50.0;
+         err = std::max(err, std::abs(EvalSpline(S, cS, u) - EvalSpline(A, c, u)));
+      }
+      REQUIRE(err > 1e-4);
+
+      // R T = I for both left inverses and all pairs
+      for (RestrictionType type :
+           {
+              RestrictionType::Interpolation,
+              RestrictionType::L2
+           })
+      {
+         // B is not contained in C: at an inserted knot B is C^1 (degree
+         // 2) and C is C^3 (degree 4). Only A is contained in both.
+         const Knots *coarse[2] = {&A, &A};
+         const Knots *fine[2] = {&B, &C};
+         for (int k = 0; k < 2; k++)
+         {
+            INFO("pair " << k << ", L2 " << (type == RestrictionType::L2));
+            SparseMatrix T, R;
+            Transfer1D(*coarse[k], *fine[k], T);
+            Restriction1D(*fine[k], *coarse[k], type, R);
+            SparseMatrix *RT = mfem::Mult(R, T);
+            DenseMatrix D;
+            Dense(*RT, D);
+            DenseMatrix I(D.Height());
+            I = 0.0;
+            for (int i = 0; i < I.Height(); i++) { I(i, i) = 1.0; }
+            REQUIRE(MaxDiff(D, I) < 1e-11);
+            delete RT;
+         }
+      }
+
+      // L2 restriction is the best approximation: perturbing it increases
+      // the L2 error of a function that is not in the coarse space
+      {
+         Vector f(C.NumBasis());
+         f.Randomize(7);
+         SparseMatrix R, T, M;
+         Restriction1D(C, A, RestrictionType::L2, R);
+         Transfer1D(A, C, T);
+         MassMatrix1D(C, M);
+         auto L2err = [&](const Vector &cc)
+         {
+            Vector e(C.NumBasis()), Me(C.NumBasis());
+            T.Mult(cc, e);
+            e -= f;
+            M.Mult(e, Me);
+            return e*Me;
+         };
+         Vector cr(A.NumBasis());
+         R.Mult(f, cr);
+         const real_t e0 = L2err(cr);
+         for (int i = 0; i < A.NumBasis(); i++)
+         {
+            Vector cp(cr);
+            cp(i) += 1e-3;
+            REQUIRE(L2err(cp) > e0);
+         }
+      }
+   }
+
+   SECTION("patch application through Kronecker products")
+   {
+      // 3D: insertion in all directions at once equals three old insertions
+      Knots k(2, MakeVector({0, 0, 0, 0.5, 1, 1, 1}));
+      KnotVector ok(2, k.Values());
+      const int n = k.NumBasis(), vdim = 4;
+      Vector data(n*n*n*vdim);
+      data.Randomize(11);
+      NURBSPatch P(&ok, &ok, &ok, vdim);
+      for (int c = 0; c < n; c++)
+         for (int b = 0; b < n; b++)
+            for (int a = 0; a < n; a++)
+               for (int l = 0; l < vdim; l++)
+               {
+                  P(a, b, c, l) = data(a + n*(b + n*(c + n*l)));
+               }
+      Vector ins = MakeVector({0.25, 0.7});
+      Knots kn = InsertKnots(k, ins);
+      for (int d = 0; d < 3; d++) { P.KnotInsert(d, ins); }
+      SparseMatrix T;
+      Transfer1D(k, kn, T);
+      Array<const SparseMatrix*> A({&T, &T, &T});
+      Array<int> sizes({n, n, n});
+      Vector y;
+      ApplyKronecker(A, sizes, vdim, data, y);
+      const int m = kn.NumBasis();
+      real_t err = 0.0;
+      for (int c = 0; c < m; c++)
+         for (int b = 0; b < m; b++)
+            for (int a = 0; a < m; a++)
+               for (int l = 0; l < vdim; l++)
+               {
+                  err = std::max(err, std::abs(P(a, b, c, l) -
+                                               y(a + m*(b + m*(c + m*l)))));
+               }
+      REQUIRE(err < 1e-12);
+   }
+}

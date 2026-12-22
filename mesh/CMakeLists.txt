@@ -26,6 +26,7 @@ set(SRCS
   nurbs/knots.cpp
   nurbs/orientation.cpp
   nurbs/tensor.cpp
+  nurbs/transfer1d.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp
@@ -58,6 +59,7 @@ set(HDRS
   nurbs/knots.hpp
   nurbs/orientation.hpp
   nurbs/tensor.hpp
+  nurbs/transfer1d.hpp
   point.hpp
   pyramid.hpp
   quadrilateral.hpp
