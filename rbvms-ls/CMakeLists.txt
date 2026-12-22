@@ -15,6 +15,27 @@ add_mfem_miniapp(rbvms-ls
   EXTRA_HEADERS integrator.hpp dist_solver.hpp ../tudship-util.hpp
   LIBRARIES mfem)
 
+add_mfem_miniapp(rbvms-ls-hdiv
+  MAIN rbvms-ls-hdiv.cpp
+  EXTRA_SOURCES integrator_hdiv.cpp dist_solver.cpp
+  EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp ../tudship-util.hpp
+  LIBRARIES mfem)
+
+add_mfem_miniapp(rbvms-ls-hdiv-split
+  MAIN rbvms-ls-hdiv-split.cpp
+  EXTRA_SOURCES integrator_hdiv.cpp dist_solver.cpp split_output.cpp
+  EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp split_output.hpp
+                ../tudship-util.hpp
+  LIBRARIES mfem)
+
+add_mfem_miniapp(rbvms-ls-hdiv-sharp
+  MAIN rbvms-ls-hdiv-sharp.cpp
+  EXTRA_SOURCES integrator_hdiv_sharp.cpp integrator_hdiv.cpp dist_solver.cpp
+                split_output.cpp
+  EXTRA_HEADERS integrator_hdiv_sharp.hpp integrator_hdiv.hpp dist_solver.hpp
+                split_output.hpp ../tudship-util.hpp
+  LIBRARIES mfem)
+
 add_custom_command(OUTPUT "${PROJECT_BINARY_DIR}/buildInfo.hpp"
                    COMMAND /bin/bash "${PROJECT_SOURCE_DIR}/buildInfo.sh" "${PROJECT_BINARY_DIR}/buildInfo.hpp"
                    COMMENT "Getting git info")
@@ -30,6 +51,8 @@ set(rbvms_ls_FILES
     dambreak.geo
     dambreak.c
     dambreak.sh
+    ldc.c
+    mms.c
 )
 
 set(COPY_OUTPUTS)
@@ -55,3 +78,6 @@ add_custom_target(rbvms-ls-files ALL
 )
 
 add_dependencies(rbvms-ls rbvms-ls-files)
+add_dependencies(rbvms-ls-hdiv rbvms-ls-files)
+add_dependencies(rbvms-ls-hdiv-split rbvms-ls-files)
+add_dependencies(rbvms-ls-hdiv-sharp rbvms-ls-files)

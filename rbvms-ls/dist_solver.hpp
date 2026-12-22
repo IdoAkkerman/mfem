@@ -177,9 +177,6 @@ private:
    real_t relTol_vc = 1e-12;
    real_t jacEps_vc = 1e-4;
 
-   // Compute volume
-   real_t ComputeVolume(ParGridFunction &distance);
-
    // Compute volume jacobian
    real_t ComputeVolumeJac(ParGridFunction &distance, real_t eps = 1e-8);
 
@@ -198,6 +195,11 @@ public:
    void SetPenalty(real_t lambda) { integrator.SetPenalty(lambda); };
    void SetInconsistentDC(real_t k0) { integrator.SetInconsistentDC(k0); };
    void SetConsistentDC(real_t k1) { integrator.SetConsistentDC(k1); };
+
+   /// Set the integration rule of the redistancing and volume integrals,
+   /// e.g. IntRules.GetSplitRule() for a level set in a split space. The
+   /// default is the standard rule of twice the element order.
+   void SetIntRule(const IntegrationRule *ir) { integrator.SetIntRule(ir); }
 
    // Set linear solver parameters
    void SetLinearRelTol(real_t rtol) { gmres.SetRelTol(rtol); }
@@ -236,6 +238,11 @@ public:
    // Shift distance1 to have same volume as distance0
    void CorrectVolume(ParGridFunction &distance0,
                       ParGridFunction &distance1);
+
+   /// Volume where @a distance is positive: the integral of the smoothed
+   /// Heaviside function of @a distance. Sets @a distance as the zero level
+   /// set of the redistancing integrator.
+   real_t ComputeVolume(ParGridFunction &distance);
 };
 
 

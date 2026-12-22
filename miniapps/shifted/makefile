@@ -28,8 +28,10 @@ EXTRAPOLATE_SRC = extrapolate.cpp extrapolator.cpp marking.cpp
 EXTRAPOLATE_OBJ = $(EXTRAPOLATE_SRC:.cpp=.o)
 ALGOIM_SRC =  lsf_integral.cpp
 ALGOIM_OBJ = $(ALGOIM_SRC:.cpp=.o)
+SPLIT_INTEGRAL_SRC = lsf_split_integral.cpp
+SPLIT_INTEGRAL_OBJ = $(SPLIT_INTEGRAL_SRC:.cpp=.o)
 
-SEQ_MINIAPPS = lsf_integral
+SEQ_MINIAPPS = lsf_integral lsf_split_integral
 PAR_MINIAPPS = distance diffusion extrapolate
 
 ifeq ($(MFEM_USE_MPI),NO)
@@ -60,6 +62,9 @@ all: $(MINIAPPS)
 
 lsf_integral: $(ALGOIM_OBJ)
 	$(MFEM_CXX) $(MFEM_LINK_FLAGS) -o $@ $(ALGOIM_OBJ) $(COMMON_LIB) $(MFEM_LIBS)
+
+lsf_split_integral: $(SPLIT_INTEGRAL_OBJ)
+	$(MFEM_CXX) $(MFEM_LINK_FLAGS) -o $@ $(SPLIT_INTEGRAL_OBJ) $(COMMON_LIB) $(MFEM_LIBS)
 
 distance: $(DISTANCE_OBJ)
 	$(MFEM_CXX) $(MFEM_LINK_FLAGS) -o $@ $(DISTANCE_OBJ) $(COMMON_LIB) $(MFEM_LIBS)
@@ -94,7 +99,7 @@ $(MFEM_LIB_FILE):
 clean: clean-build clean-exec
 
 clean-build:
-	rm -f *.o *~ distance diffusion extrapolate lsf_integral
+	rm -f *.o *~ distance diffusion extrapolate lsf_integral lsf_split_integral
 	rm -rf *.dSYM *.TVD.*breakpoints
 
 clean-exec:
