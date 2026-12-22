@@ -21,7 +21,6 @@
 namespace mfem
 {
 
-
 class NonlinearForm : public Operator
 {
 protected:
@@ -207,8 +206,12 @@ public:
        vectors, i.e. their size must be fes->GetTrueVSize(). */
    void Mult(const Vector &x, Vector &y) const override;
 
-
-   virtual void ConservativeFlux(const Vector &dx, DenseMatrix &flux) {};
+   /** @brief Compute the integrated residual (flux) at the true-dof rate
+       @a dx over each boundary attribute and vector component. */
+   /** The entry flux(b, c) is the sum of the residual over the essential
+       true dofs of boundary attribute b+1 and vector component c. The
+       default implementation does nothing. */
+   virtual void ConservativeFlux(const Vector &dx, DenseMatrix &flux) { }
 
    /** @brief Compute the gradient Operator of the NonlinearForm corresponding
        to the state @a x. */
@@ -412,7 +415,8 @@ public:
    /// directly.
    void Mult(const Vector &x, Vector &y) const override;
 
-   virtual void ConservativeFlux(const Vector &dx, DenseMatrix &flux) {};
+   /// See NonlinearForm::ConservativeFlux(). The default does nothing.
+   virtual void ConservativeFlux(const Vector &dx, DenseMatrix &flux) { }
 
    /// Method is only called in serial, the parallel version calls
    /// GetGradientBlocked directly.
@@ -422,6 +426,14 @@ public:
    virtual ~BlockNonlinearForm();
 };
 
+/** @brief A nonlinear form for implicit time stepping, whose unknown is the
+    rate dx of the state x = x0 + dt*dx. */
+/** The TimeDepNonlinearFormIntegrator%s are evaluated at the state
+    x0 + dt*dx and the rate dx, where x0 is set with SetInitialSolution() and
+    dt with SetTimeStep(). GetGradient() returns the derivative with respect
+    to the rate. Only the time-dependent integrators are used: integrators
+    added with the NonlinearForm methods, e.g. AddDomainIntegrator(), are
+    ignored. */
 class TimeDepNonlinearForm : public NonlinearForm
 {
 protected:
@@ -441,9 +453,12 @@ protected:
    Array<TimeDepNonlinearFormIntegrator*> tbfnfi; // owned
    Array<Array<int>*>              tbfnfi_marker; // not owned
 
+   /// Initial state (L-vector), see SetInitialSolution().
    Vector x0;
-   real_t dt, t;
+   /// Time step and time, see SetTimeAndStep().
+   real_t dt = 0.0, t = 0.0;
 
+   /// Current state x0 + dt*dx (L-vector).
    mutable Vector x;
 
 public:
@@ -454,16 +469,19 @@ public:
       : NonlinearForm(f)
    { }
 
-   ///
+   /// Set the time @a t_ in the form and in all its integrators.
    void SetTime(const real_t &t_);
+   /// Set the time step @a dt_ in the form and in all its integrators.
    void SetTimeStep(const real_t &dt_);
 
+   /// Set the time and the time step, see SetTime() and SetTimeStep().
    void SetTimeAndStep(const real_t &t_, const real_t &dt_)
    {
       SetTime(t_);
       SetTimeStep(dt_);
    }
 
+   /// Set the initial state x0 from the true-dof vector @a x0_.
    virtual void SetInitialSolution(const Vector &x0_);
 
    /// Adds new Time dependent Domain Integrator.
@@ -502,27 +520,31 @@ public:
    &GetTimeDepInteriorFaceIntegrators() const
    { return tfnfi; }
 
-   /// Adds new Boundary Face Integrator.
-   void AddBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nlfi)
+   /// Adds new Time dependent Boundary Face Integrator.
+   void AddTimeDepBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nlfi)
    { tbfnfi.Append(nlfi); tbfnfi_marker.Append(NULL); }
 
    /** @brief Adds new Time dependent Boundary Face Integrator, restricted
-        to specific boundary attributes. */
-   void AddTimeDepBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nfi,
+       to specific boundary attributes. */
+   void AddTimeDepBdrFaceIntegrator(TimeDepNonlinearFormIntegrator *nlfi,
                                     Array<int> &bdr_marker)
-   { tbfnfi.Append(nfi); tbfnfi_marker.Append(&bdr_marker); }
+   { tbfnfi.Append(nlfi); tbfnfi_marker.Append(&bdr_marker); }
 
    /** @brief Access all boundary face integrators added with
-       AddBdrFaceIntegrator(). */
+       AddTimeDepBdrFaceIntegrator(). */
    const Array<TimeDepNonlinearFormIntegrator*> &GetTimeDepBdrFaceIntegrators()
    const { return tbfnfi; }
 
-   /// Compute the energy corresponding to the state @a x.
-   /** In general, @a x may have non-homogeneous essential boundary values.
-
-       The state @a x must be a "GridFunction size" vector, i.e. its size must
+   /** @brief Compute the energy corresponding to the rate @a dx, evaluated
+       at the state x0 + dt*dx. */
+   /** The rate @a dx must be a "GridFunction size" vector, i.e. its size must
        be fes->GetVSize(). */
-   real_t GetGridFunctionEnergy(const Vector &x) const;
+   real_t GetGridFunctionEnergy(const Vector &dx) const;
+
+   /** @brief Compute the energy corresponding to the true-dof rate @a dx,
+       evaluated at the state x0 + dt*dx. */
+   real_t GetEnergy(const Vector &dx) const override
+   { return GetGridFunctionEnergy(Prolongate(dx)); }
 
    /// Evaluate the action of the TimeDepNonlinearForm.
    /** The input essential dofs in @a x will, generally, be non-zero. However,
@@ -532,12 +554,15 @@ public:
        vectors, i.e. their size must be fes->GetTrueVSize(). */
    void Mult(const Vector &dx, Vector &y) const override;
 
+   /** @brief Compute the gradient Operator of the TimeDepNonlinearForm with
+       respect to the rate, at the true-dof rate @a dx. */
+   /** The integrators are evaluated at the state x0 + dt*dx and the rate
+       @a dx, as in Mult(). */
+   Operator &GetGradient(const Vector &dx) const override
+   { return GetGradient(dx, true); }
 
-
-   Operator &GetGradient(const Vector &dx) const override { return GetGradient(x, true); }
-
-   /** @brief Compute the gradient Operator of the TimeDepNonlinearForm corresponding
-       to the state @a x with optional finalization and elimintaion. */
+   /** @brief Compute the gradient Operator of the TimeDepNonlinearForm at the
+       true-dof rate @a dx, with optional finalization and elimination. */
    /** @see GetGradient(const Vector &) */
    Operator &GetGradient(const Vector &dx, bool finalize) const override;
 
@@ -547,8 +572,8 @@ public:
 };
 
 
-/** @brief A class representing a general block nonlinear operator defined on
-    the Cartesian product of multiple FiniteElementSpace%s. */
+/** @brief Block version of TimeDepNonlinearForm, defined on the Cartesian
+    product of multiple FiniteElementSpace%s. */
 class BlockTimeDepNonlinearForm : public BlockNonlinearForm
 {
 
@@ -583,16 +608,26 @@ protected:
                                const BlockVector &bdx,
                                bool finalize = true) const;
 
+   /// Local (L-vector) rate, see Mult().
    mutable BlockVector dxs;
 
-   Vector x0;
-   real_t dt, t;
+   /// Prolongated rate, kept separate from aux1, which holds the state.
+   mutable BlockVector aux3;
 
+   /// Prolongate the true-dof rate @a bdx into aux3, see Prolongate().
+   const BlockVector &ProlongateRate(const BlockVector &bdx) const;
+
+   /// Initial state (true-dof vector), see SetInitialSolution().
+   Vector x0;
+   /// Time step and time, see SetTimeAndStep().
+   real_t dt = 0.0, t = 0.0;
+
+   /// Current state x0 + dt*dx (true-dof vector).
    mutable Vector x;
 
 public:
 
-   /// Construct a BlockTimeDepNonlinearForm on the given set of FiniteElementSpace%s.
+   /// Construct an empty BlockTimeDepNonlinearForm, see SetSpaces().
    BlockTimeDepNonlinearForm()
       : BlockNonlinearForm()
    {}
@@ -602,16 +637,19 @@ public:
       : BlockNonlinearForm(f)
    {}
 
-   ///
+   /// Set the time @a t_ in the form and in all its integrators.
    void SetTime(const real_t &t_);
+   /// Set the time step @a dt_ in the form and in all its integrators.
    void SetTimeStep(const real_t &dt_);
 
+   /// Set the time and the time step, see SetTime() and SetTimeStep().
    void SetTimeAndStep(const real_t &t_, const real_t &dt_)
    {
       SetTime(t_);
       SetTimeStep(dt_);
    }
 
+   /// Set the initial state x0 from the true-dof vector @a x0_.
    virtual void SetInitialSolution(const Vector &x0_);
 
    /// Adds new Time dependent Domain Integrator.
@@ -646,6 +684,8 @@ public:
                                     Array<int> &bdr_marker)
    { tbfnfi.Append(nlfi); tbfnfi_marker.Append(&bdr_marker); }
 
+   /** @brief Compute the energy corresponding to the true-dof rate @a dx,
+       evaluated at the state x0 + dt*dx. */
    real_t GetEnergy(const Vector &dx) const override;
 
    /// Method is only called in serial, the parallel version calls MultBlocked
@@ -656,7 +696,11 @@ public:
    /// GetGradientBlocked directly.
    Operator &GetGradient(const Vector &dx) const override;
 
-   ///
+   /** @brief Compute the integrated residual at the true-dof rate @a dx over
+       each boundary attribute and vector component of all blocks. */
+   /** The residual is evaluated without essential boundary conditions. The
+       entry flux(b, c) is the sum over the essential true dofs of boundary
+       attribute b+1, where c counts the vector components of all blocks. */
    void ConservativeFlux(const Vector &dx, DenseMatrix &flux) override;
 
    /// Destructor.
@@ -664,6 +708,10 @@ public:
 };
 
 
+/** @brief Implicit TimeDependentOperator that solves for the rate of a
+    TimeDepNonlinearForm in ImplicitSolve(). */
+/** The @a solver is typically a NewtonSolver: it is called with an empty
+    (i.e. zero) right-hand side and a zero initial guess. */
 class Evolution : public TimeDependentOperator
 {
 private:
@@ -672,18 +720,20 @@ private:
 
 public:
 
+   /// Boundary fluxes of the last time step, see ConservativeFlux().
    mutable DenseMatrix bdr_flux;
 
-   /// Constructor
+   /// Construct the operator; sets @a form as the operator of @a solver.
    Evolution(TimeDepNonlinearForm &form,
              IterativeSolver &solver);
 
-   /// Solve time dependent problem
+   /** @brief Solve for the rate @a k such that the form residual at the
+       state @a x + @a dt*@a k vanishes. */
    void ImplicitSolve(const real_t dt,
                       const Vector &x,
                       Vector &k) override;
 
-   /// Stub for explicit solve of time dependent problem
+   /// Explicit evaluation is not supported: sets @a k to zero.
    void Mult(const Vector &x, Vector &k) const override
    { k = 0.0; }
 
@@ -692,6 +742,7 @@ public:
 };
 
 
+/// Block version of Evolution, for a BlockTimeDepNonlinearForm.
 class BlockEvolution : public TimeDependentOperator
 {
 private:
@@ -700,18 +751,20 @@ private:
 
 public:
 
+   /// Boundary fluxes of the last time step, see ConservativeFlux().
    mutable DenseMatrix bdr_flux;
 
-   /// Constructor
+   /// Construct the operator; sets @a form as the operator of @a solver.
    BlockEvolution(BlockTimeDepNonlinearForm &form,
                   IterativeSolver &solver);
 
-   /// Solve time dependent problem
+   /** @brief Solve for the rate @a k such that the form residual at the
+       state @a x + @a dt*@a k vanishes. */
    void ImplicitSolve(const real_t dt,
                       const Vector &x,
                       Vector &k) override;
 
-   /// Stub for explicit solve of time dependent problem
+   /// Explicit evaluation is not supported: sets @a k to zero.
    void Mult(const Vector &x, Vector &k) const override
    { k = 0.0; }
 

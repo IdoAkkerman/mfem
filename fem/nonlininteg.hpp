@@ -158,27 +158,26 @@ public:
    }
 };
 
-
-
-/** @brief This class is used to express the local action of a general nonlinear
-    finite element operator. In addition it may provide the capability to
-    assemble the local gradient operator and to compute the local energy. */
+/** @brief Time-dependent version of NonlinearFormIntegrator, used by
+    TimeDepNonlinearForm. */
+/** The local action, gradient and energy depend on the state @a elfun and on
+    its rate @a elrate. The gradient is taken with respect to the rate. */
 class TimeDepNonlinearFormIntegrator : public Integrator
 {
 protected:
-   real_t dt;
+   real_t dt = 0.0;
 
 public:
 
-   /// Perform the local action of the NonlinearFormIntegrator
+   /// Perform the local action of the TimeDepNonlinearFormIntegrator
    virtual void AssembleElementVector(const FiniteElement &el,
                                       ElementTransformation &Tr,
                                       const Vector &elfun,
                                       const Vector &elrate,
                                       Vector &elvect);
 
-   /// @brief Perform the local action of the NonlinearFormIntegrator resulting
-   /// from a face integral term.
+   /// @brief Perform the local action of the TimeDepNonlinearFormIntegrator
+   /// resulting from a face integral term.
    virtual void AssembleFaceVector(const FiniteElement &el1,
                                    const FiniteElement &el2,
                                    FaceElementTransformations &Tr,
@@ -186,15 +185,15 @@ public:
                                    const Vector &elrate,
                                    Vector &elvect);
 
-   /// Assemble the local gradient matrix
+   /// Assemble the local gradient matrix with respect to the rate
    virtual void AssembleElementGrad(const FiniteElement &el,
                                     ElementTransformation &Tr,
                                     const Vector &elfun,
                                     const Vector &elrate,
                                     DenseMatrix &elmat);
 
-   /// @brief Assemble the local action of the gradient of the
-   /// NonlinearFormIntegrator resulting from a face integral term.
+   /// @brief Assemble the local gradient matrix, with respect to the rate,
+   /// resulting from a face integral term.
    virtual void AssembleFaceGrad(const FiniteElement &el1,
                                  const FiniteElement &el2,
                                  FaceElementTransformations &Tr,
@@ -214,8 +213,8 @@ public:
    /// Set the time
    virtual void SetTime(const real_t &t_) { }
 
-   /// Set the timestep to use during integration
-   real_t GetTimeStep() const { return dt; } ;
+   /// Get the timestep used during integration
+   real_t GetTimeStep() const { return dt; }
 
    virtual ~TimeDepNonlinearFormIntegrator() { }
 };
@@ -260,13 +259,12 @@ public:
 };
 
 
-/** The abstract base class BlockNonlinearFormIntegrator is
-    a generalization of the NonlinearFormIntegrator class suitable
-    for block state vectors. */
+/** @brief Block version of TimeDepNonlinearFormIntegrator, used by
+    BlockTimeDepNonlinearForm. */
 class BlockTimeDepNonlinearFormIntegrator
 {
 protected:
-   real_t dt;
+   real_t dt = 0.0;
 
 public:
    /// Compute the local energy
@@ -275,13 +273,14 @@ public:
                                    const Array<const Vector *>&elfun,
                                    const Array<const Vector *> &elrate);
 
-   /// Perform the local action of the BlockNonlinearFormIntegrator
+   /// Perform the local action of the BlockTimeDepNonlinearFormIntegrator
    virtual void AssembleElementVector(const Array<const FiniteElement *> &el,
                                       ElementTransformation &Tr,
                                       const Array<const Vector *> &elfun,
                                       const Array<const Vector *> &elrate,
                                       const Array<Vector *> &elvec);
 
+   /// Perform the local action resulting from a face integral term
    virtual void AssembleFaceVector(const Array<const FiniteElement *> &el1,
                                    const Array<const FiniteElement *> &el2,
                                    FaceElementTransformations &Tr,
@@ -289,13 +288,14 @@ public:
                                    const Array<const Vector *> &elrate,
                                    const Array<Vector *> &elvect);
 
-   /// Assemble the local gradient matrix
+   /// Assemble the local gradient matrix with respect to the rate
    virtual void AssembleElementGrad(const Array<const FiniteElement*> &el,
                                     ElementTransformation &Tr,
                                     const Array<const Vector *> &elfun,
                                     const Array<const Vector *> &elrate,
                                     const Array2D<DenseMatrix *> &elmats);
 
+   /// Assemble the local gradient matrix resulting from a face integral term
    virtual void AssembleFaceGrad(const Array<const FiniteElement *>&el1,
                                  const Array<const FiniteElement *>&el2,
                                  FaceElementTransformations &Tr,
@@ -309,12 +309,11 @@ public:
    /// Set the time
    virtual void SetTime(const real_t &t_) { }
 
-   /// Set the timestep to use during integration
-   real_t GetTimeStep() const { return dt; };
+   /// Get the timestep used during integration
+   real_t GetTimeStep() const { return dt; }
 
    virtual ~BlockTimeDepNonlinearFormIntegrator() { }
 };
-
 
 
 /// Abstract class for hyperelastic models
@@ -502,7 +501,7 @@ class VectorConvectionNLFIntegrator : public NonlinearFormIntegrator
 {
 private:
    Coefficient *Q{};
-   DenseMatrix dshape, dshapex, EF, gradEF, ELV, elmat_comp, elmat_mass;
+   DenseMatrix dshape, dshapex, EF, gradEF, ELV, elmat_comp;
    Vector shape;
    // PA extension
    int dim, ne, nq, d1d, q1d;
@@ -595,6 +594,11 @@ protected:
 };
 
 
+/** @brief Time-dependent stabilized vector convection integrator for
+    du/dt + (u.grad) u, with optional Petrov-Galerkin stabilization (tau) and
+    scalar or matrix artificial diffusion (kappa). */
+/** The gradient neglects the derivative of the convection velocity and of
+    tau and kappa with respect to the rate. */
 class StabilizedVectorConvectionNLFIntegrator
    : public TimeDepNonlinearFormIntegrator
 {
@@ -619,7 +623,7 @@ public:
 private:
    DenseMatrix dshape, Ka, dshape_Ka, mat1, EF, dEF, dudx, ELV, elmat_comp,
                elmat_mass;
-   Vector shape, test, trail;
+   Vector shape, test, trial;
 
    TauFunc_t *tau_fun = nullptr;
    KappaFunc_t *kappa_fun = nullptr;
@@ -722,9 +726,13 @@ public:
    void AssembleGradDiagonalPA(Vector &diag) const override;
 };
 
-/** This class is used to assemble the CDR
-*/
+/** @brief Time-dependent stabilized convection-diffusion-reaction integrator.
 
+    Assembles the residual of m du/dt + a.grad(u) - div(mu grad(u)) + r u = f
+    with optional Petrov-Galerkin stabilization (tau) and scalar or matrix
+    artificial diffusion (kappa). The diffusion, reaction and force
+    coefficients may be nullptr, meaning zero. The diffusion term in the
+    stabilization residual is neglected. */
 class StabilizedCDRIntegrator : public TimeDepNonlinearFormIntegrator
 {
 public:
@@ -747,12 +755,11 @@ public:
 
 private:
    DenseMatrix dshape, Ka, dshape_Ka, elmat_comp, elmat_mass;
-   Vector shape, lshape, dudx, test, trail;
+   Vector shape, lshape, dudx, test, trial;
 
    Coefficient *mass = nullptr;
    VectorCoefficient *conv = nullptr;
    Coefficient *diff = nullptr;
-   //   MatrixCoefficient *diff_mat = nullptr;
    Coefficient *react = nullptr;
    Coefficient *force = nullptr;
 
@@ -769,7 +776,7 @@ public:
                            TauFunc_t *tau = nullptr,
                            KappaFunc_t*kappa = nullptr)
       : mass(mass_), conv(conv_),  diff(diff_), react(react_), force(force_),
-        tau_fun(tau), kappa_fun(kappa) { };
+        tau_fun(tau), kappa_fun(kappa) { }
 
    StabilizedCDRIntegrator(Coefficient *mass_,
                            VectorCoefficient *conv_,
@@ -779,27 +786,7 @@ public:
                            TauFunc_t *tau,
                            KappaMatFunc_t*kappa)
       : mass(mass_), conv(conv_),  diff(diff_), react(react_), force(force_),
-        tau_fun(tau), kappa_mat_fun(kappa) { };
-
-   StabilizedCDRIntegrator(Coefficient *mass_,
-                           VectorCoefficient *conv_,
-                           MatrixCoefficient *diff_mat_,
-                           Coefficient *react_ = nullptr,
-                           Coefficient *force_ = nullptr,
-                           TauFunc_t *tau = nullptr,
-                           KappaFunc_t *kappa = nullptr)
-      : mass(mass_), conv(conv_), react(react_),
-        force(force_), tau_fun(tau), kappa_fun(kappa) { };
-
-   StabilizedCDRIntegrator(Coefficient *mass_,
-                           VectorCoefficient *conv_,
-                           MatrixCoefficient *diff_mat_,
-                           Coefficient *react_,
-                           Coefficient *force_,
-                           TauFunc_t *tau,
-                           KappaMatFunc_t *kappa)
-      : mass(mass_), conv(conv_), react(react_),
-        force(force_), tau_fun(tau), kappa_mat_fun(kappa) { };
+        tau_fun(tau), kappa_mat_fun(kappa) { }
 
    StabilizedCDRIntegrator() = default;
 

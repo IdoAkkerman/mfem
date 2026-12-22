@@ -3,9 +3,9 @@
 // Compile with: make ex51p
 //
 // Sample runs:
-//    mpiruni -n 4 ex51p -m ../data/periodic-square.mesh -r 3
+//    mpirun -np 4 ex51p -m ../data/periodic-square.mesh -r 3
 //
-// Description:  This examples solves a time dependent nonlinear burgers equation
+// Description:  This example solves the time-dependent Burgers equation
 
 #include "mfem.hpp"
 #include <memory>

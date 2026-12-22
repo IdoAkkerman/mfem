@@ -490,7 +490,7 @@ public:
    void Randomize(int seed = 0);
    /// Returns the l2 norm of the vector.
    real_t Norml2() const;
-   /// Returns the l2 norm of the vector, scalled using a metric
+   /// Returns the squared norm of the vector in the @a metric, x^T M x.
    real_t Norm2(const DenseMatrix &metric) const;
    /// Returns the l_infinity norm of the vector.
    real_t Normlinf() const;
