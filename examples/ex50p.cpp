@@ -3,10 +3,10 @@
 // Compile with: make ex50p
 //
 // Sample runs:
-//    mpirun -n 4 ex50p -m ../data/periodic-square.mesh -r 3
+//    mpirun -np 4 ex50p -m ../data/periodic-square.mesh -r 3
 //
-// Description: This examples solves the unsteady convection-diffusion-reaction
-//              using a stabilized formulation.
+// Description: This example solves the unsteady convection-diffusion-reaction
+//              equation using a stabilized formulation.
 
 #include "mfem.hpp"
 #include <memory>

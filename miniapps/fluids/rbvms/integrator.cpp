@@ -433,7 +433,7 @@ void RBVMSIntegrator::AssembleElementGrad(
       // Continuity - Pressure block (q,p)
       AddMult_a_AAt(-w*tau_m, shg_p, mat_qp);
 
-      // Off diagional block terms
+      // Off diagonal block terms
       int i = 0;
       for (int i_dim = 0; i_dim < dim; ++i_dim)
       {

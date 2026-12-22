@@ -1632,19 +1632,6 @@ BlockNonlinearForm::~BlockNonlinearForm()
 
 }
 
-/*const Vector &TimeDepNonlinearForm::Prolongate2(const Vector &dx) const
-{
-   MFEM_VERIFY(dx.Size() == Width(), "invalid input Vector size");
-   if (P)
-   {
-      aux3.SetSize(P->Height());
-      P->Mult(dx, aux3);
-      return aux3;
-   }
-   return dx;
-}*/
-
-
 void TimeDepNonlinearForm::SetTime(const real_t &t_)
 {
    t = t_;
@@ -1689,20 +1676,21 @@ void TimeDepNonlinearForm::SetTimeStep(const real_t &dt_)
 
 void TimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
 {
-   x0 = x0_;
+   // The state x = x0 + dt*P*dx lives on the local dofs.
+   x0 = Prolongate(x0_);
    x.SetSize(x0.Size());
 }
 
 real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
 {
+   add(x0,dt,dx,x);   // x = x0 + dt*dx
+
    if (ext)
    {
       MFEM_VERIFY(!fnfi.Size(), "Interior faces terms not yet implemented!");
       MFEM_VERIFY(!bfnfi.Size(), "Boundary face terms not yet implemented!");
       return ext->GetGridFunctionEnergy(x);
    }
-
-   add(x0,dt,dx,x);   // x = x0 + dt*dx
 
    Array<int> vdofs;
    Vector el_x, el_dx;
@@ -1746,6 +1734,7 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
          x.GetSubVector(vdofs, el_x);
          dx.GetSubVector(vdofs, el_dx);
          doftrans.InvTransformPrimal(el_x);
+         doftrans.InvTransformPrimal(el_dx);
          for (int k = 0; k < tdnfi.Size(); k++)
          {
             if (tdnfi_marker[k] &&
@@ -1769,7 +1758,7 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
             bdr_attr_marker = 1;
             break;
          }
-         Array<int> &bdr_marker = *bnfi_marker[k];
+         Array<int> &bdr_marker = *tbnfi_marker[k];
          MFEM_ASSERT(bdr_marker.Size() == bdr_attr_marker.Size(),
                      "invalid boundary marker for boundary integrator #"
                      << k << ", counting from zero");
@@ -1791,6 +1780,7 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
          x.GetSubVector(vdofs, el_x);
          dx.GetSubVector(vdofs, el_dx);
          doftrans.InvTransformPrimal(el_x);
+         doftrans.InvTransformPrimal(el_dx);
          for (int k = 0; k < tbnfi.Size(); k++)
          {
             if (tbnfi_marker[k] &&
@@ -1801,12 +1791,12 @@ real_t TimeDepNonlinearForm::GetGridFunctionEnergy(const Vector &dx) const
       }
    }
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from interior face terms");
    }
 
-   if (bfnfi.Size())
+   if (tbfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from boundary face terms");
    }
@@ -1862,7 +1852,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
             attr_marker = 1;
             break;
          }
-         Array<int> &marker = *dnfi_marker[k];
+         Array<int> &marker = *tdnfi_marker[k];
          MFEM_ASSERT(marker.Size() == attr_marker.Size(),
                      "invalid marker for domain integrator #"
                      << k << ", counting from zero");
@@ -1911,7 +1901,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
             bdr_attr_marker = 1;
             break;
          }
-         Array<int> &bdr_marker = *bnfi_marker[k];
+         Array<int> &bdr_marker = *tbnfi_marker[k];
          MFEM_ASSERT(bdr_marker.Size() == bdr_attr_marker.Size(),
                      "invalid boundary marker for boundary integrator #"
                      << k << ", counting from zero");
@@ -1987,7 +1977,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       Array<int> bdr_attr_marker(mesh->bdr_attributes.Size() ?
                                  mesh->bdr_attributes.Max() : 0);
       bdr_attr_marker = 0;
-      for (int k = 0; k < bfnfi.Size(); k++)
+      for (int k = 0; k < tbfnfi.Size(); k++)
       {
          if (tbfnfi_marker[k] == NULL)
          {
@@ -2042,19 +2032,20 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       {
          y(ess_tdof_list[i]) = 0.0;
       }
-      // y(ess_tdof_list[i]) = x(ess_tdof_list[i]);
    }
    // In parallel, the result is in 'py' which is an alias for 'aux2'.
 }
 
-Operator &TimeDepNonlinearForm::GetGradient(const Vector &dx,
+Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
                                             bool finalize) const
 {
-   add(x0,dt,dx,x);
+   const Vector &dx = Prolongate(tdx);
+
+   add(x0,dt,dx,x);   // x = x0 + dt*dx
    if (ext)
    {
       hGrad.Clear();
-      Operator &grad = ext->GetGradient(Prolongate(x)); //(px, pdx);
+      Operator &grad = ext->GetGradient(x);
       Operator *Gop;
       grad.FormSystemOperator(ess_tdof_list, Gop);
       hGrad.Reset(Gop);
@@ -2124,7 +2115,6 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &dx,
             tdnfi[k]->AssembleElementGrad(*fe, *T, el_x, el_dx, elmat);
             doftrans.TransformDual(elmat);
             Grad->AddSubMatrix(vdofs, vdofs, elmat, skip_zeros);
-            // Grad->AddSubMatrix(vdofs, vdofs, elmat, 1);
          }
       }
    }
@@ -2193,6 +2183,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &dx,
             vdofs.Append (vdofs2);
 
             x.GetSubVector(vdofs, el_x);
+            dx.GetSubVector(vdofs, el_dx);
 
             fe1 = fes->GetFE(tr->Elem1No);
             fe2 = fes->GetFE(tr->Elem2No);
@@ -2215,7 +2206,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &dx,
       Array<int> bdr_attr_marker(mesh->bdr_attributes.Size() ?
                                  mesh->bdr_attributes.Max() : 0);
       bdr_attr_marker = 0;
-      for (int k = 0; k < bfnfi.Size(); k++)
+      for (int k = 0; k < tbfnfi.Size(); k++)
       {
          if (tbfnfi_marker[k] == NULL)
          {
@@ -2248,7 +2239,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &dx,
             // but we can't dereference a NULL pointer, and we don't want to
             // actually make a fake element.
             fe2 = fe1;
-            for (int k = 0; k < bfnfi.Size(); k++)
+            for (int k = 0; k < tbfnfi.Size(); k++)
             {
                if (tbfnfi_marker[k] &&
                    (*tbfnfi_marker[k])[bdr_attr-1] == 0) { continue; }
@@ -2338,19 +2329,34 @@ void BlockTimeDepNonlinearForm::SetTimeStep(const real_t &dt_)
    }
 }
 
+const BlockVector &BlockTimeDepNonlinearForm::ProlongateRate(
+   const BlockVector &bdx) const
+{
+   MFEM_VERIFY(bdx.Size() == Width(), "invalid input BlockVector size");
+
+   if (needs_prolongation)
+   {
+      aux3.Update(block_offsets);
+      for (int s = 0; s < fes.Size(); s++)
+      {
+         if (P[s])
+         {
+            P[s]->Mult(bdx.GetBlock(s), aux3.GetBlock(s));
+         }
+         else
+         {
+            aux3.GetBlock(s) = bdx.GetBlock(s);
+         }
+      }
+      return aux3;
+   }
+   return bdx;
+}
+
 void BlockTimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
 {
    x0 = x0_;
    x.SetSize(x0.Size());
-   /* TBD
-      int nbdr = fes[0]->GetMesh()->bdr_attributes.Max();
-      int vdim = 0;
-      for (int s = 0; s < fes.Size(); s++)
-      {
-         vdim += fes[s]->GetVDim();
-      }
-
-      bdr_flux.SetSize(nbdr,vdim);*/
 }
 
 real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
@@ -2373,7 +2379,7 @@ real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
       vdofs[i] = new Array<int>;
    }
 
-   if (dnfi.Size())
+   if (tdnfi.Size())
    {
       // Which attributes need to be processed?
       Array<int> attr_marker(mesh->attributes.Size() ?
@@ -2481,12 +2487,12 @@ real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
       delete vdofs[i];
    }
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from interior face terms");
    }
 
-   if (bfnfi.Size())
+   if (tbfnfi.Size())
    {
       MFEM_ABORT("TODO: add energy contribution from boundary face terms");
    }
@@ -2497,9 +2503,12 @@ real_t BlockTimeDepNonlinearForm::GetEnergyBlocked(const BlockVector &bx,
 real_t BlockTimeDepNonlinearForm::GetEnergy(const Vector &dx) const
 {
    add(x0,dt,dx,x);   // x = x0 + dt*dx
-   xs.Update(const_cast<Vector&>(x), block_offsets);
-   dxs.Update(const_cast<Vector&>(dx), block_offsets);
-   return GetEnergyBlocked(xs, dxs);
+
+   BlockVector bx(x, block_trueOffsets);
+   BlockVector bdx(const_cast<Vector&>(dx), block_trueOffsets);
+   const BlockVector &pbx = Prolongate(bx);
+   const BlockVector &pbdx = ProlongateRate(bdx);
+   return GetEnergyBlocked(pbx, pbdx);
 }
 
 void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
@@ -2595,7 +2604,7 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
       Array<int> bdr_attr_marker(mesh->bdr_attributes.Size() ?
                                  mesh->bdr_attributes.Max() : 0);
       bdr_attr_marker = 0;
-      for (int k = 0; k < bnfi.Size(); k++)
+      for (int k = 0; k < tbnfi.Size(); k++)
       {
          if (tbnfi_marker[k] == NULL)
          {
@@ -2767,7 +2776,7 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    BlockVector by(y, block_trueOffsets);
 
    const BlockVector &pbx = Prolongate(bx);
-   const BlockVector &pbdx = bdx;// ??Prolongate2(bdx);
+   const BlockVector &pbdx = ProlongateRate(bdx);
    if (needs_prolongation)
    {
       aux2.Update(block_offsets);
@@ -2797,7 +2806,8 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
                                                  DenseMatrix &flux)
 {
-   // Stash
+   // Stash the essential dofs and the integrator markers: the residual is
+   // evaluated without essential b.c. and only on markers equal to 1.
    Array<Array<int> *> ess_tdofs_tmp(fes.Size());
    for (int s = 0; s < fes.Size(); s++)
    {
@@ -2859,14 +2869,6 @@ void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
       }
    }
 
-   //
-   //  ys.Update(block_trueOffsets);
-
-
-
-
-
-
    BlockVector y(block_trueOffsets);
    y = 0.0;
    Mult(dx, y);
@@ -2885,15 +2887,6 @@ void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
    vdim =0;
    for (int s = 0; s < fes.Size(); s++)
    {
-      /*if (cP[s])
-      {
-         cP[s]->MultTranspose(pby.GetBlock(s), by.GetBlock(s));
-      }
-      else if (needs_prolongation)
-      {
-         by.GetBlock(s) = pby.GetBlock(s);
-      }*/
-
       for (int b=0; b<nbdr; ++b)
       {
          bdr = 0; bdr[b] = 1;
@@ -2907,7 +2900,7 @@ void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
       vdim += fes[s]->GetVDim();
    }
 
-   // Recover stash
+   // Restore the stashed essential dofs and markers
    for (int s = 0; s < fes.Size(); s++)
    {
       delete ess_tdofs[s];
@@ -3101,13 +3094,14 @@ void BlockTimeDepNonlinearForm::ComputeGradientBlocked(const BlockVector &bx,
       }
    }
 
-   if (fnfi.Size())
+   if (tfnfi.Size())
    {
       FaceElementTransformations *tr;
 
       for (int i = 0; i < mesh->GetNumFaces(); ++i)
       {
          tr = mesh->GetInteriorFaceTransformations(i);
+         if (tr == NULL) { continue; }
 
          for (int s=0; s < fes.Size(); ++s)
          {
@@ -3233,7 +3227,7 @@ Operator &BlockTimeDepNonlinearForm::GetGradient(const Vector &dx) const
    BlockVector bx(const_cast<Vector&>(x), block_trueOffsets);
    BlockVector bdx(const_cast<Vector&>(dx), block_trueOffsets);
    const BlockVector &pbx = Prolongate(bx);
-   const BlockVector &pbdx = bdx;// ??Prolongate2(bdx);
+   const BlockVector &pbdx = ProlongateRate(bdx);
    ComputeGradientBlocked(pbx,pbdx);
 
    Array2D<SparseMatrix *> mGrads(fes.Size(), fes.Size());
