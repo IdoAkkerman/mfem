@@ -195,6 +195,10 @@ public:
 
    void Mult(const Vector &x, Vector &y) const override;
 
+   /** @brief Compute the global boundary fluxes at the true-dof rate @a dx,
+       see TimeDepNonlinearForm::ConservativeFlux(). */
+   void ConservativeFlux(const Vector &dx, DenseMatrix &flux) override;
+
    /// Return the local gradient matrix for the given true-dof rate @a dx.
    /** The returned matrix does NOT have any boundary conditions imposed. */
    const SparseMatrix &GetLocalGradient(const Vector &dx) const;
