@@ -1,0 +1,175 @@
+# NURBS redesign: implementation plan
+
+This file turns `DESIGN.md` (the specification) and the user's decisions of 2026-12-22
+(job prompt `nurbs-redesign.md`) into a class layout and a sequence of milestones.
+Items marked **Proposal** answer open questions of DESIGN.md that the decisions do not
+settle. They are the most conservative choice I could find; each is cheap to change.
+
+## 1. Layout
+
+The new core lives in the namespace `mfem::nurbs`, in two new directories. Nothing in the
+old classes (`KnotVector`, `NURBSPatch`, `NURBSExtension`, `NURBSFECollection`, the
+`NURBS*FiniteElement` classes) is changed except where noted in section 4.
+
+| File | Contents |
+|---|---|
+| `mesh/nurbs/knots.{hpp,cpp}` | `nurbs::Knots` (degree + knot values, open or clamped at either end), `KnotMatch`, 1D B-spline evaluation, `Breakpoints` (distinct values + coarse/inserted flag) |
+| `mesh/nurbs/orientation.{hpp,cpp}` | signed DOF permutations for edges and quad faces from (n1, n2, orientation); patch-direction frames of the reference hex faces |
+| `mesh/nurbs/tensor.{hpp,cpp}` | `ApplyAlongDirection`: apply a 1D operator (sparse, n_out x n_in) along direction d of a coefficient tensor |
+| `mesh/nurbs/transfer1d.{hpp,cpp}` | 1D banded operators: collocation matrix, banded solve, `Transfer1D(A -> B)` by interpolation at Greville points, the left inverses (interpolation and L2), the geometry-respecting knot vector |
+| `mesh/nurbs/patch.{hpp,cpp}` | `Patch` (abstract), `Patch1D`, `Patch2D`, `Patch3D`: knot vectors in the patch's own directions, local tensor numbering, boundary DOFs per entity, Kronecker application of 1D operators |
+| `mesh/nurbs/mesh_ext.{hpp,cpp}` | `nurbs::MeshExtension`: patch topology (a coarse `Mesh`), knot classes derived from it, breakpoints per class, per-patch (class, reversed) per direction, element and boundary element tables (element -> patch, span ijk), the reader/writer translation |
+| `fem/nurbs/basis.{hpp,cpp}` | `Group1D` (normalized local knot window of a span, degree; owns its 1D basis), `GroupTable` (dedup by relative knot pattern) |
+| `fem/nurbs/elements.{hpp,cpp}` | thin, immutable elements: `H1Element`, `HDivElement`, `HCurlElement`, `L2Element` (1D/2D/3D), each holding only pointers to its `Group1D` objects |
+| `fem/nurbs/space_ext.{hpp,cpp}` | `nurbs::SpaceExtension`: degree and multiplicity per breakpoint (per knot class), the patches of the space, global DOF numbering and stitching, element/bdr-element DOF tables, element -> triple table, thin element cache, transfer operators for `Update()` |
+| `fem/nurbs/transfer.{hpp,cpp}` | `nurbs::TransferOperator` (an `Operator`): patchwise Kronecker application of 1D transfers, joined by the DOF tables |
+| `fem/nurbs/pspace_ext.{hpp,cpp}` | (milestone 6) parallel boxes |
+| `mesh/nurbs/submesh.{hpp,cpp}` | (milestone 7) NURBS submesh |
+
+Unit tests: `tests/unit/mesh/test_nurbs_new.cpp` (foundations, transfer, topology, reader),
+`tests/unit/fem/test_nurbs_new_space.cpp` (spaces, elements, comparison with the old core),
+tag `[NURBSNew]`; parallel ones also `[Parallel]`.
+
+## 2. Ownership (decision 4: one source for every fact)
+
+| Fact | Owner | Derived from it |
+|---|---|---|
+| Patch topology (coarse mesh, vertex numbers) | `MeshExtension::topo` | knot classes, (class, reversed) per patch direction, edge/face orientations |
+| Breakpoints per knot class, coarse/inserted flag | `MeshExtension` | mesh elements, vertices, element -> (patch, ijk) |
+| Degree and multiplicity per breakpoint, per class | `SpaceExtension` | patch knot vectors (`Patch`), DOF counts and tables, 1D groups, thin elements |
+| Geometry | `Mesh::Nodes` (vector grid function in a NURBS space) | `PointMat` of the transformations |
+| Rational weights | one scalar grid function owned by the mesh, in the scalar version of the Nodes space | W and grad W at points, via `IsoparametricTransformation` |
+
+Patch knot vectors are built on demand from (breakpoints, degree, multiplicities, reversed)
+and never stored as a second truth inside the mesh. `Patch` objects belong to a space and are
+rebuilt by `Update()`.
+
+**Default DOFs (proposal, one switch).** All new spaces use the homogeneous DOFs d
+(u = sum d_i N_i / W). The choice lives behind `nurbs::RationalDofs` (enum in
+`space_ext.hpp`, values `Homogeneous`, `Classic`). `Classic` would add a diagonal
+per-element `DofTransformation` (d = D_w c) and the two scalings in the transfer; it is not
+implemented in this job and `Classic` is rejected with an error. The `Nodes` grid function
+uses d as well, so `Nodes` is an ordinary vector grid function of its space. `PointMat` gets
+the Cartesian control points c = d / w (see 4.2).
+
+## 3. Elements (decision 3)
+
+- Per knot class direction of a space, each nonzero span gets a `Group1D` key: the degree and
+  the 2p knots t_{s-p+1} .. t_{s+p} around span s, normalized by the span
+  ((t_j - t_s)/(t_{s+1} - t_s)). Equal keys (relative tolerance 1e-12) share one `Group1D`.
+  Uniform clamped knots give 2p - 1 groups per direction. The `GroupTable` is shared by all
+  patches of a space.
+- A thin element is created on demand per (group u, group v, group w) triple that occurs. It
+  holds only the group pointers. `GetFE(i)` returns `cache[triple_of_element[i]]`; it loads
+  nothing.
+- The element evaluates B-splines only. For H1 its map type is the new
+  `FiniteElement::RATIONAL_VALUE` (u = u_hat / W) when the mesh is rational, else `VALUE`.
+  W and grad_ref W come from the transformation.
+- Boundary elements and face elements: the same scheme with the boundary patch's directions.
+- Optional tabulation at quadrature points: later (section 6).
+
+## 4. Changes to shared classes (all no-ops for non-NURBS code)
+
+1. `FiniteElement::MapType`: new value `RATIONAL_VALUE`. `CalcPhysShape`, `CalcPhysDShape`
+   (and the Hessian variant) divide by W with the quotient rule. Integrators that use
+   reference derivatives with the VALUE assumption get a branch where needed for the
+   acceptance examples (`DiffusionIntegrator`, the gradient in `GridFunction`). Every other
+   VALUE-only branch is listed in the report when found.
+2. `IsoparametricTransformation`: optional `Vector weights` (empty = polynomial map), set by
+   `Mesh::Get{,Bdr}ElementTransformation`. With weights, x and J follow from the homogeneous
+   map. `GetPointMat` returns Cartesian points (**proposal**). New virtual on
+   `ElementTransformation`: `RationalWeight()` and `RationalWeightGrad()` (reference
+   gradient), 1 and 0 by default. `OrderJ`/`OrderW` keep the polynomial estimates of the
+   element degree (**proposal**: this matches the quadrature of the old path exactly, so old
+   and new can be compared to round-off; a rational-aware estimate can be added later).
+3. `Mesh`: owns `nurbs::MeshExtension *nurbs_core` and the weights grid function.
+   `IsNURBS()` is true for both cores; `NURBSExt()` stays the old extension (nullptr on the new
+   core). Each `IsNURBS()` site is checked and routed (refinement, printing, transformations).
+   Reader flag: `Mesh::LoadOldNURBSCore` (a static/global-free argument, see 4.5).
+4. `FiniteElementSpace`: owns `nurbs::SpaceExtension *nurbs_sext`, built in `Constructor`
+   when the mesh has the new core and the collection is a NURBS collection
+   (`NURBSFECollection`, `NURBS_HDivFECollection`, `NURBS_HCurlFECollection`, or the L2 one).
+   `GetFE`, `GetBE`, `GetFaceElement` return thin elements.
+5. Reader flag (decision 1): `Mesh(const std::string &file, int generate_edges, int refine,
+   bool fix_orientation, NURBSCore core = NURBSCore::New)`-style argument on the file
+   constructors and `Load`, default new. Files the new core cannot handle (NC-patch meshes;
+   files with spacing formulas, see open questions) go to the old core automatically, with
+   no warning, so nothing that works today stops working.
+6. `Mesh::NewNaturalFECollection(int order, int basis_type)` (decision 2): a NURBS space of
+   degree `order` on a NURBS mesh, `H1_FECollection(order, dim, basis_type)` otherwise; for
+   `order <= 0` a copy of the Nodes collection (isoparametric), as ex1 does today.
+
+## 5. Milestones and tests
+
+Each milestone is committed, tested and reported before the next.
+
+0. **Plan** (this file).
+1. **Foundations.** `Knots` (open/clamped at each end), `KnotMatch`, edge and face DOF
+   permutations, `ApplyAlongDirection`.
+   Tests `[NURBSNew]`: every face of the reference hex in all 8 orientations (the permutation
+   agrees with the geometric map of face points, compared through MFEM's own
+   `GetLocalFaceTransformation` frames); edges in both directions; non-square n1 x n2; open
+   and clamped knot vectors (span search, basis partition of unity, derivatives vs finite
+   differences, agreement with the old `KnotVector` on clamped vectors); `KnotMatch` with
+   reversal; `ApplyAlongDirection` against an explicit Kronecker product.
+2. **Transfer operators.** Collocation at Greville points, banded solve, insertion,
+   elevation, geometry-respecting construction, R (interpolation and L2), patch Kronecker.
+   Tests: agree with `NURBSPatch::KnotInsert`/`DegreeElevate`; R T = I; nestedness
+   (T_{A->C} = T_{B->C} T_{A->B}); quarter circle weights (1, 0.854, 0.854, 1); open knot
+   vectors.
+3. **Topology, knot classes, Patch1D/2D/3D, reader.** Every NURBS mesh in `data/` and
+   `miniapps/nurbs/meshes` loads through the new reader (NC-patch files excepted, decision 6).
+   Tests: knot classes and directions agree with the old code's on all of them; geometry
+   agrees pointwise with the old core.
+4. **H1.** Mesh elements, H1 space, DOF tables, weights through the transformation, refinement
+   (mesh inserts breakpoints, `Update()` through the transfer), new core as default.
+   Acceptance: ex1 on the NURBS meshes with no NURBS code; same solution as the old path for
+   the same discrete space; ex1p with whole patches per rank.
+5. **H(div), H(curl), L2.** Stitching by the design's table, no normal-direction assumption.
+   Acceptance: ex3, ex4, ex5 on NURBS meshes, including a mesh with u on one side = v on the
+   other.
+6. **Parallel boxes.** Same discrete problem for np = 1, 2, 4.
+7. **NURBS submesh** with the trace table and a Lagrange-multiplier example.
+
+## 6. Where later work plugs in (decision 6)
+
+- **Partial assembly / libCEED:** the 1D groups are the extraction classes. A PA kernel takes
+  the group of each direction as the basis key (the same grouping as libCEED's mixed
+  operators); W and grad W become quadrature data next to det J.
+- **Hybridization:** `SpaceExtension` builds the unstitched DOFs per patch first and the
+  interface identification second (`BuildInterfaceMap`). The hybridized form keeps the
+  unstitched numbering and turns the identification into multiplier constraints.
+- **Nonconforming patches:** the interface identification becomes an interface operator
+  (a matrix instead of a signed permutation); the patch side does not change.
+- **Patch-level assembly:** the patch view is a second read-only view of the same
+  `Patch` objects; nothing in the element view depends on it.
+
+## 7. Proposed answers to the open questions of DESIGN.md
+
+- Breakpoints: option A, decided (decision 4).
+- Knot insertion and degree elevation: the mesh inserts breakpoints per knot class
+  (`MeshExtension::InsertBreakpoints`, `UniformRefinement`), marked inserted; every space
+  derives its multiplicities by the table "end p+1, coarse m+(p-q), inserted 1" and moves its
+  data with `nurbs::TransferOperator` in `FiniteElementSpace::Update()`.
+- Which `Mesh` members need the concrete `IsoparametricTransformation`: `Transformation`,
+  `Transformation2`, `BdrTransformation`, `FaceTransformation`, `EdgeTransformation` and the
+  `FaceElemTr` element transformations. They all get the weights from the same helper.
+- `OrderJ`/`OrderW` for a rational map: polynomial estimate of the element degree (see 4.2).
+- d or c: d (section 2).
+- The order-changing `NURBSExtension(parent, newOrder)` constructor uses
+  `KnotVector::DegreeElevate`: it repeats only the end knots (interior multiplicities kept,
+  so maximal smoothness) and sets all weights to 1, so on a rational mesh it gives a B-spline
+  space that is not isogeometric. The mesh-level `Mesh::DegreeElevate` calls
+  `NURBSPatch::DegreeElevate`, which raises every interior multiplicity with the degree, so
+  continuity and geometry are kept. Confirmed in `mesh/nurbs.cpp` (lines ~407 and ~5557).
+  Consequence for testing: "the same discrete space" as the old path with p != mesh degree is
+  the new space option `MaxSmooth + VALUE` (B-spline, weights 1).
+- Parallel box corners: answered in milestone 6.
+- Patch FE: the `Patch` class itself (it knows its knot vectors and thus every count); the
+  space type only selects which component tensor spaces a patch has.
+- ex1 order: decided (decision 2).
+- Normal-direction assumption: not in the `.mesh` format (it stores only edges with knot
+  vector indices); it is in the old stitching code (`GetDivExtension` and
+  `GetCurlExtension` are single-patch only).
+- NURBS submesh cross-point modification: left to the application (proposal); a submesh does
+  not follow refinement (design: it is a snapshot).
