@@ -78,7 +78,7 @@ rbvms_qf_test-test-seq: rbvms_qf_test
 	@$(call mfem-test,$<,, RBVMS miniapp)
 
 rbvms-test-seq: rbvms
-	@$(call mfem-test,$<,, RBVMS miniapp (libCEED),$(RBVMS_CEED_ARGS))
+	@$(call mfem-test,$<,, RBVMS miniapp (libCEED),$(RBVMS_CEED_ARGS),SKIP-NO-VIS)
 
 # Generate an error message if the MFEM library is not built and exit
 $(MFEM_LIB_FILE):
