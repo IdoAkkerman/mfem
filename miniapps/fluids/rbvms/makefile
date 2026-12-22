@@ -29,7 +29,7 @@ COMMON_LIB = -L$(MFEM_BUILD_DIR)/miniapps/common -lmfem-common
 COMMON_LIB += $(if $(MFEM_SHARED:YES=),,\
    $(MFEM_XLINKER)-rpath,$(abspath $(MFEM_BUILD_DIR)/miniapps/common))
 
-SEQ_MINIAPPS = rbvms
+SEQ_MINIAPPS = rbvms rbvms_qf_test
 PAR_MINIAPPS = prbvms
 
 ifeq ($(MFEM_USE_MPI),NO)
@@ -61,10 +61,24 @@ lib-common:
 	$(MAKE) -C $(MFEM_BUILD_DIR)/miniapps/common
 
 PAR_TEST_EXECS =
+SEQ_TEST_EXECS = rbvms_qf_test
+# Short lid-driven cavity run with the libCEED path (/cpu/self backend)
+ifeq ($(MFEM_USE_CEED),YES)
+   SEQ_TEST_EXECS += rbvms
+endif
+RBVMS_CEED_ARGS = -m ../../../data/square-nurbs.mesh --strong-bdr 1 -p 2 \
+   -r 1 -o 2 -s 21 -dt 0.01 -tf 0.03 -d ceed-cpu -ceed -jac 1 -pc 0
 MFEM_TESTS = TEST_EXECS
 include $(MFEM_TEST_MK)
 
 RUN_MPI = $(MFEM_MPIEXEC) $(MFEM_MPIEXEC_NP) $(MFEM_MPI_NP)
+
+# Pointwise tangents of qf_rbvms.h vs. finite differences
+rbvms_qf_test-test-seq: rbvms_qf_test
+	@$(call mfem-test,$<,, RBVMS miniapp)
+
+rbvms-test-seq: rbvms
+	@$(call mfem-test,$<,, RBVMS miniapp (libCEED),$(RBVMS_CEED_ARGS),SKIP-NO-VIS)
 
 # Generate an error message if the MFEM library is not built and exit
 $(MFEM_LIB_FILE):

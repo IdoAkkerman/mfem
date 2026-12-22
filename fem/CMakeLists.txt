@@ -97,6 +97,7 @@ set(SRCS
   ceed/interface/basis.cpp
   ceed/interface/restriction.cpp
   ceed/interface/operator.cpp
+  ceed/interface/timedep.cpp
   ceed/interface/util.cpp
   ceed/integrators/convection/convection.cpp
   ceed/integrators/diffusion/diffusion.cpp
@@ -262,6 +263,8 @@ set(HDRS
   ceed/interface/interface.hpp
   ceed/interface/operator.hpp
   ceed/interface/restriction.hpp
+  ceed/interface/timedep.hpp
+  ceed/interface/timedep_qf.h
   ceed/interface/util.hpp
   ceed/integrators/convection/convection.hpp
   ceed/integrators/diffusion/diffusion.hpp

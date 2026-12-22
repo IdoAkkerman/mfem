@@ -461,6 +461,25 @@ protected:
    /// Current state x0 + dt*dx (L-vector).
    mutable Vector x;
 
+   /// libCEED evaluation of the domain integrators, see UseCeed().
+   bool use_ceed = false;
+   /// One entry per domain integrator: its libCEED operator, or NULL.
+   mutable Array<ceed::TimeDepOperator *> ceed_ops;
+   mutable bool ceed_ready = false;
+   /// Matrix-free gradient used with libCEED, see GetGradient().
+   mutable Operator *ceed_grad = nullptr;
+
+   /// Build the libCEED operators (once), see UseCeed().
+   void SetupCeed() const;
+   /// True if domain integrator @a k is evaluated with libCEED.
+   bool CeedHandles(int k) const
+   { return k < ceed_ops.Size() && ceed_ops[k] != nullptr; }
+   /// True if any integrator is evaluated on the CPU (element loops).
+   bool HasCpuIntegrators() const;
+   /** Build the matrix-free gradient at the true-dof rate @a tdx, with the
+       prolongation @a prol (NULL: identity). */
+   Operator &CeedGradient(const Vector &tdx, const Operator *prol) const;
+
 public:
    /// Construct a TimeDepNonlinearForm on the given FiniteElementSpace, @a f.
    /** As an Operator, the TimeDepNonlinearForm has input and output size equal to the
@@ -535,6 +554,28 @@ public:
    const Array<TimeDepNonlinearFormIntegrator*> &GetTimeDepBdrFaceIntegrators()
    const { return tbfnfi; }
 
+   /** @brief Evaluate the domain integrators that provide a libCEED path
+       (TimeDepNonlinearFormIntegrator::GetCeedInfo()) with libCEED partial
+       assembly (opt-in, off by default).
+
+       Same as BlockTimeDepNonlinearForm::UseCeed() for a single field: the
+       residual of these integrators is computed by libCEED, the other
+       integrators keep their element loops, and GetGradient() returns a
+       matrix-free operator (libCEED Jacobian actions plus the assembled
+       gradients of the remaining integrators, with the prolongation and the
+       essential dofs applied). Not combined with partial assembly through
+       SetAssemblyLevel(). Interior face integrators are not supported in
+       parallel in this mode. */
+   void UseCeed(bool use = true);
+
+   /// True if UseCeed() was called.
+   bool UsesCeed() const { return use_ceed; }
+
+   /** @brief The libCEED operator of domain integrator @a k (NULL if it is
+       evaluated on the CPU). */
+   ceed::TimeDepOperator *GetCeedOperator(int k) const
+   { SetupCeed(); return CeedHandles(k) ? ceed_ops[k] : nullptr; }
+
    /** @brief Compute the energy corresponding to the rate @a dx, evaluated
        at the state x0 + dt*dx. */
    /** The rate @a dx must be a "GridFunction size" vector, i.e. its size must
@@ -571,6 +612,37 @@ public:
    virtual ~TimeDepNonlinearForm();
 };
 
+
+/** @brief Matrix-free gradient of a time-dependent (block) form whose domain
+    integrators are evaluated with libCEED, see
+    BlockTimeDepNonlinearForm::UseCeed().
+
+    Acts on true-dof block vectors as y = P^T (sum_k J_k + A) P x0, with x0 =
+    x with the essential entries set to zero, and y = x on the essential
+    entries (as the assembled gradient with Matrix::DIAG_ONE elimination).
+    J_k are the libCEED Jacobians, A the assembled gradient of the remaining
+    integrators on L-vectors (optional), P the prolongations. */
+class TimeDepCeedGradient : public Operator
+{
+   Array<int> toff, loff, ess;
+   Array<const Operator *> P;
+   Array<ceed::TimeDepOperator *> ops;
+   const Operator *cpu;
+   mutable Vector xt, xl, yl;
+public:
+   /** @param[in] toff  block offsets of the true-dof vectors
+       @param[in] loff  block offsets of the L-vectors
+       @param[in] P     prolongation of each block (NULL: identity)
+       @param[in] ops   libCEED operators (not owned)
+       @param[in] cpu   assembled gradient on L-vectors or NULL (not owned)
+       @param[in] ess   essential true dofs of each block (block numbering) */
+   TimeDepCeedGradient(const Array<int> &toff, const Array<int> &loff,
+                       const Array<const Operator *> &P,
+                       const Array<ceed::TimeDepOperator *> &ops,
+                       const Operator *cpu,
+                       const Array<const Array<int> *> &ess);
+   void Mult(const Vector &x, Vector &y) const override;
+};
 
 /** @brief Block version of TimeDepNonlinearForm, defined on the Cartesian
     product of multiple FiniteElementSpace%s. */
@@ -624,6 +696,27 @@ protected:
 
    /// Current state x0 + dt*dx (true-dof vector).
    mutable Vector x;
+
+   /// libCEED evaluation of the domain integrators, see UseCeed().
+   bool use_ceed = false;
+   /// One entry per domain integrator: its libCEED operator, or NULL.
+   mutable Array<ceed::TimeDepOperator *> ceed_ops;
+   mutable bool ceed_ready = false;
+   /// Matrix-free gradient used with libCEED, see GetGradient().
+   mutable Operator *ceed_grad = nullptr;
+   mutable BlockOperator *ceed_cpu_grad = nullptr;
+
+   /// Build the libCEED operators (once), see UseCeed().
+   void SetupCeed() const;
+   /// True if domain integrator @a k is evaluated with libCEED.
+   bool CeedHandles(int k) const
+   { return k < ceed_ops.Size() && ceed_ops[k] != nullptr; }
+   /// True if any integrator is evaluated on the CPU (element loops).
+   bool HasCpuIntegrators() const;
+   /** Build the matrix-free gradient at the local state @a xs and rate
+       @a dxs, with the prolongations @a prol (NULL entries: identity). */
+   Operator &CeedGradient(const BlockVector &xs, const BlockVector &dxs,
+                          const Array<const Operator *> &prol) const;
 
 public:
 
@@ -683,6 +776,28 @@ public:
    void AddTimeDepBdrFaceIntegrator(BlockTimeDepNonlinearFormIntegrator *nlfi,
                                     Array<int> &bdr_marker)
    { tbfnfi.Append(nlfi); tbfnfi_marker.Append(&bdr_marker); }
+
+   /** @brief Evaluate the domain integrators that provide a libCEED path
+       (BlockTimeDepNonlinearFormIntegrator::GetCeedInfo()) with libCEED
+       partial assembly (opt-in, off by default).
+
+       The residual of these integrators is computed by libCEED, the other
+       integrators keep their element loops. GetGradient() then returns a
+       matrix-free operator: the libCEED Jacobian actions plus the assembled
+       gradients of the remaining integrators, with the prolongations and the
+       essential dofs (diagonal one) applied. The device must be configured
+       for libCEED (e.g. "ceed-cpu" or "ceed-cuda"). Call after adding the
+       integrators and before the first Mult(). Interior face integrators are
+       not supported in parallel in this mode. */
+   void UseCeed(bool use = true);
+
+   /// True if UseCeed() was called.
+   bool UsesCeed() const { return use_ceed; }
+
+   /** @brief The libCEED operator of domain integrator @a k (NULL if it is
+       evaluated on the CPU). Available after the first Mult(). */
+   ceed::TimeDepOperator *GetCeedOperator(int k) const
+   { SetupCeed(); return CeedHandles(k) ? ceed_ops[k] : nullptr; }
 
    /** @brief Compute the energy corresponding to the true-dof rate @a dx,
        evaluated at the state x0 + dt*dx. */

@@ -29,6 +29,10 @@ int main(int argc, char *argv[])
    {
       return result;
    }
+   // The [Parallel] tests of this directory are run by pceed_tests
+   auto cfg = session.configData();
+   cfg.testsOrTags.push_back("~[Parallel]");
+   session.useConfigData(cfg);
    mfem::Device device(device_str.c_str());
    result = session.run();
    return result;

@@ -13,6 +13,7 @@
 #define RBVMS_NAVSTO_HPP
 
 #include "mfem.hpp"
+#include "qf_rbvms.h"
 
 using namespace mfem;
 
@@ -34,28 +35,44 @@ private:
 
    /// Dimension data
    int dim = -1;
-   Array2D<int> hmap;
+
+   /// Tangent: 0 legacy (default), 1 exact, see qf_rbvms.h
+   int jac = 0;
+
+   /** If true (default), reproduce the original force handling in
+       AssembleElementGrad(): the force is not evaluated there and the member
+       @a f, as left by the last AssembleElementVector() call, is used. */
+   bool legacy_force = true;
 
    /// Physical values
-   Vector u, dudt, f, grad_p, res_m, up;
-   DenseMatrix flux;
+   Vector u, f, grad_p;
 
    /// Solution & Residual vector
    DenseMatrix elf_u, elf_du, elv_u;
 
    /// Shape function data
-   Vector sh_u, ushg_u, sh_p, dupdu;
-   DenseMatrix shg_u, shg_uT, shh_u, shg_p, grad_u, hess_u;
-
-   /// Compute RBVMS stabilisation parameters
-   void GetTau(real_t &tau_m, real_t &tau_c, real_t &cfl2,
-               real_t &rho, real_t &mu, Vector &u,
-               ElementTransformation &Tr);
+   Vector sh_u, sh_p;
+   DenseMatrix shg_u, shh_u, shg_p, grad_u, hess_u, tangent;
 
    real_t cfl = 0;
 
-   DenseMatrix *mat_wp1, *mat_qu1, *mat_up, *mat_uu;
-   DenseMatrix mat_wu1;
+   /// QFunction context of the libCEED path (RBVMSCeedContext)
+   std::vector<char> ceed_ctx;
+   /// Force at a point, for the libCEED path
+   Vector ceed_f;
+
+   /// Size the work arrays
+   void SetSizes(int dof_u, int dof_p);
+
+   /// Evaluate the state at the integration point of @a Tr
+   void EvalState(const Array<const FiniteElement *> &el,
+                  ElementTransformation &Tr,
+                  const Vector &elsol_p, bool hess,
+                  RBVMSPointT<double> &s);
+
+   /// Test a column of pointwise outputs, see AssembleElementGrad()
+   void TestColumn(int dof_u, int dof_p, const Vector &col,
+                   DenseMatrix &mat_w, DenseMatrix &mat_q, int jcol);
 
 public:
    /// Constructor
@@ -63,8 +80,21 @@ public:
                    Coefficient &mu_,
                    VectorCoefficient &force_);
 
-   /// Destructor
-   ~RBVMSIntegrator();
+   /// Select the tangent: 0 legacy (default), 1 exact
+   void SetJacobianType(int jac_) { jac = jac_; }
+
+   /** Original force handling in the tangent (default true): use the force
+       as left by the last AssembleElementVector() call (minus rho times the
+       rate) instead of evaluating it, see AssembleElementGrad(). The libCEED
+       path requires false. */
+   void SetLegacyForce(bool legacy) { legacy_force = legacy; }
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): QFunctions of
+       qf_rbvms_ceed.h, density, viscosity and force as pointwise
+       coefficients, same integration rule. Not available with the legacy
+       force handling. */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
 
    /// Set the time @a t
    void SetTime(const real_t &t) override
@@ -74,12 +104,6 @@ public:
       c_force.SetTime(t);
       cfl = 0;
    };
-
-   /// Assemble the element constant artificial diffusion
-   real_t GetElemArtDiff(const Array<const FiniteElement *> &el,
-                         ElementTransformation &Tr,
-                         const Array<const Vector *> &elsol,
-                         const Array<const Vector *> &elrate);
 
    /// Assemble the local energy
    real_t GetElementEnergy(const Array<const FiniteElement *>&el,
@@ -114,23 +138,17 @@ private:
    Coefficient &c_rho;
    VectorCoefficient *c_traction = nullptr;
 
-   /// Numerical parameters
-   DenseMatrix Gij;
-   Vector hn;
-
    /// Dimension data
    int dim = -1;
 
    /// Physical values
    Vector u, nor, traction;
-   DenseMatrix flux;
 
    /// Solution & Residual vector
-   DenseMatrix elf_u, elf_du, elv_u;
+   DenseMatrix elf_u, elv_u;
 
    /// Shape function data
-   Vector sh_u, ushg_u, sh_p;
-   DenseMatrix shg_u, shh_u, shg_p, grad_u, hess_u;
+   Vector sh_u;
 
    /// Set dimension
    void SetDim (int dim_);
@@ -179,31 +197,29 @@ private:
    VectorCoefficient *c_sol = nullptr;
 
    /// Numerical parameters
-   DenseMatrix Gij;
    Vector hn;
 
    /// Dimension data
    int dim = -1;
 
    /// Physical values
-   Vector u, ug, ud,  nor, traction;
-   DenseMatrix flux;
+   Vector u, ug, nor;
 
    /// Solution & Residual vector
-   DenseMatrix elf_u, elf_du, elv_u;
+   DenseMatrix elf_u, elv_u;
 
    /// Shape function data
-   Vector sh_u, ushg_u, sh_p, dupdu;
-   DenseMatrix shg_u, shh_u, shg_p, grad_u, hess_u;
+   Vector sh_u, sh_p;
+   DenseMatrix shg_u, grad_u;
 
    /// Set dimension
    void SetDim (int dim_);
 
-   /// Compute Weak Dirichlet stabilisation parameters
-   void GetTauB(real_t &tau_b, real_t &tau_n,
-                real_t &mu, Vector &u,
-                Vector &nor,
-                FaceElementTransformations &Tr);
+   /// Evaluate the parameters, normal, shapes and velocity at a point
+   void EvalPoint(const Array<const FiniteElement *> &el1,
+                  FaceElementTransformations &Tr,
+                  const IntegrationPoint &eip,
+                  RBVMSParams &prm, double &hn_norm);
 
 public:
    /// Constructor

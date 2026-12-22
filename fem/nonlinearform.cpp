@@ -11,6 +11,7 @@
 
 #include "fem.hpp"
 #include "../general/forall.hpp"
+#include "ceed/interface/timedep.hpp"
 
 namespace mfem
 {
@@ -1817,6 +1818,9 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
    // If we are in parallel, ParTimeDepNonlinearForm::Mult uses the aux2 vector. In
    // serial, place the result directly in y (when there is no P).
    Vector &py = P ? aux2 : y;
+   MFEM_VERIFY(!(ext && use_ceed), "UseCeed() is not combined with an "
+               "assembly level");
+   SetupCeed();
    if (ext)
    {
       ext->Mult(px, py);
@@ -1847,6 +1851,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       attr_marker = 0;
       for (int k = 0; k < tdnfi.Size(); k++)
       {
+         if (CeedHandles(k)) { continue; }
          if (tdnfi_marker[k] == NULL)
          {
             attr_marker = 1;
@@ -1879,6 +1884,7 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 
          for (int k = 0; k < tdnfi.Size(); k++)
          {
+            if (CeedHandles(k)) { continue; }
             if (tdnfi_marker[k] &&
                 (*tdnfi_marker[k])[attr-1] == 0) { continue; }
             tdnfi[k]->AssembleElementVector(*fe, *T, el_x, el_dx, el_y);
@@ -2022,6 +2028,11 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       }
    }
 
+   for (int k = 0; k < ceed_ops.Size(); k++)
+   {
+      if (ceed_ops[k]) { ceed_ops[k]->AddMult(t, dt, px, pdx, py); }
+   }
+
    if (Serial())
    {
       if (cP) { cP->MultTranspose(py, y); }
@@ -2039,9 +2050,12 @@ void TimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
 Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
                                             bool finalize) const
 {
+   if (use_ceed && finalize && Serial()) { return CeedGradient(tdx, cP); }
+
    const Vector &dx = Prolongate(tdx);
 
    add(x0,dt,dx,x);   // x = x0 + dt*dx
+   SetupCeed();
    if (ext)
    {
       hGrad.Clear();
@@ -2079,6 +2093,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
       attr_marker = 0;
       for (int k = 0; k < tdnfi.Size(); k++)
       {
+         if (CeedHandles(k)) { continue; }
          if (tdnfi_marker[k] == NULL)
          {
             attr_marker = 1;
@@ -2109,6 +2124,7 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
          doftrans.InvTransformPrimal(el_dx);
          for (int k = 0; k < tdnfi.Size(); k++)
          {
+            if (CeedHandles(k)) { continue; }
             if (tdnfi_marker[k] &&
                 (*tdnfi_marker[k])[attr-1] == 0) { continue; }
 
@@ -2276,8 +2292,71 @@ Operator &TimeDepNonlinearForm::GetGradient(const Vector &tdx,
    return *mGrad;
 }
 
+void TimeDepNonlinearForm::UseCeed(bool use)
+{
+   use_ceed = use;
+   for (int k = 0; k < ceed_ops.Size(); k++) { delete ceed_ops[k]; }
+   ceed_ops.SetSize(0);
+   ceed_ready = false;
+}
+
+void TimeDepNonlinearForm::SetupCeed() const
+{
+   if (!use_ceed || ceed_ready) { return; }
+   Array<FiniteElementSpace *> fs(1);
+   fs[0] = fes;
+   Array<int> offsets({0, fes->GetVSize()});
+   ceed_ops.SetSize(tdnfi.Size());
+   ceed_ops = nullptr;
+   for (int k = 0; k < tdnfi.Size(); k++)
+   {
+      ceed::TimeDepIntegratorInfo info;
+      if (!tdnfi[k]->GetCeedInfo(*fes, info)) { continue; }
+      ceed_ops[k] = new ceed::TimeDepOperator(fs, offsets, info,
+                                              tdnfi_marker[k]);
+   }
+   ceed_ready = true;
+}
+
+bool TimeDepNonlinearForm::HasCpuIntegrators() const
+{
+   for (int k = 0; k < tdnfi.Size(); k++)
+   {
+      if (!CeedHandles(k)) { return true; }
+   }
+   return tbnfi.Size() + tfnfi.Size() + tbfnfi.Size() > 0;
+}
+
+Operator &TimeDepNonlinearForm::CeedGradient(const Vector &tdx,
+                                             const Operator *prol) const
+{
+   SetupCeed();
+   const Operator *cpu = nullptr;
+   if (HasCpuIntegrators())
+   {
+      // (Re)assemble the local gradient of the remaining integrators
+      GetGradient(tdx, false);
+      if (!Grad->Finalized()) { Grad->Finalize(0); }
+      cpu = Grad;
+   }
+   const Vector &dx = Prolongate(tdx);
+   add(x0, dt, dx, x);   // x = x0 + dt*dx
+   for (int k = 0; k < ceed_ops.Size(); k++)
+   {
+      if (ceed_ops[k]) { ceed_ops[k]->SetLinearizationPoint(t, dt, x, dx); }
+   }
+   Array<int> toff({0, Width()}), loff({0, fes->GetVSize()});
+   Array<const Operator *> P({prol});
+   Array<const Array<int> *> ess({&ess_tdof_list});
+   delete ceed_grad;
+   ceed_grad = new TimeDepCeedGradient(toff, loff, P, ceed_ops, cpu, ess);
+   return *ceed_grad;
+}
+
 TimeDepNonlinearForm::~TimeDepNonlinearForm()
 {
+   for (int k = 0; k < ceed_ops.Size(); k++) { delete ceed_ops[k]; }
+   delete ceed_grad;
    if (!extern_bfs)
    {
       for (int i = 0; i <  tdnfi.Size(); i++) { delete  tdnfi[i]; }
@@ -2348,6 +2427,7 @@ const BlockVector &BlockTimeDepNonlinearForm::ProlongateRate(
             aux3.GetBlock(s) = bdx.GetBlock(s);
          }
       }
+      aux3.SyncFromBlocks();
       return aux3;
    }
    return bdx;
@@ -2515,6 +2595,7 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
                                             const BlockVector &bdx,
                                             BlockVector &by) const
 {
+   SetupCeed();
    Array<Array<int> *>vdofs(fes.Size());
    Array<Array<int> *>vdofs2(fes.Size());
    Array<Vector *> el_x(fes.Size());
@@ -2548,6 +2629,7 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
       attr_marker = 0;
       for (int k = 0; k < tdnfi.Size(); k++)
       {
+         if (CeedHandles(k)) { continue; }
          if (tdnfi_marker[k] == NULL)
          {
             attr_marker = 1;
@@ -2581,6 +2663,7 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
 
          for (int k = 0; k < tdnfi.Size(); ++k)
          {
+            if (CeedHandles(k)) { continue; }
             if (tdnfi_marker[k] &&
                 (*tdnfi_marker[k])[attr-1] == 0) { continue; }
 
@@ -2765,6 +2848,20 @@ void BlockTimeDepNonlinearForm::MultBlocked(const BlockVector &bx,
    }
 
    by.SyncFromBlocks();
+
+   // Domain integrators evaluated with libCEED
+   bool ceed_used = false;
+   for (int k = 0; k < ceed_ops.Size(); ++k)
+   {
+      if (ceed_ops[k])
+      {
+         ceed_ops[k]->AddMult(t, dt, bx, bdx, by);
+         ceed_used = true;
+      }
+   }
+   // 'by' may be an alias of the caller's vector, whose blocks are used on
+   // the host: move the result to the host (no-op without a device).
+   if (ceed_used) { by.HostReadWrite(); }
 }
 
 void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
@@ -2801,6 +2898,9 @@ void BlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       }
       by.GetBlock(s).SetSubVector(*ess_tdofs[s], 0.0);
    }
+   // The blocks were written through aliases: update by and y
+   by.SyncFromBlocks();
+   by.SyncAliasMemory(y);
 }
 
 void BlockTimeDepNonlinearForm::ConservativeFlux(const Vector &dx,
@@ -2930,6 +3030,7 @@ void BlockTimeDepNonlinearForm::ComputeGradientBlocked(const BlockVector &bx,
                                                        const BlockVector &bdx,
                                                        bool finalize) const
 {
+   SetupCeed();
    const int skip_zeros = 0;
    Array<Array<int> *> vdofs(fes.Size());
    Array<Array<int> *> vdofs2(fes.Size());
@@ -2980,6 +3081,7 @@ void BlockTimeDepNonlinearForm::ComputeGradientBlocked(const BlockVector &bx,
       attr_marker = 0;
       for (int k = 0; k < tdnfi.Size(); k++)
       {
+         if (CeedHandles(k)) { continue; }
          if (tdnfi_marker[k] == NULL)
          {
             attr_marker = 1;
@@ -3013,6 +3115,7 @@ void BlockTimeDepNonlinearForm::ComputeGradientBlocked(const BlockVector &bx,
 
          for (int k = 0; k < tdnfi.Size(); ++k)
          {
+            if (CeedHandles(k)) { continue; }
             if (tdnfi_marker[k] &&
                 (*tdnfi_marker[k])[attr-1] == 0) { continue; }
 
@@ -3224,6 +3327,15 @@ Operator &BlockTimeDepNonlinearForm::GetGradient(const Vector &dx) const
 {
    add(x0,dt,dx,x);   // x = x0 + dt*dx
 
+   if (use_ceed)
+   {
+      BlockVector bx(const_cast<Vector&>(x), block_trueOffsets);
+      BlockVector bdx(const_cast<Vector&>(dx), block_trueOffsets);
+      const BlockVector &pbx = Prolongate(bx);
+      const BlockVector &pbdx = ProlongateRate(bdx);
+      return CeedGradient(pbx, pbdx, P);
+   }
+
    BlockVector bx(const_cast<Vector&>(x), block_trueOffsets);
    BlockVector bdx(const_cast<Vector&>(dx), block_trueOffsets);
    const BlockVector &pbx = Prolongate(bx);
@@ -3293,8 +3405,142 @@ Operator &BlockTimeDepNonlinearForm::GetGradient(const Vector &dx) const
    return *BlockGrad;
 }
 
+void BlockTimeDepNonlinearForm::UseCeed(bool use)
+{
+   use_ceed = use;
+   for (int k = 0; k < ceed_ops.Size(); k++) { delete ceed_ops[k]; }
+   ceed_ops.SetSize(0);
+   ceed_ready = false;
+}
+
+void BlockTimeDepNonlinearForm::SetupCeed() const
+{
+   if (!use_ceed || ceed_ready) { return; }
+   ceed_ops.SetSize(tdnfi.Size());
+   ceed_ops = nullptr;
+   for (int k = 0; k < tdnfi.Size(); k++)
+   {
+      ceed::TimeDepIntegratorInfo info;
+      if (!tdnfi[k]->GetCeedInfo(fes, info)) { continue; }
+      ceed_ops[k] = new ceed::TimeDepOperator(fes, block_offsets, info,
+                                              tdnfi_marker[k]);
+   }
+   ceed_ready = true;
+}
+
+bool BlockTimeDepNonlinearForm::HasCpuIntegrators() const
+{
+   for (int k = 0; k < tdnfi.Size(); k++)
+   {
+      if (!CeedHandles(k)) { return true; }
+   }
+   return tbnfi.Size() + tfnfi.Size() + tbfnfi.Size() > 0;
+}
+
+Operator &BlockTimeDepNonlinearForm::CeedGradient(
+   const BlockVector &xs, const BlockVector &dxs,
+   const Array<const Operator *> &prol) const
+{
+   SetupCeed();
+   for (int k = 0; k < ceed_ops.Size(); k++)
+   {
+      if (ceed_ops[k]) { ceed_ops[k]->SetLinearizationPoint(t, dt, xs, dxs); }
+   }
+   delete ceed_cpu_grad;
+   ceed_cpu_grad = nullptr;
+   if (HasCpuIntegrators())
+   {
+      ComputeGradientBlocked(xs, dxs);
+      ceed_cpu_grad = new BlockOperator(block_offsets);
+      for (int i = 0; i < fes.Size(); ++i)
+      {
+         for (int j = 0; j < fes.Size(); ++j)
+         {
+            ceed_cpu_grad->SetBlock(i, j, Grads(i, j));
+         }
+      }
+   }
+   Array<const Array<int> *> ess(fes.Size());
+   for (int s = 0; s < fes.Size(); s++) { ess[s] = ess_tdofs[s]; }
+   delete ceed_grad;
+   ceed_grad = new TimeDepCeedGradient(block_trueOffsets, block_offsets, prol,
+                                       ceed_ops, ceed_cpu_grad, ess);
+   return *ceed_grad;
+}
+
+TimeDepCeedGradient::TimeDepCeedGradient(
+   const Array<int> &toff_, const Array<int> &loff_,
+   const Array<const Operator *> &P_,
+   const Array<ceed::TimeDepOperator *> &ops_,
+   const Operator *cpu_, const Array<const Array<int> *> &ess_)
+   : Operator(toff_.Last()), cpu(cpu_)
+{
+   toff = toff_;
+   loff = loff_;
+   P.SetSize(P_.Size());
+   for (int s = 0; s < P.Size(); s++) { P[s] = P_[s]; }
+   for (int k = 0; k < ops_.Size(); k++)
+   {
+      if (ops_[k]) { ops.Append(ops_[k]); }
+   }
+   for (int s = 0; s < ess_.Size(); s++)
+   {
+      if (!ess_[s]) { continue; }
+      for (int i = 0; i < ess_[s]->Size(); i++)
+      {
+         ess.Append(toff[s] + (*ess_[s])[i]);
+      }
+   }
+}
+
+void TimeDepCeedGradient::Mult(const Vector &x, Vector &y) const
+{
+   // The prolongations and the assembled CPU part run on the host; the
+   // libCEED operators move their data as needed. Sub-vectors are aliases, so
+   // their memory is synchronized with the base vectors explicitly.
+   xt.SetSize(x.Size());
+   xt = x.HostRead();
+   real_t *xth = xt.HostReadWrite();
+   for (int i = 0; i < ess.Size(); i++) { xth[ess[i]] = 0.0; }
+   xl.SetSize(loff.Last());
+   xl.UseDevice(true);
+   yl.SetSize(loff.Last());
+   yl.UseDevice(true);
+   xl.HostWrite();
+   const int nb = toff.Size() - 1;
+   for (int s = 0; s < nb; s++)
+   {
+      Vector xts(xt, toff[s], toff[s+1] - toff[s]);
+      Vector xls(xl, loff[s], loff[s+1] - loff[s]);
+      if (P.Size() && P[s]) { P[s]->Mult(xts, xls); }
+      else { xls = xts; }
+      xls.SyncAliasMemory(xl);
+   }
+   yl = 0.0;
+   for (int k = 0; k < ops.Size(); k++) { ops[k]->AddMultJacobian(xl, yl); }
+   yl.HostReadWrite();
+   if (cpu) { cpu->AddMult(xl, yl); }
+   y.HostWrite();
+   for (int s = 0; s < nb; s++)
+   {
+      Vector yts(y, toff[s], toff[s+1] - toff[s]);
+      Vector yls(yl, loff[s], loff[s+1] - loff[s]);
+      yls.SyncMemory(yl);
+      if (P.Size() && P[s]) { P[s]->MultTranspose(yls, yts); }
+      else { yts = yls; }
+      yts.SyncAliasMemory(y);
+   }
+   // Essential dofs: identity
+   const real_t *xh = x.HostRead();
+   real_t *yh = y.HostReadWrite();
+   for (int i = 0; i < ess.Size(); i++) { yh[ess[i]] = xh[ess[i]]; }
+}
+
 BlockTimeDepNonlinearForm::~BlockTimeDepNonlinearForm()
 {
+   for (int k = 0; k < ceed_ops.Size(); k++) { delete ceed_ops[k]; }
+   delete ceed_grad;
+   delete ceed_cpu_grad;
    for (int i = 0; i < tdnfi.Size(); ++i)
    {
       delete tdnfi[i];

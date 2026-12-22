@@ -14,7 +14,13 @@
 add_mfem_miniapp(rbvms
   MAIN rbvms.cpp
   EXTRA_SOURCES integrator.cpp
-  EXTRA_HEADERS integrator.hpp util.hpp
+  EXTRA_HEADERS integrator.hpp util.hpp qf_rbvms.h qf_rbvms_ceed.h
+  LIBRARIES mfem)
+
+# Pointwise tangents of qf_rbvms.h vs. finite differences
+add_mfem_miniapp(rbvms_qf_test
+  MAIN rbvms_qf_test.cpp
+  EXTRA_HEADERS qf_rbvms.h
   LIBRARIES mfem)
 
 LIST(APPEND RBVMS_FILES
@@ -29,11 +35,21 @@ foreach(RBVMS_FILE ${RBVMS_FILES})
 endforeach()
 
 if (MFEM_ENABLE_TESTING)
+   add_test(NAME rbvms_qf_test COMMAND $<TARGET_FILE:rbvms_qf_test>)
    add_test(NAME rbvms-ldc
          COMMAND  $<TARGET_FILE:rbvms> 
                   --mesh ../../../data/square-nurbs.mesh --strong-bdr 1
                   --problem 2
                   -r 1 -o 2 -s 21 -dt 0.01 -tf 0.1)
+   if (MFEM_USE_CEED)
+      # Short lid-driven cavity run with the libCEED path (/cpu/self)
+      add_test(NAME rbvms-ldc-ceed
+            COMMAND  $<TARGET_FILE:rbvms>
+                     --mesh ../../../data/square-nurbs.mesh --strong-bdr 1
+                     --problem 2
+                     -r 1 -o 2 -s 21 -dt 0.01 -tf 0.03
+                     -d ceed-cpu -ceed -jac 1 -pc 0)
+   endif()
    add_test(NAME rbvms-vkvs
          COMMAND  $<TARGET_FILE:rbvms>
                   --mesh von-karman-nurbs.mesh
@@ -46,7 +62,7 @@ if (MFEM_USE_MPI)
   add_mfem_miniapp(prbvms
     MAIN prbvms.cpp
     EXTRA_SOURCES integrator.cpp
-    EXTRA_HEADERS integrator.hpp util.hpp
+    EXTRA_HEADERS integrator.hpp util.hpp qf_rbvms.h qf_rbvms_ceed.h
     LIBRARIES mfem)
 
   # Add the corresponding tests to the "test" target

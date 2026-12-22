@@ -945,6 +945,13 @@ Operator &ParTimeDepNonlinearForm::GetGradient(const Vector &dx) const
 {
    if (TimeDepNonlinearForm::ext) { return TimeDepNonlinearForm::GetGradient(dx); }
 
+   if (use_ceed)
+   {
+      MFEM_VERIFY(tfnfi.Size() == 0, "interior face integrators are not "
+                  "supported with UseCeed() in parallel");
+      return CeedGradient(dx, ParFESpace()->GetProlongationMatrix());
+   }
+
    ParFiniteElementSpace *pfes = ParFESpace();
 
    pGrad.Clear();
@@ -1079,6 +1086,7 @@ void ParBlockTimeDepNonlinearForm::SetInitialSolution(const Vector &x0_)
       fes[s]->GetProlongationMatrix()->Mult(
          xs_true.GetBlock(s), xs0.GetBlock(s));
    }
+   xs0.SyncFromBlocks(); // blocks were written through aliases
 }
 
 ParFiniteElementSpace * ParBlockTimeDepNonlinearForm::ParFESpace(int k)
@@ -1139,6 +1147,7 @@ real_t ParBlockTimeDepNonlinearForm::GetEnergy(const Vector &dx) const
    }
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    real_t enloc = BlockTimeDepNonlinearForm::GetEnergyBlocked(xs, dxs);
    real_t englo = 0.0;
@@ -1159,8 +1168,10 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       fes[s]->GetProlongationMatrix()->Mult(
          dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+   dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    ys.Update(block_offsets);
 
@@ -1255,6 +1266,7 @@ void ParBlockTimeDepNonlinearForm::Mult(const Vector &dx, Vector &y) const
       ys_true.GetBlock(s).SetSubVector(*ess_tdofs[s], 0.0);
    }
    ys_true.SyncFromBlocks();
+   ys_true.SyncAliasMemory(y);
 }
 
 /// Return the local gradient matrix for the given true-dof vector x
@@ -1270,8 +1282,10 @@ const BlockOperator & ParBlockTimeDepNonlinearForm::GetLocalGradient(
       fes[s]->GetProlongationMatrix()->Mult(
          dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+   dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
 
    // (re)assemble Grad without b.c. into 'Grads'
    BlockTimeDepNonlinearForm::ComputeGradientBlocked(xs, dxs);
@@ -1454,8 +1468,29 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
       fes[s]->GetProlongationMatrix()->Mult(
          dxs_true.GetBlock(s), dxs.GetBlock(s));
    }
+   dxs.SyncFromBlocks(); // blocks were written through aliases
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
+   xs.SyncToBlocks();    // the blocks are read below
+
+   if (use_ceed)
+   {
+      MFEM_VERIFY(tfnfi.Size() == 0, "interior face integrators are not "
+                  "supported with libCEED in parallel");
+      Array<const Operator *> prol(fes.Size());
+      for (int s=0; s<fes.Size(); ++s)
+      {
+         prol[s] = fes[s]->GetProlongationMatrix();
+      }
+      Operator &grad = CeedGradient(xs, dxs, prol);
+      delete pCeedGrad;
+      Array<int> off(2);
+      off[0] = 0;
+      off[1] = grad.Height();
+      pCeedGrad = new BlockOperator(off);
+      pCeedGrad->SetBlock(0, 0, &grad);
+      return *pCeedGrad;
+   }
 
 
    if (tfnfi.Size() > 0)
@@ -1605,6 +1640,7 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
 
 ParBlockTimeDepNonlinearForm::~ParBlockTimeDepNonlinearForm()
 {
+   delete pCeedGrad;
    delete pBlockGrad;
    for (int s1=0; s1<fes.Size(); ++s1)
    {

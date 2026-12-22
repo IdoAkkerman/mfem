@@ -1186,12 +1186,13 @@ void SparseMatrix::AbsMultTranspose(const Vector &x, Vector &y) const
 
    if (!Finalized())
    {
-      real_t *yp = y.GetData();
+      real_t *yp = y.HostReadWrite();
+      const real_t *xp = x.HostRead();
       // The matrix is not finalized, but multiplication is still possible
       for (int i = 0; i < height; i++)
       {
          RowNode *row = Rows[i];
-         real_t b = x(i);
+         real_t b = xp[i];
          for ( ; row != NULL; row = row->Prev)
          {
             yp[row->Column] += fabs(row->Value) * b;
@@ -2448,8 +2449,8 @@ void SparseMatrix::Gauss_Seidel_forw(const Vector &x, Vector &y) const
 {
    if (!Finalized())
    {
-      real_t *yp = y.GetData();
-      const real_t *xp = x.GetData();
+      real_t *yp = y.HostReadWrite();
+      const real_t *xp = x.HostRead();
       RowNode *diag_p, *n_p, **R = Rows;
 
       const int s = height;
@@ -2532,8 +2533,8 @@ void SparseMatrix::Gauss_Seidel_back(const Vector &x, Vector &y) const
 {
    if (!Finalized())
    {
-      real_t *yp = y.GetData();
-      const real_t *xp = x.GetData();
+      real_t *yp = y.HostReadWrite();
+      const real_t *xp = x.HostRead();
       RowNode *diag_p, *n_p, **R = Rows;
 
       for (int i = height-1; i >= 0; i--)

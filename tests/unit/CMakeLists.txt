@@ -212,6 +212,8 @@ set(UNIT_TESTS_SRCS
   # miniapps/test_tmop_pa.cpp
   # ceed/test_ceed.cpp
   # ceed/test_ceed_main.cpp
+  # ceed/test_ceed_timedep.cpp
+  # ceed/ptest_ceed_timedep.cpp
 )
 
 #-----------------------------------------------------------
@@ -382,6 +384,7 @@ add_serial_miniapp_test(tmop_pa OFF)  # UVM OFF
 if (MFEM_USE_CEED)
     set(CEED_TESTS_SRCS
       ceed/test_ceed.cpp
+      ceed/test_ceed_timedep.cpp
       ceed/test_ceed_main.cpp)
     if (MFEM_USE_CUDA)
         set_property(SOURCE ${CEED_TESTS_SRCS} PROPERTY LANGUAGE CUDA)
@@ -402,6 +405,34 @@ if (MFEM_USE_CEED)
                COMMAND ceed_tests --device ceed-cuda:/gpu/cuda/shared)
         add_test(NAME ceed_tests_cuda_gen
                COMMAND ceed_tests --device ceed-cuda:/gpu/cuda/gen)
+    endif()
+endif()
+
+#-----------------------------------------------------------
+# PARALLEL CEED TESTS: pceed_tests (the [Parallel] tests of ceed/)
+#-----------------------------------------------------------
+if (MFEM_USE_CEED AND MFEM_USE_MPI)
+    set(PCEED_TESTS_SRCS
+      ceed/ptest_ceed_timedep.cpp
+      pceed_test_main.cpp)
+    if (MFEM_USE_CUDA)
+        set_property(SOURCE ${PCEED_TESTS_SRCS} PROPERTY LANGUAGE CUDA)
+    endif(MFEM_USE_CUDA)
+    mfem_add_executable(pceed_tests ${PCEED_TESTS_SRCS})
+    add_dependencies(pceed_tests copy_miniapps_nurbs_data)
+    target_link_libraries(pceed_tests mfem)
+    add_dependencies(${MFEM_ALL_TESTS_TARGET_NAME} pceed_tests)
+    foreach(np 1 ${MFEM_MPI_NP})
+        add_test(NAME pceed_tests_np=${np}
+                 COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${np}
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:pceed_tests>
+                 --device ceed-cpu ${MPIEXEC_POSTFLAGS})
+    endforeach()
+    if (MFEM_USE_CUDA)
+        add_test(NAME pceed_tests_cuda_gen_np=2
+                 COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2
+                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:pceed_tests>
+                 --device ceed-cuda:/gpu/cuda/gen ${MPIEXEC_POSTFLAGS})
     endif()
 endif()
 

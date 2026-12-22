@@ -671,6 +671,8 @@ install: $(if $(static),$(BLD)libmfem.a) $(if $(shared),$(BLD)libmfem.$(SO_EXT))
 	$(MKINSTALLDIR) $(PREFIX_INC)/mfem/fem/ceed/integrators/nlconvection
 	$(INSTALLDEF) $(SRC)fem/ceed/integrators/nlconvection/*.h \
 	   $(PREFIX_INC)/mfem/fem/ceed/integrators/nlconvection
+	$(INSTALLDEF) $(SRC)fem/ceed/interface/*.h \
+	   $(PREFIX_INC)/mfem/fem/ceed/interface
 # install config.mk in $(PREFIX_SHARE)
 	$(MKINSTALLDIR) $(PREFIX_SHARE)
 	$(MAKE) -C $(BLD)config config-mk CONFIG_MK=config-install.mk

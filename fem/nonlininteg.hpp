@@ -17,6 +17,7 @@
 #include "coefficient.hpp"
 #include "fespace.hpp"
 #include "ceed/interface/operator.hpp"
+#include "ceed/interface/timedep.hpp"
 #include "integrator.hpp"
 #include "kernel_dispatch.hpp"
 
@@ -213,6 +214,14 @@ public:
    /// Set the time
    virtual void SetTime(const real_t &t_) { }
 
+   /** @brief Describe the libCEED path of this domain integrator on the space
+       @a fes, see TimeDepNonlinearForm::UseCeed() and
+       ceed::TimeDepIntegratorInfo. The single field of @a info is field 0.
+       Returns false (the default) if the integrator has no libCEED path. */
+   virtual bool GetCeedInfo(const FiniteElementSpace &fes,
+                            ceed::TimeDepIntegratorInfo &info)
+   { return false; }
+
    /// Get the timestep used during integration
    real_t GetTimeStep() const { return dt; }
 
@@ -308,6 +317,14 @@ public:
 
    /// Set the time
    virtual void SetTime(const real_t &t_) { }
+
+   /** @brief Describe the libCEED path of this domain integrator on the
+       spaces @a fes, see BlockTimeDepNonlinearForm::UseCeed() and
+       ceed::TimeDepIntegratorInfo. Returns false (the default) if the
+       integrator has no libCEED path. */
+   virtual bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                            ceed::TimeDepIntegratorInfo &info)
+   { return false; }
 
    /// Get the timestep used during integration
    real_t GetTimeStep() const { return dt; }
