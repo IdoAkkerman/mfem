@@ -12,61 +12,68 @@
 #include "mfem.hpp"
 #include "unit_tests.hpp"
 #include <cmath>
+#include <cstring>
 #include <iostream>
 using namespace mfem;
+
+namespace
+{
+
+// Class for simple linear first order ODE.
+//    du/dt  + a u = 0
+class ODE : public TimeDependentOperator
+{
+protected:
+   DenseMatrix A,I,T;
+   Vector r;
+public:
+   ODE(real_t a00,real_t a01,real_t a10,real_t a11) :
+      TimeDependentOperator(2, (real_t) 0.0)
+   {
+      A.SetSize(2,2);
+      I.SetSize(2,2);
+      T.SetSize(2,2);
+      r.SetSize(2);
+
+      A(0,0) = a00;
+      A(0,1) = a01;
+      A(1,0) = a10;
+      A(1,1) = a11;
+
+      I =  0.0;
+      I(0,0) = I(1,1) = 1.0;
+   }
+
+   void Mult(const Vector &u, Vector &dudt)  const override
+   {
+      A.Mult(u,dudt);
+      dudt.Neg();
+   }
+
+   void ImplicitSolve(const real_t dt, const Vector &u, Vector &dudt) override
+   {
+      // Residual
+      A.Mult(u,r);
+      r.Neg();
+
+      // Jacobian
+      Add(I,A,dt,T);
+
+      // Solve
+      T.Invert();
+
+      T.Mult(r,dudt);
+   }
+
+   ~ODE() override {}
+};
+
+} // anonymous namespace
+
 
 TEST_CASE("First order ODE methods", "[ODE]")
 {
    real_t tol = 0.1;
-
-   // Class for simple linear first order ODE.
-   //    du/dt  + a u = 0
-   class ODE : public TimeDependentOperator
-   {
-   protected:
-      DenseMatrix A,I,T;
-      Vector r;
-   public:
-      ODE(real_t a00,real_t a01,real_t a10,real_t a11) :
-         TimeDependentOperator(2, (real_t) 0.0)
-      {
-         A.SetSize(2,2);
-         I.SetSize(2,2);
-         T.SetSize(2,2);
-         r.SetSize(2);
-
-         A(0,0) = a00;
-         A(0,1) = a01;
-         A(1,0) = a10;
-         A(1,1) = a11;
-
-         I =  0.0;
-         I(0,0) = I(1,1) = 1.0;
-      }
-
-      void Mult(const Vector &u, Vector &dudt)  const override
-      {
-         A.Mult(u,dudt);
-         dudt.Neg();
-      }
-
-      void ImplicitSolve(const real_t dt, const Vector &u, Vector &dudt) override
-      {
-         // Residual
-         A.Mult(u,r);
-         r.Neg();
-
-         // Jacobian
-         Add(I,A,dt,T);
-
-         // Solve
-         T.Invert();
-
-         T.Mult(r,dudt);
-      }
-
-      ~ODE() override {}
-   };
 
    // Class for checking order of convergence of first order ODE.
    class CheckODE
@@ -553,4 +560,505 @@ TEST_CASE("ODE solvers integrate a time-dependent slope",
          REQUIRE(time_error < time_tol);
       }
    }
+}
+
+
+namespace
+{
+
+// Exact solution of du/dt = -A u, A = [0 1; -1 0], u(0) = (1,1), i.e. the
+// operator ODE(0.0, 1.0, -1.0, 0.0) used in "First order ODE methods".
+void AdaptiveExact(real_t t, Vector &u)
+{
+   u.SetSize(2);
+   u[0] = cos(t) - sin(t);
+   u[1] = sin(t) + cos(t);
+}
+
+// Return true if a and b are bitwise identical.
+bool BitwiseEqual(const Vector &a, const Vector &b)
+{
+   if (a.Size() != b.Size()) { return false; }
+   for (int i = 0; i < a.Size(); i++)
+   {
+      if (std::memcmp(&a[i], &b[i], sizeof(real_t)) != 0) { return false; }
+   }
+   return true;
+}
+
+} // anonymous namespace
+
+TEST_CASE("Adaptive generalized-alpha: accuracy", "[ODE][ODEAdaptive]")
+{
+   // The final error scales like tol and the number of steps like
+   // tol^(-1/2), as expected for a second-order method controlled by a
+   // first-order (backward Euler) error estimate.
+   ODE oper(0.0, 1.0, -1.0, 0.0);
+   const real_t t_final = 2.0*M_PI;
+   const real_t tols[3] = {1e-3, 1e-4, 1e-5};
+   real_t err[3];
+   int steps[3];
+
+   mfem::out << std::setw(12) << "tol" << std::setw(12) << "steps"
+             << std::setw(12) << "rejected" << std::setw(14) << "error"
+             << std::endl;
+   for (int i = 0; i < 3; i++)
+   {
+      AdaptiveGeneralizedAlphaSolver solver;
+      solver.SetTolerance(tols[i]);
+      solver.Init(oper);
+
+      Vector u(2), u_ex;
+      u = 1.0;
+      real_t t = 0.0, dt = 1e-2;
+      solver.Run(u, t, dt, t_final);
+      REQUIRE(t == t_final);
+
+      AdaptiveExact(t, u_ex);
+      u -= u_ex;
+      err[i] = u.Norml2();
+      steps[i] = solver.GetNumAcceptedSteps();
+      REQUIRE(int(solver.GetStepSizeHistory().size()) == steps[i]);
+      for (real_t e : solver.GetErrorHistory()) { REQUIRE(e <= tols[i]); }
+      mfem::out << std::setw(12) << tols[i] << std::setw(12) << steps[i]
+                << std::setw(12) << solver.GetNumRejectedSteps()
+                << std::setw(14) << err[i] << std::endl;
+   }
+
+   for (int i = 0; i < 2; i++)
+   {
+      // Ideal values: 1 and 1/2.
+      const real_t err_rate = log10(err[i]/err[i+1]);
+      const real_t step_rate = log10(real_t(steps[i+1])/steps[i]);
+      INFO("tol = " << tols[i+1] << ", error rate = " << err_rate
+           << ", step rate = " << step_rate);
+      REQUIRE(err_rate > 0.8);
+      REQUIRE(err_rate < 1.2);
+      REQUIRE(step_rate > 0.4);
+      REQUIRE(step_rate < 0.6);
+   }
+}
+
+TEST_CASE("Adaptive generalized-alpha: rejection restores the state",
+          "[ODE][ODEAdaptive]")
+{
+   // A run in which a step is rejected must be bitwise identical to a run
+   // that takes the accepted step size directly. This requires that x and
+   // the generalized-alpha rate are restored exactly after a rejection.
+   ODE oper(0.0, 1.0, -1.0, 0.0);
+   const int n_before = GENERATE(0, 5);
+   const int n_after = 20;
+   const real_t dt_start = 1e-2, dt_huge = 2.0;
+   CAPTURE(n_before);
+
+   // Run A: n_before steps, then a far too large step, then n_after steps.
+   AdaptiveGeneralizedAlphaSolver solver_a;
+   solver_a.Init(oper);
+   Vector u_a(2);
+   u_a = 1.0;
+   real_t t_a = 0.0, dt_a = dt_start;
+   for (int i = 0; i < n_before; i++) { solver_a.Step(u_a, t_a, dt_a); }
+   REQUIRE(solver_a.GetNumRejectedSteps() == 0);
+
+   dt_a = dt_huge;
+   solver_a.Step(u_a, t_a, dt_a);
+   REQUIRE(solver_a.GetNumRejectedSteps() >= 1);
+   REQUIRE(solver_a.GetRejectedStepSizeHistory()[0] == dt_huge);
+   const real_t dt_accepted = solver_a.GetLastStepSize();
+   REQUIRE(dt_accepted < dt_huge);
+
+   // Run B: the same n_before steps, then the accepted step size directly.
+   AdaptiveGeneralizedAlphaSolver solver_b;
+   solver_b.Init(oper);
+   Vector u_b(2);
+   u_b = 1.0;
+   real_t t_b = 0.0, dt_b = dt_start;
+   for (int i = 0; i < n_before; i++) { solver_b.Step(u_b, t_b, dt_b); }
+   dt_b = dt_accepted;
+   solver_b.Step(u_b, t_b, dt_b);
+   REQUIRE(solver_b.GetNumRejectedSteps() == 0);
+
+   REQUIRE(BitwiseEqual(u_a, u_b));
+   REQUIRE(BitwiseEqual(solver_a.GetState().Get(0),
+                        solver_b.GetState().Get(0)));
+   REQUIRE(t_a == t_b);
+   REQUIRE(dt_a == dt_b);
+
+   for (int i = 0; i < n_after; i++)
+   {
+      solver_a.Step(u_a, t_a, dt_a);
+      solver_b.Step(u_b, t_b, dt_b);
+   }
+   REQUIRE(BitwiseEqual(u_a, u_b));
+   REQUIRE(BitwiseEqual(solver_a.GetState().Get(0),
+                        solver_b.GetState().Get(0)));
+   REQUIRE(t_a == t_b);
+   REQUIRE(dt_a == dt_b);
+   REQUIRE(solver_a.GetNumAcceptedSteps() == solver_b.GetNumAcceptedSteps());
+}
+
+TEST_CASE("Adaptive generalized-alpha: reproducibility", "[ODE][ODEAdaptive]")
+{
+   ODE oper(0.0, 1.0, -1.0, 0.0);
+   std::vector<real_t> dts[2], rej[2];
+   Vector u[2];
+   for (int r = 0; r < 2; r++)
+   {
+      AdaptiveGeneralizedAlphaSolver solver;
+      solver.Init(oper);
+      u[r].SetSize(2);
+      u[r] = 1.0;
+      real_t t = 0.0, dt = 1.0; // large start: includes rejections
+      solver.Run(u[r], t, dt, 2.0*M_PI);
+      dts[r] = solver.GetStepSizeHistory();
+      rej[r] = solver.GetRejectedStepSizeHistory();
+   }
+   REQUIRE(rej[0].size() > 0);
+   REQUIRE(dts[0] == dts[1]);
+   REQUIRE(rej[0] == rej[1]);
+   REQUIRE(BitwiseEqual(u[0], u[1]));
+}
+
+TEST_CASE("Adaptive generalized-alpha: parameters", "[ODE][ODEAdaptive]")
+{
+   ODE oper(0.0, 1.0, -1.0, 0.0);
+
+   SECTION("tol and rho_s")
+   {
+      for (real_t tol : {1e-3, 1e-4})
+      {
+         for (real_t rho_s : {0.5, 0.9})
+         {
+            CAPTURE(tol, rho_s);
+            AdaptiveGeneralizedAlphaSolver solver(0.5, tol, rho_s);
+            REQUIRE(solver.GetTolerance() == tol);
+            REQUIRE(solver.GetSafetyFactor() == rho_s);
+            solver.Init(oper);
+            Vector u(2);
+            u = 1.0;
+            real_t t = 0.0, dt = 1.0;
+            for (int i = 0; i < 10; i++)
+            {
+               const int rejected = solver.GetNumRejectedSteps();
+               const real_t dt_in = dt;
+               solver.Step(u, t, dt);
+               const real_t e = solver.GetLastError();
+               const real_t h = solver.GetLastStepSize();
+               REQUIRE(e <= tol);
+               // F(e, dt) = rho_s (tol/e)^(1/2) dt
+               REQUIRE(dt == MFEM_Approx(rho_s*sqrt(tol/e)*h));
+               if (solver.GetNumRejectedSteps() == rejected)
+               {
+                  REQUIRE(h == dt_in);
+               }
+               else
+               {
+                  // The last rejected attempt determined the accepted size.
+                  REQUIRE(h < dt_in);
+               }
+            }
+         }
+      }
+   }
+
+   SECTION("Setters")
+   {
+      AdaptiveGeneralizedAlphaSolver solver;
+      solver.SetTolerance(1e-4);
+      solver.SetSafetyFactor(0.8);
+      REQUIRE(solver.GetTolerance() == 1e-4);
+      REQUIRE(solver.GetSafetyFactor() == 0.8);
+
+      // The maximum step size bounds the proposed step size.
+      solver.SetMaxStepSize(0.005);
+      solver.Init(oper);
+      Vector u(2);
+      u = 1.0;
+      real_t t = 0.0, dt = 1e-3;
+      for (int i = 0; i < 50; i++)
+      {
+         solver.Step(u, t, dt);
+         REQUIRE(dt <= 0.005);
+      }
+      REQUIRE(solver.GetStepSizeHistory().back() == 0.005);
+   }
+
+   SECTION("Custom norm")
+   {
+      int calls = 0;
+      AdaptiveGeneralizedAlphaSolver solver, solver_ref;
+      solver.SetNorm([&calls](const Vector &v)
+      {
+         calls++;
+         return v.Normlinf();
+      });
+      solver.Init(oper);
+      solver_ref.Init(oper);
+      Vector u(2), u_ref(2);
+      u = 1.0;
+      u_ref = 1.0;
+      real_t t = 0.0, dt = 1.0, t_ref = 0.0, dt_ref = 1.0;
+      for (int i = 0; i < 10; i++)
+      {
+         solver.Step(u, t, dt);
+         solver_ref.Step(u_ref, t_ref, dt_ref);
+      }
+      const int attempts = solver.GetNumAcceptedSteps() +
+                           solver.GetNumRejectedSteps();
+      // Two norm evaluations (difference and solution) per attempt.
+      REQUIRE(calls == 2*attempts);
+      // The max norm gives a different step size sequence than the default.
+      REQUIRE(solver.GetStepSizeHistory() != solver_ref.GetStepSizeHistory());
+
+      // An empty function restores the default norm.
+      solver.SetNorm(nullptr);
+      solver.Init(oper);
+      u = 1.0;
+      t = 0.0;
+      dt = 1.0;
+      calls = 0;
+      for (int i = 0; i < 10; i++) { solver.Step(u, t, dt); }
+      REQUIRE(calls == 0);
+      REQUIRE(solver.GetStepSizeHistory() == solver_ref.GetStepSizeHistory());
+   }
+}
+
+namespace
+{
+
+// A small Cahn-Hilliard-type form in mixed form, for (c, mu) in a vector H1
+// space with vdim = 2 (ordered by nodes):
+//    (w, c_t) + (grad w, grad mu)                     = 0
+//    (v, mu)  - (v, c^3 - c) - eps2 (grad v, grad c)  = 0
+// With homogeneous natural boundary conditions the mass of c is conserved
+// and the energy E(c) = int (c^2-1)^2/4 + eps2/2 |grad c|^2 decreases.
+class CahnHilliardTestIntegrator : public TimeDepNonlinearFormIntegrator
+{
+   real_t eps2;
+   Vector shape, gc, gmu;
+   DenseMatrix dshape, mm, kk;
+
+   const IntegrationRule &Rule(const FiniteElement &el)
+   {
+      return IntRules.Get(el.GetGeomType(), 4*el.GetOrder() + 1);
+   }
+
+public:
+   CahnHilliardTestIntegrator(real_t eps2_) : eps2(eps2_) { }
+
+   void AssembleElementVector(const FiniteElement &el,
+                              ElementTransformation &Tr,
+                              const Vector &elfun, const Vector &elrate,
+                              Vector &elvect) override
+   {
+      const int nd = el.GetDof(), dim = el.GetDim();
+      shape.SetSize(nd);
+      dshape.SetSize(nd, dim);
+      gc.SetSize(dim);
+      gmu.SetSize(dim);
+      elvect.SetSize(2*nd);
+      elvect = 0.0;
+      const Vector c_e(const_cast<real_t*>(elfun.GetData()), nd);
+      const Vector mu_e(const_cast<real_t*>(elfun.GetData()) + nd, nd);
+      const Vector cr_e(const_cast<real_t*>(elrate.GetData()), nd);
+      Vector r_c(elvect.GetData(), nd), r_mu(elvect.GetData() + nd, nd);
+
+      const IntegrationRule &ir = Rule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         const real_t w = ip.weight*Tr.Weight();
+         el.CalcShape(ip, shape);
+         el.CalcPhysDShape(Tr, dshape);
+         const real_t c = shape*c_e, mu = shape*mu_e, cdot = shape*cr_e;
+         dshape.MultTranspose(c_e, gc);
+         dshape.MultTranspose(mu_e, gmu);
+
+         r_c.Add(w*cdot, shape);
+         dshape.AddMult_a(w, gmu, r_c);
+         r_mu.Add(w*(mu - (c*c*c - c)), shape);
+         dshape.AddMult_a(-w*eps2, gc, r_mu);
+      }
+   }
+
+   // Derivative with respect to the rate k, where x = x0 + dt k.
+   void AssembleElementGrad(const FiniteElement &el,
+                            ElementTransformation &Tr,
+                            const Vector &elfun, const Vector &elrate,
+                            DenseMatrix &elmat) override
+   {
+      const int nd = el.GetDof(), dim = el.GetDim();
+      shape.SetSize(nd);
+      dshape.SetSize(nd, dim);
+      mm.SetSize(nd);
+      kk.SetSize(nd);
+      DenseMatrix mf(nd);
+      mm = 0.0;
+      kk = 0.0;
+      mf = 0.0;
+      const Vector c_e(const_cast<real_t*>(elfun.GetData()), nd);
+
+      const IntegrationRule &ir = Rule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         Tr.SetIntPoint(&ip);
+         const real_t w = ip.weight*Tr.Weight();
+         el.CalcShape(ip, shape);
+         el.CalcPhysDShape(Tr, dshape);
+         const real_t c = shape*c_e;
+         AddMult_a_VVt(w, shape, mm);
+         AddMult_a_VVt(w*(3.0*c*c - 1.0), shape, mf);
+         AddMult_a_AAt(w, dshape, kk);
+      }
+
+      elmat.SetSize(2*nd);
+      elmat = 0.0;
+      for (int i = 0; i < nd; i++)
+      {
+         for (int j = 0; j < nd; j++)
+         {
+            elmat(i, j)           = mm(i, j);
+            elmat(i, nd + j)      = dt*kk(i, j);
+            elmat(nd + i, j)      = -dt*(mf(i, j) + eps2*kk(i, j));
+            elmat(nd + i, nd + j) = dt*mm(i, j);
+         }
+      }
+   }
+
+   real_t Energy(FiniteElementSpace &fes, const Vector &x)
+   {
+      real_t energy = 0.0;
+      Array<int> vdofs;
+      Vector el_x;
+      for (int e = 0; e < fes.GetNE(); e++)
+      {
+         const FiniteElement &el = *fes.GetFE(e);
+         ElementTransformation &Tr = *fes.GetElementTransformation(e);
+         fes.GetElementVDofs(e, vdofs);
+         x.GetSubVector(vdofs, el_x);
+         const int nd = el.GetDof(), dim = el.GetDim();
+         shape.SetSize(nd);
+         dshape.SetSize(nd, dim);
+         gc.SetSize(dim);
+         const Vector c_e(el_x.GetData(), nd);
+         const IntegrationRule &ir = Rule(el);
+         for (int q = 0; q < ir.GetNPoints(); q++)
+         {
+            const IntegrationPoint &ip = ir.IntPoint(q);
+            Tr.SetIntPoint(&ip);
+            el.CalcShape(ip, shape);
+            el.CalcPhysDShape(Tr, dshape);
+            const real_t c = shape*c_e;
+            dshape.MultTranspose(c_e, gc);
+            energy += ip.weight*Tr.Weight()*
+                      (0.25*(c*c - 1.0)*(c*c - 1.0) + 0.5*eps2*(gc*gc));
+         }
+      }
+      return energy;
+   }
+};
+
+} // anonymous namespace
+
+TEST_CASE("Adaptive generalized-alpha with Evolution", "[ODE][ODEAdaptive]")
+{
+   // The start rate is zero (Evolution::Mult is a stub).
+   // TODO: use the consistent start of Evolution once it is available.
+   const int ne = 64, order = 1;
+   const real_t eps2 = 1e-3;
+   Mesh mesh = Mesh::MakeCartesian1D(ne, 1.0);
+   H1_FECollection fec(order, 1);
+   FiniteElementSpace fes(&mesh, &fec, 2, Ordering::byNODES);
+   const int n = fes.GetNDofs();
+
+   auto integ = new CahnHilliardTestIntegrator(eps2);
+   TimeDepNonlinearForm form(&fes);
+   form.AddTimeDepDomainIntegrator(integ);
+
+   GMRESSolver gmres;
+   gmres.SetKDim(fes.GetVSize() + 1);
+   gmres.SetMaxIter(fes.GetVSize() + 1);
+   gmres.SetRelTol(1e-12);
+   gmres.SetAbsTol(1e-14);
+   gmres.SetPrintLevel(-1);
+
+   NewtonSolver newton;
+   newton.iterative_mode = true;
+   newton.SetSolver(gmres);
+   newton.SetRelTol(1e-10);
+   newton.SetAbsTol(1e-12);
+   newton.SetMaxIter(20);
+   newton.SetPrintLevel(-1);
+
+   Evolution evo(form, newton);
+
+   // Initial condition: c in the spinodal region.
+   GridFunction x(&fes);
+   x = 0.0;
+   for (int i = 0; i < n; i++)
+   {
+      const real_t xc = mesh.GetVertex(i)[0];
+      x(i) = 0.1*cos(2*M_PI*xc) + 0.05*cos(6*M_PI*xc);
+   }
+   // mu is an algebraic variable: start from the mu that satisfies the second
+   // equation, M mu = -r_mu(c, mu = 0). An inconsistent mu (e.g. 0) makes
+   // backward Euler and generalized-alpha differ by O(1) for any dt, so no
+   // step would be accepted.
+   {
+      Vector zero(fes.GetVSize()), r(fes.GetVSize());
+      zero = 0.0;
+      form.SetTimeAndStep(0.0, 0.0);
+      form.SetInitialSolution(x);
+      form.Mult(zero, r);
+
+      FiniteElementSpace sfes(&mesh, &fec);
+      BilinearForm m(&sfes);
+      m.AddDomainIntegrator(new MassIntegrator);
+      m.Assemble();
+      m.Finalize();
+      CGSolver cg;
+      cg.SetOperator(m.SpMat());
+      cg.SetRelTol(1e-14);
+      cg.SetAbsTol(0.0);
+      cg.SetMaxIter(1000);
+      cg.SetPrintLevel(-1);
+      Vector r_mu(r.GetData() + n, n), mu(x.GetData() + n, n);
+      cg.Mult(r_mu, mu);
+      mu.Neg();
+   }
+   auto mass = [&](const Vector &v)
+   {
+      real_t m = 0.0;
+      for (int i = 0; i < n; i++)
+      {
+         m += v(i)*((i == 0 || i == n-1) ? 0.5 : 1.0);
+      }
+      return m/ne;
+   };
+   const real_t m0 = mass(x);
+   const real_t e0 = integ->Energy(fes, x);
+
+   AdaptiveGeneralizedAlphaSolver solver;
+   solver.Init(evo);
+   real_t t = 0.0, dt = 1e-5;
+   const real_t t_final = 0.05;
+   real_t e_prev = e0;
+   while (t < t_final)
+   {
+      solver.Step(x, t, dt);
+      REQUIRE(newton.GetConverged());
+      const real_t e = integ->Energy(fes, x);
+      REQUIRE(e <= e_prev + 1e-12*std::abs(e0));
+      e_prev = e;
+   }
+   INFO("accepted steps: " << solver.GetNumAcceptedSteps()
+        << ", rejected steps: " << solver.GetNumRejectedSteps()
+        << ", energy: " << e0 << " -> " << e_prev
+        << ", last dt: " << solver.GetLastStepSize());
+   REQUIRE(e_prev < e0 - 0.01*std::abs(e0));
+   REQUIRE(mass(x) == MFEM_Approx(m0, 1e-10));
+   // The step size has grown from the small start value.
+   REQUIRE(solver.GetLastStepSize() > 10*1e-5);
 }

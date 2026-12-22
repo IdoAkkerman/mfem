@@ -128,6 +128,10 @@ RUN_MPI = $(MFEM_MPIEXEC) $(MFEM_MPIEXEC_NP) $(MFEM_MPI_NP)
 %-test-seq-hip: %
 	@$(call mfem-test,$<,, Serial HIP example,-d hip)
 
+# Testing: Additional arguments
+EX50_ARGS_2 := -adt 1e-3 -tf 1
+EX51_ARGS_2 := -adt 1e-3 -tf 1
+
 # Testing: Specific execution options
 ex0-test-seq: ex0
 	@$(call mfem-test,$<,, Serial example,,1)
@@ -180,6 +184,13 @@ ex51p-test-cs: ex51p
 	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,-s 45 -cs)
 test-par-YES: ex50p-test-cs ex51p-test-cs
 endif
+ex50-test-seq: ex50
+	@$(call mfem-test,$<,, Serial example)
+	@$(call mfem-test,$<,, Serial example,$(EX50_ARGS_2))
+ex51-test-seq: ex51
+	@$(call mfem-test,$<,, Serial example)
+	@$(call mfem-test,$<,, Serial example,$(EX51_ARGS_2))
+# Testing: optional tests
 ifeq ($(MFEM_USE_STRUMPACK),YES)
 ex11p-test-strumpack: ex11p
 	@$(call mfem-test,$<, $(RUN_MPI), STRUMPACK example,--strumpack)
