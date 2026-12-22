@@ -41,6 +41,7 @@ class FaceGeometricFactors;
 class KnotVector;
 class NURBSPatch;
 class NURBSExtension;
+enum class NURBSPointSet;
 class FiniteElementSpace;
 class GridFunction;
 struct Refinement;
@@ -995,6 +996,56 @@ public:
        @note The resulting mesh uses a discontinuous nodal function, see
        SetCurvature() for further details. */
    static Mesh MakePeriodic(const Mesh &orig_mesh, const std::vector<int> &v2v);
+
+   ///@}
+
+   /** @name Linear NURBS meshes interpolating a NURBS mesh */
+   ///@{
+
+   /** @brief Return a linear (order 1) NURBS mesh that interpolates this NURBS
+       mesh at the points @a points of the patch parameter domains.
+
+       The new mesh has the same patch topology, patch orientation and
+       attributes as this mesh. Its control points are the points of this
+       mesh at the tensor-product grid of the parameter values, i.e. the knots
+       of the new knot vectors; its weights are the values of the weight
+       function of this mesh at these points. Patch @a p of the new mesh has,
+       in direction @a d, the knot vector of order 1 with the (strictly
+       increasing) knots *points[p*Dimension() + d], which must start and end
+       at the first and last knots of the patch knot vector of this mesh in
+       that direction (see NURBSExtension::GetPatchKnotVectors). Points on a
+       patch interface must agree between the patches that share it.
+
+       A linear NURBS basis function is one at its own knot and zero at all
+       other knots. Hence, interpolating a field at the knots gives the
+       coefficients of a linear NURBS field on the new mesh, and linear
+       functions of the physical coordinates are reproduced exactly.
+
+       Only conforming patch topologies are supported. */
+   Mesh GetLinearNURBSMesh(const Array<const Vector*> &points) const;
+
+   /** @brief Return a linear NURBS mesh that interpolates this NURBS mesh at
+       the point set @a pset of the patch knot vectors of the NURBS space
+       described by @a space_ext.
+
+       @a space_ext must have the same patch topology and parameter domains as
+       this mesh, e.g. the extension of a NURBS FiniteElementSpace on this
+       mesh, of any order. The linear NURBS space (NURBSFECollection of order 1)
+       on the new mesh then has the same global DOFs as that space: the same
+       number of control points per patch and direction, and the same global
+       DOF numbering. @a space_ext can be a ParNURBSExtension; only its
+       (global) knot vectors are used. */
+   Mesh GetLinearNURBSMesh(const NURBSExtension &space_ext,
+                           NURBSPointSet pset) const;
+
+   /** @brief Return a linear NURBS mesh that interpolates this NURBS mesh at
+       the point set @a pset of its own knot vectors.
+
+       Same as GetLinearNURBSMesh(*NURBSExt(), pset). */
+   Mesh GetLinearNURBSMesh(NURBSPointSet pset) const;
+
+   /// Same as GetLinearNURBSMesh(NURBSPointSet::DEMKO).
+   Mesh GetLinearNURBSMesh() const;
 
    ///@}
 

@@ -23,6 +23,7 @@ set(SRCS
   ncmesh.cpp
   ncnurbs.cpp
   nurbs.cpp
+  nurbs_interp.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp

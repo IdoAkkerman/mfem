@@ -22,11 +22,22 @@
 #include "../general/communication.hpp"
 #endif
 #include <iostream>
+#include <vector>
 
 namespace mfem
 {
 
 class GridFunction;
+
+/** @brief Point sets in the parameter domain of a KnotVector, one point per
+    control point. See KnotVector::GetPoints(). */
+enum class NURBSPointSet
+{
+   DEFAULT = 0, ///< The default point set, currently DEMKO.
+   GREVILLE,    ///< Greville abscissae, see KnotVector::GetGreville().
+   BOTELLA,     ///< Botella points, see KnotVector::GetBotella().
+   DEMKO        ///< Demko points, see KnotVector::GetDemko().
+};
 
 /** @brief A vector of knots in one dimension, with B-spline basis functions of
     a prescribed order.
@@ -187,6 +198,11 @@ public:
    real_t GetDemko(int i) const;
 
    void GetDemko(Vector &xi) const;
+
+   /** @brief Return in @a xi the points of the point set @a pset, one per
+       control point, in increasing order. The first and last points are the
+       first and last knots. NURBSPointSet::DEFAULT gives the Demko points. */
+   void GetPoints(Vector &xi, NURBSPointSet pset) const;
 
    /** @brief Erase the stored Demko points.
 
@@ -1280,6 +1296,77 @@ public:
                                      Array<int> &partitioning) const;
 };
 #endif
+
+
+/** @brief Evaluation of the global basis functions of a scalar NURBS space at
+    arbitrary points of the parameter domains of its patches.
+
+    The space is described by a NURBSExtension and a vector of weights indexed
+    by the global DOF numbers of the extension (see NURBSExtension::GetPatchDofs).
+    The evaluation is done patch-wise, using the patch knot vectors, and
+    returns global DOF numbers. It therefore works for the global patch
+    structure even if only a part of the elements is active, e.g. for a
+    ParNURBSExtension, provided that the global weights are given.
+
+    The parameter domain of patch @a p in direction @a d is the knot range of
+    GetKnotVector(p, d), oriented along the patch directions.
+
+    @note The NURBSExtension must outlive this object. */
+class NURBSPatchEvaluator
+{
+protected:
+   int dim, np;
+   int ntdof; ///< Total (global) number of DOFs.
+   Array<const KnotVector*> kv; ///< np*dim patch knot vectors, not owned.
+   std::vector<Array<int>> patch_dofs; ///< Global DOFs per patch.
+   Vector weights; ///< Global weights.
+
+public:
+   /** @brief Construct the evaluator for the NURBS space described by @a ext.
+
+       If @a global_weights is nullptr, the weights of @a ext are used, which
+       requires all DOFs of @a ext to be active (serial case). Otherwise,
+       @a global_weights must have size ext.GetNTotalDof() and contain the
+       weight of each global DOF. */
+   NURBSPatchEvaluator(const NURBSExtension &ext,
+                       const Vector *global_weights = nullptr);
+
+   /// Return the dimension of the patches.
+   int Dimension() const { return dim; }
+
+   /// Return the number of patches.
+   int GetNP() const { return np; }
+
+   /// Return the total (global) number of scalar DOFs.
+   int GetNTotalDof() const { return ntdof; }
+
+   /// Return the knot vector of patch @a p in direction @a d.
+   const KnotVector &GetKnotVector(int p, int d) const
+   { return *kv[p*dim + d]; }
+
+   /** @brief Return the global DOFs of patch @a p, in Cartesian (lexicographic)
+       order, as NURBSExtension::GetPatchDofs(). */
+   const Array<int> &GetPatchDofs(int p) const { return patch_dofs[p]; }
+
+   /// Return the global weights.
+   const Vector &GetWeights() const { return weights; }
+
+   /** @brief Compute the nonzero rational basis functions of patch @a p at
+       the parameter point @a u (of size Dimension()).
+
+       Returns the global DOF numbers in @a dofs and the values of the basis
+       functions in @a shape. If @a W is not null, it returns the weight
+       function sum_i w_i N_i(u) at @a u, where N_i are the B-spline basis
+       functions. Points slightly outside the parameter domain are moved to
+       its boundary. */
+   void CalcShape(int p, const real_t *u, Array<int> &dofs, Vector &shape,
+                  real_t *W = nullptr) const;
+
+   /** @brief Same as CalcShape() but return the B-spline (not rational) basis
+       functions in @a shape, i.e. without the weights. */
+   void CalcBSplineShape(int p, const real_t *u, Array<int> &dofs,
+                         Vector &shape) const;
+};
 
 
 /** @brief Mapping for mesh vertices and NURBS space DOFs on a patch.
