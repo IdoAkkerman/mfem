@@ -136,9 +136,6 @@ NURBSSubMesh::NURBSSubMesh(const Mesh &parent, From from,
       const int attr = bdr ? topo.GetBdrAttribute(p) : topo.GetAttribute(p);
       if (Selected(attributes, attr)) { parent_patch_ids_.Append(p); }
    }
-   MFEM_VERIFY(parent_patch_ids_.Size() > 0, "No "
-               << (bdr ? "boundary patches" : "patches")
-               << " with the given attributes.");
 
    // Verify that the selection consists of whole (boundary) patches.
    long long nbad = 0, nsel = 0, nexpected = 0;
@@ -196,6 +193,9 @@ NURBSSubMesh::NURBSSubMesh(const Mesh &parent, From from,
                << " of the parent NURBS mesh. Only selections of whole"
                " patches (domain) or whole patch faces (boundary) are"
                " supported; cutting through patches is not.");
+   MFEM_VERIFY(parent_patch_ids_.Size() > 0, "No "
+               << (bdr ? "boundary patches" : "patches")
+               << " with the given attributes.");
 
    // The patch topology of the submesh.
    const int sub_dim = bdr ? dim - 1 : dim;
