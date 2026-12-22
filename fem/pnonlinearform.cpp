@@ -1457,6 +1457,25 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
 
    add(xs0,dt,dxs,xs);   // x = x0 + dt*dx
 
+   if (use_ceed)
+   {
+      MFEM_VERIFY(tfnfi.Size() == 0, "interior face integrators are not "
+                  "supported with libCEED in parallel");
+      Array<const Operator *> prol(fes.Size());
+      for (int s=0; s<fes.Size(); ++s)
+      {
+         prol[s] = fes[s]->GetProlongationMatrix();
+      }
+      Operator &grad = CeedGradient(xs, dxs, prol);
+      delete pCeedGrad;
+      Array<int> off(2);
+      off[0] = 0;
+      off[1] = grad.Height();
+      pCeedGrad = new BlockOperator(off);
+      pCeedGrad->SetBlock(0, 0, &grad);
+      return *pCeedGrad;
+   }
+
 
    if (tfnfi.Size() > 0)
    {
@@ -1605,6 +1624,7 @@ BlockOperator & ParBlockTimeDepNonlinearForm::GetGradient(
 
 ParBlockTimeDepNonlinearForm::~ParBlockTimeDepNonlinearForm()
 {
+   delete pCeedGrad;
    delete pBlockGrad;
    for (int s1=0; s1<fes.Size(); ++s1)
    {

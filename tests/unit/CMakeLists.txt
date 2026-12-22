@@ -208,6 +208,7 @@ set(UNIT_TESTS_SRCS
   # miniapps/test_tmop_pa.cpp
   # ceed/test_ceed.cpp
   # ceed/test_ceed_main.cpp
+  # ceed/test_ceed_timedep.cpp
 )
 
 #-----------------------------------------------------------
@@ -378,6 +379,7 @@ add_serial_miniapp_test(tmop_pa OFF)  # UVM OFF
 if (MFEM_USE_CEED)
     set(CEED_TESTS_SRCS
       ceed/test_ceed.cpp
+      ceed/test_ceed_timedep.cpp
       ceed/test_ceed_main.cpp)
     if (MFEM_USE_CUDA)
         set_property(SOURCE ${CEED_TESTS_SRCS} PROPERTY LANGUAGE CUDA)

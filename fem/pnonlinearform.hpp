@@ -226,6 +226,8 @@ protected:
    mutable BlockVector xs_true, dxs_true, ys_true;
    mutable Array2D<OperatorHandle *> phBlockGrad;
    mutable BlockOperator *pBlockGrad;
+   /// Wrapper of the libCEED gradient, see BlockTimeDepNonlinearForm::UseCeed()
+   mutable BlockOperator *pCeedGrad = nullptr;
 
    /** @brief Add the gradient of the time-dependent interior face integrators
        over the shared faces to Grads, at the local state @a xs and the local
