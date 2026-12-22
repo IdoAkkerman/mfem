@@ -107,6 +107,29 @@ int main(int argc, char *argv[])
    args.AddOption(&Newton_MaxIter, "-ni", "--newton-itermax",
                   "Maximum iteration count for the Newton solver.");
 
+   // Device, libCEED and Jacobian options (the defaults keep the original
+   // behaviour)
+   const char *device_config = "cpu";
+   bool use_ceed = false;
+   int jacobian = 0;
+   int precond = 1;
+   args.AddOption(&device_config, "-d", "--device",
+                  "Device configuration string, e.g. cpu, ceed-cpu or "
+                  "ceed-cuda (see Device::Configure()).");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed",
+                  "--no-libceed",
+                  "Evaluate the interior RBVMS integrator with libCEED (needs "
+                  "a ceed device, -jac 1 or 2 and -pc 0).");
+   args.AddOption(&jacobian, "-jac", "--jacobian",
+                  "Jacobian of the interior integrator:\n\t"
+                  "0: original (approximate tangent, force taken from the "
+                  "last residual evaluation),\n\t"
+                  "1: approximate tangent with the force evaluated,\n\t"
+                  "2: exact tangent.");
+   args.AddOption(&precond, "-pc", "--preconditioner",
+                  "Preconditioner of FGMRES: 1 block lower triangular "
+                  "(default), 0 none.");
+
    // Solution input/output params
    bool restart = false;
    int restart_interval = -1;
@@ -131,6 +154,16 @@ int main(int argc, char *argv[])
       return 1;
    }
    if (Mpi::Root()) {  args.PrintOptions(std::cout);}
+   if (use_ceed && (jacobian == 0 || precond != 0))
+   {
+      if (Mpi::Root())
+      {
+         std::cout << "-ceed needs -jac 1 or -jac 2, and -pc 0\n";
+      }
+      return 1;
+   }
+   Device device(device_config);
+   if (Mpi::Root() && strcmp(device_config, "cpu") != 0) { device.Print(); }
 
    // 3. Read the mesh from the given mesh file.
    Mesh mesh(mesh_file, 1, 1);
@@ -287,7 +320,7 @@ int main(int argc, char *argv[])
    j_gmres.SetMaxIter(GMRES_MaxIter);
    j_gmres.SetPrintLevel(-1);
    j_gmres.SetMonitor(j_monitor);
-   j_gmres.SetPreconditioner(jac_prec);
+   if (precond) { j_gmres.SetPreconditioner(jac_prec); }
 
    // Set up the Newton solver
    NewtonSystemSolver newton_solver(MPI_COMM_WORLD,bOffsets);
@@ -324,7 +357,11 @@ int main(int argc, char *argv[])
 
    // Define weak form and evolution
    ParBlockTimeDepNonlinearForm form(spaces);
-   form.AddTimeDepDomainIntegrator(new RBVMSIntegrator(rho, mu, force));
+   RBVMSIntegrator *rbvms_integ = new RBVMSIntegrator(rho, mu, force);
+   if (jacobian >= 1) { rbvms_integ->SetLegacyForce(false); }
+   if (jacobian == 2) { rbvms_integ->SetJacobianType(1); }
+   form.AddTimeDepDomainIntegrator(rbvms_integ);
+   if (use_ceed) { form.UseCeed(); }
 
    form.AddTimeDepBdrFaceIntegrator(new OutflowIntegrator(rho, &traction),
                                     outflow_marker);

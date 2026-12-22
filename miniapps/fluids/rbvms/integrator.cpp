@@ -11,6 +11,9 @@
 
 #include "integrator.hpp"
 #include "qf_rbvms.h"
+#ifdef MFEM_USE_CEED
+#include "qf_rbvms_ceed.h"
+#endif
 
 using namespace mfem;
 
@@ -372,6 +375,64 @@ void RBVMSIntegrator::AssembleElementGrad(
          TestColumn(dof_u, dof_p, col, mat_wp, mat_qp, b);
       }
    }
+}
+
+bool RBVMSIntegrator::GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                                  ceed::TimeDepIntegratorInfo &info)
+{
+#ifdef MFEM_USE_CEED
+   MFEM_VERIFY(!legacy_force, "the libCEED path of RBVMSIntegrator needs "
+               "SetLegacyForce(false)");
+   MFEM_VERIFY(fes.Size() == 2 && fes[0]->GetVDim() == dim, "invalid spaces");
+   if (fes[0]->GetNE() == 0) { return false; }
+   const bool hess = (fes[0]->GetFE(0)->GetOrder() >= 2);
+   for (int e = 0; e < fes[0]->GetNE(); e++)
+   {
+      MFEM_VERIFY((fes[0]->GetFE(e)->GetOrder() >= 2) == hess,
+                  "mixed element orders are not supported");
+   }
+
+   ceed_ctx.assign(sizeof(RBVMSCeedContext), 0);
+   RBVMSCeedContext &c = *reinterpret_cast<RBVMSCeedContext *>(ceed_ctx.data());
+   c.prm.dim = dim;
+   c.prm.hess = hess ? 1 : 0;
+   c.prm.jac = jac;
+
+   info.residual_loc = rbvms_res_qf_loc;
+   info.jacobian_loc = rbvms_jac_qf_loc;
+   info.residual_qf = rbvms_res_qf;
+   info.jacobian_qf = rbvms_jac_qf;
+   info.state.resize(2); info.rate.resize(2); info.dir.resize(2);
+   info.state[0].value = info.state[0].grad = true;
+   info.state[0].hess = hess;
+   info.rate[0].value = true;
+   info.dir[0] = info.state[0];
+   info.state[1].value = info.state[1].grad = true;
+   info.dir[1] = info.state[1];
+   info.test_value.assign(2, true);
+   info.test_grad.assign(2, true);
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   info.n_qcoeff = 2 + dim;
+   ceed_f.SetSize(dim);
+   info.qcoeff = [this](ElementTransformation &T, const IntegrationPoint &ip,
+                        real_t *out)
+   {
+      out[0] = c_rho.Eval(T, ip);
+      out[1] = c_mu.Eval(T, ip);
+      c_force.Eval(ceed_f, T, ip);
+      for (int i = 0; i < dim; i++) { out[2 + i] = ceed_f(i); }
+   };
+   info.qcoeff_set_time = [this](real_t t) { SetTime(t); };
+   info.rule = [](const Array<const FiniteElement *> &fe,
+                  ElementTransformation &) -> const IntegrationRule &
+   {
+      return IntRules.Get(fe[0]->GetGeomType(), 2*fe[0]->GetOrder());
+   };
+   return true;
+#else
+   return false;
+#endif
 }
 
 // Test the pointwise outputs @a col with the velocity and pressure shapes and

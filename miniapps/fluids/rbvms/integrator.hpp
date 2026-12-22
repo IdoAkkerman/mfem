@@ -56,6 +56,11 @@ private:
 
    real_t cfl = 0;
 
+   /// QFunction context of the libCEED path (RBVMSCeedContext)
+   std::vector<char> ceed_ctx;
+   /// Force at a point, for the libCEED path
+   Vector ceed_f;
+
    /// Size the work arrays
    void SetSizes(int dof_u, int dof_p);
 
@@ -77,6 +82,19 @@ public:
 
    /// Select the tangent: 0 legacy (default), 1 exact
    void SetJacobianType(int jac_) { jac = jac_; }
+
+   /** Original force handling in the tangent (default true): use the force
+       as left by the last AssembleElementVector() call (minus rho times the
+       rate) instead of evaluating it, see AssembleElementGrad(). The libCEED
+       path requires false. */
+   void SetLegacyForce(bool legacy) { legacy_force = legacy; }
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): QFunctions of
+       qf_rbvms_ceed.h, density, viscosity and force as pointwise
+       coefficients, same integration rule. Not available with the legacy
+       force handling. */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
 
    /// Set the time @a t
    void SetTime(const real_t &t) override
