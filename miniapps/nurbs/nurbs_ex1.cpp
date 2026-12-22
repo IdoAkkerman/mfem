@@ -250,7 +250,7 @@ int main(int argc, char *argv[])
    {
       if (mesh->NURBSExt())
       {
-         const int mesh_order_cur = mesh->NURBSext->GetOrder();
+         const int mesh_order_cur = mesh->NURBSExt()->GetOrder();
          if ((mesh_order_cur != NURBSFECollection::VariableOrder) &&
              (mesh_order > 0))
          {
