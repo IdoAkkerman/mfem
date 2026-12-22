@@ -92,6 +92,7 @@ set(SRCS
   hybridization_ext.cpp
   intrules.cpp
   intrules_cut.cpp
+  nurbs_quadrature.cpp
   ceed/interface/basis.cpp
   ceed/interface/restriction.cpp
   ceed/interface/operator.cpp
@@ -250,6 +251,7 @@ set(HDRS
   hybridization_ext.hpp
   intrules.hpp
   intrules_cut.hpp
+  nurbs_quadrature.hpp
   kernel_dispatch.hpp
   kernel_reporter.hpp
   kernels.hpp

@@ -24,6 +24,12 @@ Discretization improvements
 - Added class VectorQuadratureSpace that represents a vector (multi-component)
   version of the scalar (single-component) class QuadratureSpaceBase.
 
+- Added classes SplineSpace1D and NURBSPatchRule1D, to construct 1D quadrature
+  rules on NURBS patches with a fixed number of points per element, exact on a
+  given spline space: Gauss rules, free rules, rules with the same reference
+  points on every element, and rules with the same points and weights. See
+  the new miniapp miniapps/nurbs/nurbs_quad_rules.cpp.
+
 - Fixed patch-wise assembly of DiffusionIntegrator on NURBS meshes: the
   geometry and coefficient were evaluated at patch (knot) coordinates instead of
   element reference coordinates, which was wrong on curved geometry and for

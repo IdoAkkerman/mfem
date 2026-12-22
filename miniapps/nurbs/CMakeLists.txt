@@ -65,6 +65,10 @@ add_mfem_miniapp(nurbs_patch_ex1
   LIBRARIES mfem)
   add_dependencies(nurbs_patch_ex1 copy_miniapps_nurbs_data)
 
+add_mfem_miniapp(nurbs_quad_rules
+  MAIN nurbs_quad_rules.cpp
+  LIBRARIES mfem)
+
 add_mfem_miniapp(nurbs_solenoidal
   MAIN nurbs_solenoidal.cpp
   LIBRARIES mfem)

@@ -147,6 +147,7 @@ set(UNIT_TESTS_SRCS
   fem/test_lor.cpp
   fem/test_mixedsesqform.cpp
   fem/test_nonlinearform.cpp
+  fem/test_nurbs_quadrature.cpp
   fem/test_operatorjacobismoother.cpp
   fem/test_oscillation.cpp
   fem/test_pa_coeff.cpp
