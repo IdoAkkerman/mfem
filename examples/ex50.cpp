@@ -4,6 +4,7 @@
 //
 // Sample runs:
 //    ex50 -m ../data/periodic-square.mesh
+//    ex50 -m ../data/periodic-square.mesh -s 45 -cs
 //
 // Description: This example solves the unsteady convection-diffusion-reaction
 //              equation using a stabilized formulation.
@@ -166,6 +167,11 @@ int main(int argc, char *argv[])
                   "Final time; start time is 0.");
    args.AddOption(&dt, "-dt", "--time-step",
                   "Time step.");
+   bool consistent_start = false;
+   args.AddOption(&consistent_start, "-cs", "--consistent-start", "-no-cs",
+                  "--no-consistent-start",
+                  "Compute the initial rate from the residual (used by the "
+                  "generalized-alpha solvers, -s 40..49) instead of zero.");
 
    // Solver parameters
    real_t GMRES_RelTol = 1e-3;
@@ -363,6 +369,7 @@ int main(int argc, char *argv[])
    newton_solver.SetSolver(gmres);
 
    Evolution adv(form, newton_solver);
+   adv.SetConsistentStart(consistent_start);
 
    real_t t = 0.0;
    adv.SetTime(t);

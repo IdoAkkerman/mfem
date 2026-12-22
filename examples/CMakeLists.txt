@@ -155,6 +155,21 @@ if (MFEM_ENABLE_TESTING)
     endif()
   endforeach()
 
+  # Generalized-alpha (rho_inf = 0.5) runs with a consistent initial rate.
+  foreach(TEST_NAME ex50 ex51)
+    add_test(NAME ${TEST_NAME}_cs_ser
+      COMMAND ${TEST_NAME} "-no-vis" "-s" "45" "-cs")
+  endforeach()
+  if (MFEM_USE_MPI)
+    foreach(TEST_NAME ex50p ex51p)
+      add_test(NAME ${TEST_NAME}_cs_np=${MFEM_MPI_NP}
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+        ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:${TEST_NAME}> "-no-vis" "-s" "45" "-cs"
+        ${MPIEXEC_POSTFLAGS})
+    endforeach()
+  endif()
+
   # Add CUDA/HIP tests.
   set(DEVICE_EXAMPLES
       # serial examples with device support:

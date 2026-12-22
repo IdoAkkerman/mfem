@@ -167,7 +167,19 @@ ex41-test-seq: ex41
 	@$(call mfem-test,$<,, Serial example,-tf 1.0)
 ex41p-test-par: ex41p
 	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,-tf 1.0)
-# Testing: optional tests
+# Testing: generalized-alpha (rho_inf = 0.5) with a consistent initial rate
+ex50-test-cs: ex50
+	@$(call mfem-test,$<,, Serial example,-s 45 -cs)
+ex51-test-cs: ex51
+	@$(call mfem-test,$<,, Serial example,-s 45 -cs)
+test-par-YES test-par-NO: ex50-test-cs ex51-test-cs
+ifeq ($(MFEM_USE_MPI),YES)
+ex50p-test-cs: ex50p
+	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,-s 45 -cs)
+ex51p-test-cs: ex51p
+	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,-s 45 -cs)
+test-par-YES: ex50p-test-cs ex51p-test-cs
+endif
 ifeq ($(MFEM_USE_STRUMPACK),YES)
 ex11p-test-strumpack: ex11p
 	@$(call mfem-test,$<, $(RUN_MPI), STRUMPACK example,--strumpack)

@@ -717,6 +717,7 @@ class Evolution : public TimeDependentOperator
 private:
    TimeDepNonlinearForm *form;
    IterativeSolver &solver;
+   bool consistent_start = false;
 
 public:
 
@@ -733,9 +734,24 @@ public:
                       const Vector &x,
                       Vector &k) override;
 
-   /// Explicit evaluation is not supported: sets @a k to zero.
-   void Mult(const Vector &x, Vector &k) const override
-   { k = 0.0; }
+   /** @brief Compute the rate @a k at state @a x.
+
+       By default (consistent start off) this returns k = 0. If consistent
+       start is enabled, it solves R(x,k) = 0 for the rate k with the state x
+       fixed (time step dt = 0). See SetConsistentStart(). */
+   void Mult(const Vector &x, Vector &k) const override;
+
+   /** @brief Enable or disable the consistent start (default: off).
+
+       If true, Mult(x,k) solves R(x,k) = 0 for the rate k with x fixed
+       (dt = 0). This is used e.g. by GeneralizedAlphaSolver to compute the
+       initial rate. Requires: every unknown has a rate in R (dR/drate
+       nonsingular), and dt enters the integrators only as Jacobian scaling.
+       Not valid for DAEs (e.g. incompressible NS pressure). */
+   void SetConsistentStart(bool cs = true) { consistent_start = cs; }
+
+   /// Return true if the consistent start is enabled.
+   bool GetConsistentStart() const { return consistent_start; }
 
    /// Destructor
    ~Evolution() {}
@@ -748,6 +764,7 @@ class BlockEvolution : public TimeDependentOperator
 private:
    BlockTimeDepNonlinearForm *bform;
    IterativeSolver &solver;
+   bool consistent_start = false;
 
 public:
 
@@ -764,9 +781,24 @@ public:
                       const Vector &x,
                       Vector &k) override;
 
-   /// Explicit evaluation is not supported: sets @a k to zero.
-   void Mult(const Vector &x, Vector &k) const override
-   { k = 0.0; }
+   /** @brief Compute the rate @a k at state @a x.
+
+       By default (consistent start off) this returns k = 0. If consistent
+       start is enabled, it solves R(x,k) = 0 for the rate k with the state x
+       fixed (time step dt = 0). See SetConsistentStart(). */
+   void Mult(const Vector &x, Vector &k) const override;
+
+   /** @brief Enable or disable the consistent start (default: off).
+
+       If true, Mult(x,k) solves R(x,k) = 0 for the rate k with x fixed
+       (dt = 0). This is used e.g. by GeneralizedAlphaSolver to compute the
+       initial rate. Requires: every unknown has a rate in R (dR/drate
+       nonsingular), and dt enters the integrators only as Jacobian scaling.
+       Not valid for DAEs (e.g. incompressible NS pressure). */
+   void SetConsistentStart(bool cs = true) { consistent_start = cs; }
+
+   /// Return true if the consistent start is enabled.
+   bool GetConsistentStart() const { return consistent_start; }
 
    /// Destructor
    ~BlockEvolution() {}
