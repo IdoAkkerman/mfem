@@ -27,6 +27,16 @@ protected:
    mutable const int *ijk;
    mutable int patch, elem;
    mutable Vector weights;
+   /// 1D B-spline values and derivatives (orders 0-3) per direction; used by
+   /// CalcRationalD3().
+   mutable Vector d3_1d[3][4];
+
+   /** @brief Third derivatives of the rational (weighted) tensor-product
+       basis of an element of dimension @a dim, with the degrees of the knot
+       vectors; see FiniteElement::CalcD3Shape() for the layout of
+       @a d3shape. */
+   void CalcRationalD3(int dim, const IntegrationPoint &ip,
+                       DenseMatrix &d3shape) const;
 
 public:
    /** @brief Construct NURBSFiniteElement with given
@@ -86,6 +96,9 @@ public:
                    DenseMatrix &dshape) const override;
    void CalcHessian (const IntegrationPoint &ip,
                      DenseMatrix &hessian) const override;
+   void CalcD3Shape(const IntegrationPoint &ip,
+                    DenseMatrix &d3shape) const override
+   { CalcRationalD3(dim, ip, d3shape); }
 
    using FiniteElement::Project;
 
@@ -133,6 +146,9 @@ public:
                    DenseMatrix &dshape) const override;
    void CalcHessian (const IntegrationPoint &ip,
                      DenseMatrix &hessian) const override;
+   void CalcD3Shape(const IntegrationPoint &ip,
+                    DenseMatrix &d3shape) const override
+   { CalcRationalD3(dim, ip, d3shape); }
 
    using FiniteElement::Project;
 
@@ -185,6 +201,9 @@ public:
                    DenseMatrix &dshape) const override;
    void CalcHessian (const IntegrationPoint &ip,
                      DenseMatrix &hessian) const override;
+   void CalcD3Shape(const IntegrationPoint &ip,
+                    DenseMatrix &d3shape) const override
+   { CalcRationalD3(dim, ip, d3shape); }
 
    using FiniteElement::Project;
 
@@ -297,6 +316,21 @@ public:
        by @a Trans. */
    void CalcPhysDVShape(ElementTransformation &Trans,
                         DenseTensor &dvshape) const override;
+
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in reference space at the given point @a ip. */
+   /** The size of @a vhessian, which should be (#dof x #dim x
+       #dim (#dim+1)/2), must be set in advance; see
+       FiniteElement::CalcVHessian() for the layout. */
+   void CalcVHessian(const IntegrationPoint &ip,
+                     DenseTensor &vhessian) const override;
+
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in physical space, including all terms of the
+       Piola map; see FiniteElement::CalcPhysVHessian(). */
+   void CalcPhysVHessian(ElementTransformation &Trans,
+                         DenseTensor &vhessian) const override
+   { CalcPhysVHessian_RT(Trans, vhessian); }
 
    using FiniteElement::Project;
 
@@ -420,6 +454,21 @@ public:
        by @a Trans. */
    void CalcPhysDVShape(ElementTransformation &Trans,
                         DenseTensor &dvshape) const override;
+
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in reference space at the given point @a ip. */
+   /** The size of @a vhessian, which should be (#dof x #dim x
+       #dim (#dim+1)/2), must be set in advance; see
+       FiniteElement::CalcVHessian() for the layout. */
+   void CalcVHessian(const IntegrationPoint &ip,
+                     DenseTensor &vhessian) const override;
+
+   /** @brief Evaluate the second derivatives of all shape functions of the
+       vector finite element in physical space, including all terms of the
+       Piola map; see FiniteElement::CalcPhysVHessian(). */
+   void CalcPhysVHessian(ElementTransformation &Trans,
+                         DenseTensor &vhessian) const override
+   { CalcPhysVHessian_RT(Trans, vhessian); }
 
    using FiniteElement::Project;
 

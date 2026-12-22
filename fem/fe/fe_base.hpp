@@ -486,21 +486,51 @@ public:
    virtual void CalcHessian(const IntegrationPoint &ip,
                             DenseMatrix &Hessian) const;
 
+   /** @brief Evaluate the third derivatives of all shape functions of a
+       scalar finite element in reference space at the given point @a ip. */
+   /** Each row of the result DenseMatrix @a d3shape contains the independent
+       third derivatives of one shape function, for index triples
+       a <= b <= c in lexicographic order:
+       The order in 1D is {u_xxx}.
+       The order in 2D is {u_xxx, u_xxy, u_xyy, u_yyy}.
+       The order in 3D is {u_xxx, u_xxy, u_xxz, u_xyy, u_xyz, u_xzz, u_yyy,
+       u_yyz, u_yzz, u_zzz}.
+       The size (#dof x (#dim (#dim+1) (#dim+2))/6) of @a d3shape must be set
+       in advance. Used by IsoparametricTransformation::ThirdDerivative().
+       Implemented for the NURBS elements; the default implementation
+       aborts. */
+   virtual void CalcD3Shape(const IntegrationPoint &ip,
+                            DenseMatrix &d3shape) const;
+
    /** @brief Evaluate the Hessian of all shape functions of a scalar finite
-       element in physical space at the given point @a ip. */
-   /** The size (#dof, #dim*(#dim+1)/2) of @a Hessian must be set in advance. */
+       element in physical space at the point described by @a Trans. */
+   /** The storage is as in CalcHessian(): each row holds the upper triangular
+       part of the physical Hessian of one shape function. The size
+       (#dof, #dim*(#dim+1)/2) of @a Hessian must be set in advance.
+
+       Computed with the chain rule
+       $ H = J^{-T} ( \hat{H} - \sum_k \partial_{x_k}\phi\,
+       \partial^2 x_k/\partial\xi^2 ) J^{-1} $, where the second term is
+       skipped when the transformation is affine to round-off (a scale
+       invariant test on $ J^{-1} \partial^2 x/\partial\xi^2 $).
+       Requires #dim equal to the space dimension of @a Trans. */
    void CalcPhysHessian(ElementTransformation &Trans,
                         DenseMatrix& Hessian) const;
 
    /** @brief Evaluate the Laplacian of all shape functions of a scalar finite
-       element in physical space at the given point @a ip. */
-   /** The size (#dof) of @a Laplacian must be set in advance. */
+       element in physical space at the point described by @a Trans. */
+   /** The size (#dof) of @a Laplacian must be set in advance. Equals the trace
+       of CalcPhysHessian(), including the geometric terms of curved
+       elements. */
    void CalcPhysLaplacian(ElementTransformation &Trans,
                           Vector& Laplacian) const;
 
    /** @brief Evaluate the Laplacian of all shape functions of a scalar finite
-       element in physical space at the given point @a ip. */
-   /** The size (#dof) of @a Laplacian must be set in advance. */
+       element in physical space at the point described by @a Trans, assuming
+       an affine transformation. */
+   /** The geometric term from the second derivatives of the transformation is
+       ignored, so the result is exact only for affine transformations. The
+       size (#dof) of @a Laplacian must be set in advance. */
    void CalcPhysLinLaplacian(ElementTransformation &Trans,
                              Vector& Laplacian) const;
 
@@ -575,6 +605,31 @@ public:
        by @a Trans. */
    virtual void CalcPhysDVShape(ElementTransformation &Trans,
                                 DenseTensor &dvshape) const;
+
+   /** @brief Evaluate the second derivatives (Hessians) of all shape
+       functions of a *vector* finite element in reference space at the given
+       point @a ip. */
+   /** The 1st index of DenseTensor @a vhessian refers to a vector shape
+       function, the 2nd index selects the scalar component of this vector and
+       the 3rd index the second derivative, packed as in CalcHessian(): {xx,
+       xy, yy} in 2D and {xx, xy, xz, yy, yz, zz} in 3D. The size of
+       @a vhessian, which should be (#dof x #dim x #dim (#dim+1)/2), must be
+       set in advance. Implemented for the NURBS H(div) elements. */
+   virtual void CalcVHessian(const IntegrationPoint &ip,
+                             DenseTensor &vhessian) const;
+
+   /** @brief Evaluate the second derivatives (Hessians) of all shape
+       functions of a *vector* finite element in physical space at the point
+       described by @a Trans. */
+   /** The layout of @a vhessian is as in CalcVHessian(), with physical
+       components and physical derivatives. For H_DIV elements this includes
+       all terms of the contravariant Piola map u = J v / det(J): the first,
+       second and third derivatives of the transformation (see
+       ElementTransformation::ThirdDerivative()) and the first and second
+       derivatives of det(J). The size (#dof x #dim x #dim (#dim+1)/2) must
+       be set in advance. Implemented for the NURBS H(div) elements. */
+   virtual void CalcPhysVHessian(ElementTransformation &Trans,
+                                 DenseTensor &vhessian) const;
 
    /** @brief Get the dofs associated with the given @a face.
        @a *dofs is set to an internal array of the local dofc on the
@@ -929,6 +984,25 @@ protected:
 
    void CalcVShape_RT(ElementTransformation &Trans,
                       DenseMatrix &shape) const;
+
+   /** @brief Physical gradients of the contravariant Piola-mapped (H_DIV)
+       shape functions u = J v / det(J), including the derivatives of J and
+       det(J), so the result is exact on curved elements. */
+   /** Uses CalcVShape() and CalcDVShape() in reference space. The layout of
+       @a dvshape is as in CalcPhysDVShape(): (#dof x #dim x #dim), index 2
+       is the component and index 3 the derivative direction. Requires #dim
+       equal to the space dimension of @a Trans. */
+   void CalcPhysDVShape_RT(ElementTransformation &Trans,
+                           DenseTensor &dvshape) const;
+
+   /** @brief Physical Hessians of the contravariant Piola-mapped (H_DIV)
+       shape functions, including all geometric terms; see
+       FiniteElement::CalcPhysVHessian(). */
+   /** Uses CalcVShape(), CalcDVShape() and CalcVHessian() in reference space
+       and ElementTransformation::ThirdDerivative(). Requires #dim equal to
+       the space dimension of @a Trans. */
+   void CalcPhysVHessian_RT(ElementTransformation &Trans,
+                            DenseTensor &vhessian) const;
 
    void CalcVShape_ND(ElementTransformation &Trans,
                       DenseMatrix &shape) const;
