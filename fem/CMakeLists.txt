@@ -183,6 +183,7 @@ set(SRCS
   gslib/interpolate_local_2.cpp
   gslib/interpolate_local_3.cpp
   transfer.cpp
+  nurbs_transfer.cpp
   hyperbolic.cpp
   integrator.cpp
   bounds.cpp
@@ -322,6 +323,7 @@ set(HDRS
   gslib.hpp
   gslib/gslib_kernel_helpers.hpp
   transfer.hpp
+  nurbs_transfer.hpp
   hyperbolic.hpp
   integrator.hpp
   bounds.hpp

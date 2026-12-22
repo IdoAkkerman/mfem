@@ -1324,8 +1324,9 @@ protected:
 public:
    /** @brief Construct the evaluator for the NURBS space described by @a ext.
 
-       If @a global_weights is nullptr, the weights of @a ext are used, which
-       requires all DOFs of @a ext to be active (serial case). Otherwise,
+       If @a global_weights is nullptr, the weights of the active DOFs of
+       @a ext are used and the other DOFs get weight zero. This is correct if
+       all DOFs used in the evaluation are active, e.g. in serial. Otherwise,
        @a global_weights must have size ext.GetNTotalDof() and contain the
        weight of each global DOF. */
    NURBSPatchEvaluator(const NURBSExtension &ext,

@@ -183,6 +183,7 @@ set(UNIT_TESTS_SRCS
   fem/test_tet_reorder.cpp
   fem/test_tmop.cpp
   fem/test_transfer.cpp
+  fem/test_nurbs_transfer.cpp
   fem/test_var_order.cpp
   fem/test_white_noise.cpp
   fem/specializations/test_diffusion_integ.cpp

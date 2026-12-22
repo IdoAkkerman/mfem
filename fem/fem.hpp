@@ -44,6 +44,7 @@
 #include "quadinterpolator.hpp"
 #include "quadinterpolator_face.hpp"
 #include "transfer.hpp"
+#include "nurbs_transfer.hpp"
 #include "fespacehierarchy.hpp"
 #include "multigrid.hpp"
 #include "ceed/solvers/algebraic.hpp"

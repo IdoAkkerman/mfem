@@ -61,9 +61,15 @@ NURBSPatchEvaluator::NURBSPatchEvaluator(const NURBSExtension &ext,
    }
    else
    {
-      MFEM_VERIFY(ext.GetNDof() == ntdof && ext.GetWeights().Size() == ntdof,
-                  "Not all DOFs are active: the global weights are needed.");
-      weights = ext.GetWeights();
+      // Weights of the active DOFs; inactive DOFs get weight zero.
+      weights.SetSize(ntdof);
+      weights = 0.0;
+      const Vector &w = ext.GetWeights();
+      for (int g = 0; g < ntdof; g++)
+      {
+         const int a = ext.GetActiveDof(g);
+         if (a > 0) { weights(g) = w(a - 1); }
+      }
    }
 }
 
@@ -118,6 +124,8 @@ void NURBSPatchEvaluator::CalcShape(int p, const real_t *u, Array<int> &dofs,
       shape(i) *= weights(dofs[i]);
       sum += shape(i);
    }
+   MFEM_ASSERT(sum > 0.0, "Zero weight function: is patch " << p
+               << " active, or are the global weights missing?");
    shape /= sum;
    if (W) { *W = sum; }
 }
