@@ -218,6 +218,7 @@ int main(int argc, char *argv[])
    int kdim = 200;
    int prec = 1;              // 0: none, 1: BoomerAMG, 2: Jacobi
    int print_level = 0;
+   int adt_print_level = 0;
    // Output
    const char *out_dir = "ch_out";
    int snaps_per_decade = 4;
@@ -266,6 +267,8 @@ int main(int argc, char *argv[])
    args.AddOption(&prec, "-pc", "--preconditioner",
                   "0: none, 1: BoomerAMG, 2: Jacobi.");
    args.AddOption(&print_level, "-pl", "--print-level", "Solver print level.");
+   args.AddOption(&adt_print_level, "-apl", "--adaptive-print-level",
+                  "Print level of the adaptive dt driver (1: every attempt).");
    args.AddOption(&out_dir, "-out", "--output", "Output directory/prefix.");
    args.AddOption(&snaps_per_decade, "-spd", "--snaps-per-decade",
                   "ParaView snapshots per decade of t (0: none).");
@@ -425,13 +428,28 @@ int main(int argc, char *argv[])
       return fails ? 1 : 0;
    }
 
+   long norm_calls = 0;
+   int fails_seen = 0, accepted_with_fail = 0;
+   bool attempt_failed = false;
    unique_ptr<ODESolver> ode;
    AdaptiveGeneralizedAlphaSolver *aode = nullptr;
    if (adaptive)
    {
       aode = new AdaptiveGeneralizedAlphaSolver(rho_inf, tol, rho_s);
       aode->SetComm(MPI_COMM_WORLD);
-      aode->SetPrintLevel(print_level > 0 ? 1 : 0);
+      aode->SetPrintLevel(adt_print_level);
+      // Same norm as the default (global l2), plus bookkeeping: the first
+      // norm call of an attempt comes after both of its Newton solves, so
+      // it records whether one of them did not converge.
+      aode->SetNorm([&](const Vector &v)
+      {
+         if (norm_calls++ % 2 == 0)
+         {
+            attempt_failed = (newton.fails > fails_seen);
+            fails_seen = newton.fails;
+         }
+         return sqrt(InnerProduct(MPI_COMM_WORLD, v, v));
+      });
       ode.reset(aode);
    }
    else
@@ -512,6 +530,16 @@ int main(int argc, char *argv[])
                    << endl;
       }
       if (t == t_old) { t_stalled = true; }
+      if (adaptive && attempt_failed)
+      {
+         accepted_with_fail++;
+         if (root)
+         {
+            mfem::out << "Warning: step " << step + 1 << " (t = " << t
+                      << ") was accepted although a Newton solve did not "
+                      "converge." << endl;
+         }
+      }
       step++;
       const real_t dt_taken = adaptive ? aode->GetLastStepSize() : dt_in;
       c.SetFromTrueDofs(X);
@@ -547,6 +575,15 @@ int main(int argc, char *argv[])
          if (root) { mfem::out << "Wall-time limit reached." << endl; }
          break;
       }
+      // Graceful stop: create the file <out>_STOP
+      int stop = 0;
+      if (root && step % 10 == 0) { stop = ifstream(prefix + "_STOP").good(); }
+      MPI_Bcast(&stop, 1, MPI_INT, 0, MPI_COMM_WORLD);
+      if (stop)
+      {
+         if (root) { mfem::out << "Stop file found." << endl; }
+         break;
+      }
    }
    save(t);
    WriteKnotValues(c, N, L, prefix + "_knots_final.dat", t);
@@ -566,6 +603,8 @@ int main(int argc, char *argv[])
                 << gmres.its << " iterations ("
                 << (newton.its ? real_t(gmres.its)/newton.its : 0.0)
                 << " per Newton it), " << gmres.fails << " not converged\n"
+                << "  accepted steps with a non-converged Newton solve: "
+                << accepted_with_fail << "\n"
                 << "  final: E " << st.E << ", M2 " << st.M[0] << ", M3 "
                 << st.M[1] << ", M10 " << st.M[4] << ", mass " << st.mass
                 << ", c in [" << st.cmin << ", " << st.cmax << "]\n"
