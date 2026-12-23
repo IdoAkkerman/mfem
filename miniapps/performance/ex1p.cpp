@@ -261,7 +261,7 @@ int ex1_t<dim>::run(Mesh *mesh, int ser_ref_levels, int par_ref_levels,
          mesh->UniformRefinement();
       }
    }
-   if (!perf && mesh->IsNURBS())
+   if (!perf && mesh->IsAnyNURBS())
    {
       const int new_mesh_p = std::min(sol_p, mesh_p);
       if (myid == 0)

@@ -4878,6 +4878,8 @@ void Mesh::Load(std::istream &input, int generate_edges, int refine,
    {
       ConvertToNURBSCore();
    }
+   // the old core has no inserted breakpoints: the v1.2 flags are dropped
+   nurbs_inserted_read.clear();
 }
 
 Mesh Mesh::MakeCartesian1D(int n, real_t sx)
@@ -5346,6 +5348,12 @@ void Mesh::Loader(std::istream &input, int generate_edges,
    else if (mesh_type == "MFEM NURBS mesh v1.1")
    {
       ReadNURBSMesh(input, curved, read_gf, true);
+   }
+   else if (mesh_type == "MFEM NURBS mesh v1.2")
+   {
+      // v1.1 followed by the optional section with the inserted breakpoints
+      ReadNURBSMesh(input, curved, read_gf, true);
+      ReadNURBSInsertedBreakpoints(input);
    }
    else if (mesh_type == "MFEM INLINE mesh v1.0")
    {
@@ -11261,6 +11269,9 @@ void Mesh::UniformRefinement3D_base(Array<int> *f2qf_ptr, DSTable *v_to_v_p,
 
 void Mesh::LocalRefinement(const Array<int> &marked_el, int type)
 {
+   MFEM_VERIFY(!HasNURBSCore(), "Local refinement of NURBS meshes is not "
+               "supported. Project the NURBS to Nodes first, with "
+               "SetCurvature().");
    int i, j, ind, nedges;
    Array<int> v;
 
@@ -11504,7 +11515,7 @@ void Mesh::LocalRefinement(const Array<int> &marked_el, int type)
 void Mesh::NonconformingRefinement(const Array<Refinement> &refinements,
                                    int nc_limit)
 {
-   MFEM_VERIFY(!IsNURBS(), "Nonconforming refinement of NURBS meshes is "
+   MFEM_VERIFY(!IsAnyNURBS(), "Nonconforming refinement of NURBS meshes is "
                "not supported. Project the NURBS to Nodes first.");
 
    ResetLazyData();
@@ -11574,7 +11585,7 @@ bool Mesh::NonconformingDerefinement(Array<real_t> &elem_error,
                                      real_t threshold, int nc_limit, int op)
 {
    MFEM_VERIFY(ncmesh, "Only supported for non-conforming meshes.");
-   MFEM_VERIFY(!IsNURBS(), "Derefinement of NURBS meshes is not supported. "
+   MFEM_VERIFY(!IsAnyNURBS(), "Derefinement of NURBS meshes is not supported. "
                "Project the NURBS to Nodes first.");
 
    ResetLazyData();
@@ -11969,7 +11980,7 @@ void Mesh::GeneralRefinement(const Array<int> &el_to_refine, int nonconforming,
 
 void Mesh::EnsureNCMesh(bool simplices_nonconforming)
 {
-   MFEM_VERIFY(!IsNURBS(), "Cannot convert a NURBS mesh to an NC mesh. "
+   MFEM_VERIFY(!IsAnyNURBS(), "Cannot convert a NURBS mesh to an NC mesh. "
                "Please project the NURBS to Nodes first, with SetCurvature().");
 
 #ifdef MFEM_USE_MPI
@@ -12785,7 +12796,8 @@ void Mesh::Printer(std::ostream &os, std::string section_delimiter,
 void Mesh::PrintTopo(std::ostream &os, const Array<int> &e_to_k,
                      const int version, const std::string &comments) const
 {
-   MFEM_VERIFY(version == 10 || version == 11, "Invalid NURBS mesh version");
+   MFEM_VERIFY(version == 10 || version == 11 || version == 12,
+               "Invalid NURBS mesh version");
 
    int i;
    Array<int> vert;

@@ -13,9 +13,12 @@
 // a mesh read by the old reader, element topology, vertices, refinement and
 // the writer. See nurbs-redesign/IMPLEMENTATION.md.
 
+#include <sstream>
+
 #include "mesh_headers.hpp"
 #include "../fem/fem.hpp"
 #include "nurbs/legacy.hpp"
+#include "../general/text.hpp"
 
 namespace mfem
 {
@@ -81,27 +84,76 @@ bool Mesh::CanConvertToNURBSCore() const
    return true;
 }
 
-void Mesh::BuildNURBSCoreTopology()
+void Mesh::MakeNURBSCoreTopology(const nurbs::MeshExtension &mext, int sdim,
+                                 Mesh &topo)
 {
-   const nurbs::MeshExtension &mext = *nurbs_core;
    Array<Element*> el, bel;
    mext.GetElementTopo(el);
    mext.GetBdrElementTopo(bel);
 
-   Mesh tmp;
-   tmp.InitMesh(mext.Dimension(), spaceDim, mext.GetNV(), el.Size(),
-                bel.Size());
+   topo.InitMesh(mext.Dimension(), sdim, mext.GetNV(), el.Size(), bel.Size());
    const real_t zero[3] = {0.0, 0.0, 0.0};
-   for (int v = 0; v < mext.GetNV(); v++) { tmp.AddVertex(zero); }
-   for (Element *e : el) { tmp.AddElement(e); }
-   for (Element *e : bel) { tmp.AddBdrElement(e); }
-   tmp.FinalizeTopology(false);
+   for (int v = 0; v < mext.GetNV(); v++) { topo.AddVertex(zero); }
+   for (Element *e : el) { topo.AddElement(e); }
+   for (Element *e : bel) { topo.AddBdrElement(e); }
+   topo.FinalizeTopology(false);
+}
+
+void Mesh::BuildNURBSCoreTopology()
+{
+   Mesh tmp;
+   MakeNURBSCoreTopology(*nurbs_core, spaceDim, tmp);
 
    // Take the new topology; keep the names of the attribute sets.
    Swap(tmp, false);
    mfem::Swap(attribute_sets.attr_sets, tmp.attribute_sets.attr_sets);
    mfem::Swap(bdr_attribute_sets.attr_sets, tmp.bdr_attribute_sets.attr_sets);
    ResetLazyData();
+}
+
+int *Mesh::GenerateNURBSCorePartitioning(int nparts, int part_method) const
+{
+   MFEM_VERIFY(HasNURBSCore(), "not a NURBS mesh on the new core");
+   const nurbs::MeshExtension &mext = *nurbs_core;
+   const int np = mext.NumPatches();
+   if (np < nparts) { return nullptr; }
+   Array<int> ppart(np);
+   if (nparts == 1) { ppart = 0; }
+   else
+   {
+      Mesh ptopo(mext.Topology());
+      int *pp = ptopo.GeneratePartitioning(nparts, part_method);
+      for (int p = 0; p < np; p++) { ppart[p] = pp[p]; }
+      delete [] pp;
+   }
+   int *part = new int[GetNE()];
+   for (int e = 0; e < GetNE(); e++)
+   {
+      int ijk[3];
+      part[e] = ppart[mext.GetElementPatch(e, ijk)];
+   }
+   return part;
+}
+
+bool Mesh::NURBSCorePartitioningIsPatchwise(const int *part) const
+{
+   MFEM_VERIFY(HasNURBSCore(), "not a NURBS mesh on the new core");
+   const nurbs::MeshExtension &mext = *nurbs_core;
+   for (int e = 0; e < GetNE(); e++)
+   {
+      int ijk[3];
+      const int p = mext.GetElementPatch(e, ijk);
+      if (part[e] != part[mext.PatchElementOffset(p)]) { return false; }
+   }
+   return true;
+}
+
+Mesh *Mesh::NewOldNURBSCoreCopy() const
+{
+   std::stringstream ss;
+   ss.precision(17);
+   Print(ss);
+   return new Mesh(ss, 1, 1, true, NURBSCoreType::Old);
 }
 
 void Mesh::SetNURBSCoreVertices()
@@ -128,7 +180,9 @@ void Mesh::ConvertToNURBSCore()
                "to the new core");
 
    nurbs::LegacyNURBS L;
-   nurbs::TranslateLegacyNURBSMesh(*this, L);
+   nurbs::TranslateLegacyNURBSMesh(*this, L, nurbs_inserted_read.empty() ?
+                                   nullptr : &nurbs_inserted_read);
+   nurbs_inserted_read.clear();
    const int sdim = L.vdim;
 
    // Drop the old Nodes, and with them the old NURBSExtension.
@@ -225,9 +279,10 @@ void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
       const nurbs::ClassDirection cd = mext.EdgeDirection(e);
       e_to_k[e] = cd.reversed ? -1 - cd.kclass : cd.kclass;
    }
-   // TODO (v1.2): write the coarse/inserted flags of the breakpoints. For
-   // now every breakpoint is written as coarse (see the report).
-   topo.PrintTopo(os, e_to_k, 10, comments);
+   // v1.1, or v1.2 (v1.1 and a section with the inserted breakpoints) if
+   // the mesh has inserted breakpoints
+   const bool v12 = mext.HasInsertedBreakpoints();
+   topo.PrintTopo(os, e_to_k, v12 ? 12 : 11, comments);
 
    // The patch format: knot vectors in the patch directions and homogeneous
    // control points, first direction fastest.
@@ -256,6 +311,52 @@ void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
          os << (*nurbs_weights)(map[t]) << '\n';
       }
    }
+
+   if (v12)
+   {
+      // per knot class (as derived from the topology above), the inserted
+      // breakpoints in the class direction
+      os << "\ninserted_breakpoints\n" << mext.NumClasses() << '\n';
+      for (int c = 0; c < mext.NumClasses(); c++)
+      {
+         const nurbs::Breakpoints &b = mext.GetBreakpoints(c);
+         int n = 0;
+         for (int i = 0; i < b.NumValues(); i++) { n += b.inserted[i]; }
+         os << n;
+         for (int i = 0; i < b.NumValues(); i++)
+         {
+            if (b.inserted[i]) { os << ' ' << b.values(i); }
+         }
+         os << '\n';
+      }
+   }
+}
+
+void Mesh::ReadNURBSInsertedBreakpoints(std::istream &input)
+{
+   // optional section
+   skip_comment_lines(input, '#');
+   if (!input.good() || input.peek() != 'i') { return; }
+   std::string ident;
+   input >> ident;
+   MFEM_VERIFY(ident == "inserted_breakpoints", "NURBS mesh v1.2: unknown "
+               "section '" << ident << "'");
+   int nc;
+   input >> nc;
+   MFEM_VERIFY(input.good() && nc >= 0, "NURBS mesh v1.2: invalid "
+               "'inserted_breakpoints' section");
+   nurbs_inserted_read.assign(nc, Vector());
+   for (int c = 0; c < nc; c++)
+   {
+      int n;
+      input >> n;
+      MFEM_VERIFY(input.good() && n >= 0, "NURBS mesh v1.2: invalid "
+                  "'inserted_breakpoints' section");
+      nurbs_inserted_read[c].SetSize(n);
+      for (int i = 0; i < n; i++) { input >> nurbs_inserted_read[c](i); }
+   }
+   MFEM_VERIFY(!input.fail(), "NURBS mesh v1.2: invalid "
+               "'inserted_breakpoints' section");
 }
 
 FiniteElementCollection *Mesh::NewNaturalFECollection(int order,

@@ -302,13 +302,25 @@ protected:
        elements and boundary elements to those of the core, and give the
        rank of every patch. Empty in serial (identity). */
    Array<int> nurbs_el_map, nurbs_bel_map, nurbs_patch_rank;
+   /** The inserted breakpoints read from a v1.2 file (per knot class, in the
+       class direction), until the conversion to the new core. */
+   std::vector<Vector> nurbs_inserted_read;
    ///@}
+
+   /** Read the optional section "inserted_breakpoints" of a v1.2 NURBS mesh
+       file into nurbs_inserted_read. */
+   void ReadNURBSInsertedBreakpoints(std::istream &input);
 
    /// Delete the new NURBS core data (not the Nodes).
    void DestroyNURBSCore();
    /** Replace the elements, boundary elements and vertices by those of the
        new core's mesh extension (keeps Nodes and weights). */
    void BuildNURBSCoreTopology();
+   /** Fill the empty mesh @a topo with the elements, boundary elements and
+       vertices (all at the origin) of @a mext, space dimension @a sdim, and
+       finalize its topology. */
+   static void MakeNURBSCoreTopology(const nurbs::MeshExtension &mext,
+                                     int sdim, Mesh &topo);
    /// Set the vertex coordinates from the Nodes (element corners).
    void SetNURBSCoreVertices();
    /** If the Nodes are in a rational new-core space: divide the columns of
@@ -1481,6 +1493,18 @@ public:
        elements and vertices keep their numbers and attributes; the Nodes
        space and the DOF numbering change. */
    void ConvertToNURBSCore();
+   /** Partitioning of the elements of a new-core NURBS mesh into @a nparts
+       parts made of whole patches (the patch topology is partitioned with
+       GeneratePartitioning(nparts, part_method)). Returns nullptr if there
+       are fewer patches than parts. Caller owns the result (delete[]). */
+   int *GenerateNURBSCorePartitioning(int nparts, int part_method = 1) const;
+   /** True if every patch of this new-core NURBS mesh lies in a single part
+       of the element partitioning @a part. */
+   bool NURBSCorePartitioningIsPatchwise(const int *part) const;
+   /** A copy of this new-core NURBS mesh on the old core (written and read
+       back in the patch format). Used where the new core does not apply
+       yet, e.g. a parallel partitioning that splits patches. */
+   Mesh *NewOldNURBSCoreCopy() const;
 
    /** @brief The natural finite element collection of order @a order on this
        mesh (decision 2): NURBS of degree @a order on a NURBS mesh, H1 with

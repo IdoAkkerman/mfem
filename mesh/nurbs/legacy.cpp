@@ -78,6 +78,10 @@ void TranslateLegacyNURBSMesh(const Mesh &old, LegacyNURBS &out,
          }
       }
    }
+   MFEM_VERIFY(!inserted || int(inserted->size()) == nc,
+               "TranslateLegacyNURBSMesh: " << (inserted ? inserted->size() : 0)
+               << " classes of inserted breakpoints given, the topology has "
+               << nc);
    out.nodes.cls.resize(nc);
    for (int c = 0; c < nc; c++)
    {

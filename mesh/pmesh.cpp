@@ -21,6 +21,7 @@
 #include "../general/globals.hpp"
 
 #include <iostream>
+#include <memory>
 #include <fstream>
 
 using namespace std;
@@ -103,7 +104,7 @@ ParMesh& ParMesh::operator=(ParMesh &&mesh)
    return *this;
 }
 
-ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
+ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh_in, const int *partitioning_,
                  int part_method)
    : glob_elem_offset(-1)
    , glob_offset_sequence(-1)
@@ -112,6 +113,27 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
    MyComm = comm;
    MPI_Comm_size(MyComm, &NRanks);
    MPI_Comm_rank(MyComm, &MyRank);
+
+   // New NURBS core: every rank gets whole patches. If the patches cannot be
+   // kept whole (more ranks than patches, or a given partitioning that splits
+   // patches), the parallel mesh uses the old core.
+   std::unique_ptr<Mesh> old_core_mesh;
+   std::unique_ptr<int[]> nurbs_part;
+   if (mesh_in.HasNURBSCore())
+   {
+      if (!partitioning_)
+      {
+         nurbs_part.reset(mesh_in.GenerateNURBSCorePartitioning(NRanks,
+                                                                part_method));
+         partitioning_ = nurbs_part.get();
+      }
+      if (!partitioning_ ||
+          !mesh_in.NURBSCorePartitioningIsPatchwise(partitioning_))
+      {
+         old_core_mesh.reset(mesh_in.NewOldNURBSCoreCopy());
+      }
+   }
+   Mesh &mesh = old_core_mesh ? *old_core_mesh : mesh_in;
 
    Array<int> partitioning;
    Array<bool> activeBdrElem;
@@ -263,7 +285,11 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
    }
 
    NURBSExtension* NURBSext = NULL;
-   if (mesh.IsNURBS())
+   if (mesh.HasNURBSCore())
+   {
+      SetupNURBSCore(mesh, partitioning);
+   }
+   else if (mesh.IsNURBS())
    {
       MFEM_ASSERT(mesh.GetNodes() &&
                   mesh.GetNodes()->FESpace()->GetNURBSext() == mesh.NURBSExt(),
@@ -272,7 +298,7 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
                                        activeBdrElem);
    }
 
-   if (mesh.GetNodes()) // curved mesh
+   if (mesh.GetNodes() && !mesh.HasNURBSCore()) // curved mesh
    {
       if (!NURBSext)
       {
@@ -490,6 +516,10 @@ int ParMesh::BuildLocalBoundary(const Mesh& mesh, const int* partitioning,
          if (partitioning[el1] == MyRank)
          {
             nbdry++;
+            if (mesh.IsNURBS())
+            {
+               activeBdrElem[i] = true;
+            }
          }
       }
 
@@ -4678,13 +4708,7 @@ void ParMesh::UniformRefinement3D()
    UpdateNodes();
 }
 
-void ParMesh::NURBSUniformRefinement(int rf, real_t tol)
-{
-   if (MyRank == 0)
-   {
-      mfem::out << "\nParMesh::NURBSUniformRefinement : Not supported yet!\n";
-   }
-}
+// ParMesh::NURBSUniformRefinement(int, real_t): see pmesh_nurbs_core.cpp
 
 void ParMesh::NURBSUniformRefinement(const Array<int> &rf, real_t tol)
 {

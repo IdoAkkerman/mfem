@@ -1171,7 +1171,8 @@ int main(int argc, char *argv[])
 
    MFEM_VERIFY(std::abs(normal.Norml2() - 1.0) < 1.0e-14, "");
 
-   Mesh mesh(mesh_file, 0, 0);
+   // the old NURBS core: ReflectNURBSMesh uses the old NURBS API
+   Mesh mesh(mesh_file, 0, 0, true, NURBSCoreType::Old);
 
    Mesh *reflected{nullptr};
 

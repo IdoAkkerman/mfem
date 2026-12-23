@@ -173,3 +173,41 @@ Each milestone is committed, tested and reported before the next.
   `GetCurlExtension` are single-patch only).
 - NURBS submesh cross-point modification: left to the application (proposal); a submesh does
   not follow refinement (design: it is a snapshot).
+
+## 8. As built: milestone 4 (deviations from sections 4 and 5)
+
+- `Mesh::IsNURBS()` and `FiniteElementSpace::IsNURBS()` keep meaning "old core" (about 90
+  call sites use them to reach the old extension). New: `Mesh::HasNURBSCore()`,
+  `GetNURBSCore()`, `IsAnyNURBS()` (either core); `FiniteElementSpace::GetNURBSCore()`.
+- The reader flag is the enum `NURBSCoreType { New, Old }`, a trailing argument of the
+  file/stream constructors, `LoadFromFile` and `Load`.
+- File format: the writer writes v1.1 (patch format: topology, edges with signed knot
+  classes, per patch knot vectors and homogeneous control points). A mesh with inserted
+  breakpoints is written as v1.2: v1.1 followed by the optional section
+  `inserted_breakpoints` (number of knot classes, then per class the number of inserted
+  breakpoints and their values in the class direction). The reader skips only `#` comment
+  lines and reads the sections in a fixed order (checked in `NURBSExtension(istream&)`), so
+  an unknown section would fail on v1.0/v1.1; hence the new version number. v1.2 is read by
+  both cores; the old core ignores the flags. No data in comments.
+
+### Parallel (whole patches per rank)
+
+- `ParMesh(comm, mesh)` on a new-core mesh partitions the **patch topology**
+  (`Mesh::GenerateNURBSCorePartitioning`, METIS on the patch graph); a given partitioning is
+  accepted if it keeps every patch on one rank. Otherwise (more ranks than patches, or a
+  partitioning that splits patches) the parallel mesh is built on the **old core** from a
+  copy of the serial mesh written and read back (`Mesh::NewOldNURBSCoreCopy`), so every run
+  that worked before still works.
+- The core (patch topology, breakpoints, geometry spec) is global and replicated on every
+  rank, as the old `ParNURBSExtension` keeps global tables. The ParMesh stores local
+  element/boundary element -> core element maps and the rank of every patch.
+- Spaces are a restricted view of the global `SpaceExtension`: the local DOFs are the global
+  DOFs of the local elements, in increasing global order (consistent across ranks). The
+  group of a DOF is the set of ranks of the patches of its elements; the true DOFs and the
+  communicator are built from these groups (same scheme as the old core's
+  `ConstructTrueNURBSDofs`, with its own `GroupTopology`).
+- Refinement: the global core is refined on every rank; the local topology and the shared
+  entities come from a `ParMesh` of the refined global topology with the patch partitioning;
+  the spaces transfer patch by patch (each rank owns whole patches, so the transfer is local).
+- Memory: replicating the global core costs O(global elements) integers per rank (as the old
+  core). A distributed core is the natural next step (milestone 6 territory).

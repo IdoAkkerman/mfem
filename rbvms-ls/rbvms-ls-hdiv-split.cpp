@@ -314,7 +314,8 @@ int main(int argc, char *argv[])
                "Unknown Schur complement scaling " << Schur_Scaling);
 
    // Read the mesh from the given mesh file.
-   Mesh mesh(mesh_file, 1, 1);
+   // the old NURBS core: this code uses the old NURBS API
+   Mesh mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh.Dimension();
    MFEM_VERIFY(mesh.NURBSExt() && mesh.NURBSExt()->GetNP() == 1,
                "rbvms-ls-hdiv-split needs a single-patch NURBS mesh: NURBS"

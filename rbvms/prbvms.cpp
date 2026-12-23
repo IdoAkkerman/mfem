@@ -132,7 +132,8 @@ int main(int argc, char *argv[])
    if (Mpi::Root()) {  args.PrintOptions(std::cout);}
 
    // 3. Read the mesh from the given mesh file.
-   Mesh mesh(mesh_file, 1, 1);
+   // the old NURBS core: this code uses the old NURBS API
+   Mesh mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh.Dimension();
 
    // Refine mesh

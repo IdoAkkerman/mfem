@@ -234,7 +234,7 @@ int main(int argc, char *argv[])
    {
       mesh.UniformRefinement();
    }
-   if (mesh.IsNURBS())
+   if (mesh.IsAnyNURBS())
    {
       mesh.SetCurvature(max(order, 1));
    }

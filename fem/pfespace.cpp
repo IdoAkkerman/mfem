@@ -16,6 +16,7 @@
 #include "pfespace.hpp"
 #include "prestriction.hpp"
 #include "transfer.hpp"
+#include "nurbs/space_ext.hpp"
 
 #include "../general/forall.hpp"
 #include "../general/sort_pairs.hpp"
@@ -75,6 +76,14 @@ ParFiniteElementSpace::ParFiniteElementSpace(
 
 ParFiniteElementSpace::ParFiniteElementSpace(
    ParMesh *pm, NURBSExtension *ext, const FiniteElementCollection *f,
+   int dim, int ordering)
+   : FiniteElementSpace(pm, ext, f, dim, ordering)
+{
+   ParInit(pm);
+}
+
+ParFiniteElementSpace::ParFiniteElementSpace(
+   ParMesh *pm, nurbs::SpaceExtension *ext, const FiniteElementCollection *f,
    int dim, int ordering)
    : FiniteElementSpace(pm, ext, f, dim, ordering)
 {
@@ -147,7 +156,7 @@ void ParFiniteElementSpace::ParInit(ParMesh *pm)
    Construct(); // parallel version of Construct().
 
    // Apply the ldof_signs to the elem_dof Table
-   if (Conforming() && !NURBSext)
+   if (Conforming() && !NURBSext && !nurbs_sext)
    {
       ApplyLDofSigns(*elem_dof);
    }
@@ -203,6 +212,11 @@ void ParFiniteElementSpace::Construct()
    if (NURBSext)
    {
       ConstructTrueNURBSDofs();
+      GenerateGlobalOffsets();
+   }
+   else if (nurbs_sext)
+   {
+      ConstructTrueNURBSCoreDofs();
       GenerateGlobalOffsets();
    }
    else if (Conforming())
@@ -2658,6 +2672,51 @@ void ParFiniteElementSpace::ConstructTrueNURBSDofs()
       delete velem_dof[i];
    }
 
+   FinishTrueNURBSDofs(scalar_ldof_group, groups);
+}
+
+void ParFiniteElementSpace::ConstructTrueNURBSCoreDofs()
+{
+   // The DOFs of the local elements, numbered as the global DOFs of the
+   // space extension (FiniteElementSpace::UpdateNURBSCore). The group of a
+   // DOF: the ranks of the patches of the elements it is supported on.
+   const nurbs::MeshExtension &mext = nurbs_sext->GetMeshExtension();
+   const Array<int> &patch_rank = pmesh->GetNURBSCorePatchRanks();
+   const Array<int> &ldof_gdof = GetNURBSCoreGlobalDofs();
+   MFEM_VERIFY(patch_rank.Size() == mext.NumPatches() &&
+               ldof_gdof.Size() == ndofs, "invalid NURBS core maps");
+
+   IntegerSet         group;
+   ListOfIntegerSets  groups;
+   // the first group is the local one
+   group.Recreate(1, &MyRank);
+   groups.Insert(group);
+
+   Table dof_rank;
+   Transpose(nurbs_sext->GetElementDofTable(), dof_rank); // dof -> element
+   for (int i = 0; i < dof_rank.Size_of_connections(); i++)
+   {
+      int ijk[3];
+      dof_rank.GetJ()[i] =
+         patch_rank[mext.GetElementPatch(dof_rank.GetJ()[i], ijk)];
+   }
+
+   Array<int> scalar_ldof_group(ndofs);
+   for (int l = 0; l < ndofs; l++)
+   {
+      const int g = ldof_gdof[l];
+      group.Recreate(dof_rank.RowSize(g), dof_rank.GetRow(g));
+      MFEM_ASSERT(group.Size() > 0, "internal error");
+      scalar_ldof_group[l] = groups.Insert(group);
+   }
+
+   FinishTrueNURBSDofs(scalar_ldof_group, groups);
+}
+
+void ParFiniteElementSpace::FinishTrueNURBSDofs(
+   const Array<int> &scalar_ldof_group, ListOfIntegerSets &groups)
+{
+   const int n = GetVSize();
    if (vdim == 1)
    {
       ldof_group = scalar_ldof_group;
@@ -5709,6 +5768,16 @@ void ParFiniteElementSpace::Update(bool want_transform)
    if (NURBSext)
    {
       UpdateNURBS();
+      return;
+   }
+
+   if (nurbs_sext)
+   {
+      // New NURBS core: the serial update builds the restricted view and the
+      // transfer (whole patches per rank: local, exact)
+      Destroy();
+      FiniteElementSpace::Update(want_transform);
+      Construct();
       return;
    }
 

@@ -189,6 +189,22 @@ protected:
 
    void RefineNURBSWithKVFactors(int rf, const std::string &kvf) override;
 
+   /** @name New NURBS core (whole patches per rank)
+       The core (patch topology, breakpoints, geometry spec) is the global
+       one, on every rank; the local elements and boundary elements map to
+       those of the core (nurbs_el_map, nurbs_bel_map). */
+   ///@{
+   /** The global boundary element @a be of @a gmesh belongs to the rank of
+       the returned element (the rule of BuildLocalBoundary()). */
+   static int NURBSCoreBdrOwner(const Mesh &gmesh, int be);
+   /** Set the element maps and patch ranks for the element partitioning
+       @a part of the global mesh @a gmesh (topology of the core). */
+   void SetNURBSCoreMaps(const Mesh &gmesh, const int *part);
+   /// Install the core of the serial new-core NURBS mesh @a mesh.
+   void SetupNURBSCore(const Mesh &mesh, const int *part);
+   void NURBSCoreUniformRefinement(int rf) override;
+   ///@}
+
    /// This function is not public anymore. Use GeneralRefinement instead.
    void LocalRefinement(const Array<int> &marked_el, int type = 3) override;
 

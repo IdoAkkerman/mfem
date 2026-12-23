@@ -19,6 +19,7 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <vector>
@@ -483,3 +484,252 @@ TEST_CASE("NURBSNew writer and reader", "[NURBSNew]")
       REQUIRE(copy.GetAttribute(e) == mesh.GetAttribute(e));
    }
 }
+
+TEST_CASE("NURBSNew writer: v1.1, v1.2 with inserted breakpoints",
+          "[NURBSNew]")
+{
+   const char *fname = GENERATE("../../data/square-disc-nurbs.mesh",
+                                "../../data/pipe-nurbs.mesh",
+                                "../../data/segment-nurbs.mesh",
+                                "../../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh");
+   INFO("mesh: " << fname);
+   Mesh mesh(fname, 1, 1);
+   {
+      // as read: all breakpoints coarse, written as v1.1
+      REQUIRE(!mesh.GetNURBSCore()->HasInsertedBreakpoints());
+      std::stringstream ss;
+      mesh.Print(ss);
+      std::string header;
+      std::getline(ss, header);
+      REQUIRE(header == "MFEM NURBS mesh v1.1");
+   }
+   mesh.UniformRefinement();
+   const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
+   REQUIRE(mext.HasInsertedBreakpoints());
+   std::stringstream ss;
+   ss.precision(17);
+   mesh.Print(ss);
+   const std::string text = ss.str();
+   REQUIRE(text.rfind("MFEM NURBS mesh v1.2\n", 0) == 0);
+   REQUIRE(text.find("\ninserted_breakpoints\n") != std::string::npos);
+
+   // new core: the same breakpoints and flags
+   std::istringstream in1(text);
+   Mesh copy(in1, 1, 1);
+   REQUIRE(copy.HasNURBSCore());
+   const nurbs::MeshExtension &cext = *copy.GetNURBSCore();
+   REQUIRE(cext.NumClasses() == mext.NumClasses());
+   for (int c = 0; c < mext.NumClasses(); c++)
+   {
+      const nurbs::Breakpoints &a = mext.GetBreakpoints(c);
+      const nurbs::Breakpoints &b = cext.GetBreakpoints(c);
+      REQUIRE(a.NumValues() == b.NumValues());
+      for (int i = 0; i < a.NumValues(); i++)
+      {
+         REQUIRE(b.values(i) == MFEM_Approx(a.values(i)));
+         REQUIRE(b.inserted[i] == a.inserted[i]);
+      }
+   }
+   Diff d = Compare(mesh, nullptr, copy, nullptr);
+   REQUIRE(d.x < 1e-12);
+   REQUIRE(d.J < 1e-11);
+
+   // old core: reads v1.2, the flags are dropped
+   std::istringstream in2(text);
+   Mesh old(in2, 1, 1, true, NURBSCoreType::Old);
+   REQUIRE(old.IsNURBS());
+   REQUIRE(old.GetNE() == mesh.GetNE());
+   d = Compare(mesh, nullptr, old, nullptr);
+   REQUIRE(d.x < 1e-12);
+   REQUIRE(d.J < 1e-11);
+}
+
+TEST_CASE("NURBSNew old-core copy", "[NURBSNew]")
+{
+   // Used by ParMesh when a partitioning splits patches: the same elements
+   // in the same order, the same geometry.
+   const char *fname = GENERATE("../../data/square-disc-nurbs.mesh",
+                                "../../data/pipe-nurbs.mesh",
+                                "../../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh");
+   INFO("mesh: " << fname);
+   Mesh mesh(fname, 1, 1);
+   mesh.UniformRefinement();
+   std::unique_ptr<Mesh> old(mesh.NewOldNURBSCoreCopy());
+   REQUIRE(old->IsNURBS());
+   REQUIRE(!old->HasNURBSCore());
+   REQUIRE(old->GetNE() == mesh.GetNE());
+   REQUIRE(old->GetNBE() == mesh.GetNBE());
+   const Diff d = Compare(mesh, nullptr, *old, nullptr);
+   REQUIRE(d.x < 1e-12);
+   REQUIRE(d.J < 1e-11);
+   for (int be = 0; be < mesh.GetNBE(); be++)
+   {
+      REQUIRE(old->GetBdrAttribute(be) == mesh.GetBdrAttribute(be));
+   }
+}
+
+#ifdef MFEM_USE_MPI
+
+namespace
+{
+
+// The ex1 problem in parallel.
+void SolveEx1(ParFiniteElementSpace &fes, ParGridFunction &x)
+{
+   ParMesh &mesh = *fes.GetParMesh();
+   Array<int> ess_tdof_list;
+   if (mesh.bdr_attributes.Size())
+   {
+      Array<int> ess_bdr(mesh.bdr_attributes.Max());
+      ess_bdr = 1;
+      fes.GetEssentialTrueDofs(ess_bdr, ess_tdof_list);
+   }
+   ConstantCoefficient one(1.0);
+   ParLinearForm b(&fes);
+   b.AddDomainIntegrator(new DomainLFIntegrator(one));
+   b.Assemble();
+   ParBilinearForm a(&fes);
+   a.AddDomainIntegrator(new DiffusionIntegrator(one));
+   a.Assemble();
+   x = 0.0;
+   OperatorPtr A;
+   Vector B, X;
+   a.FormLinearSystem(ess_tdof_list, x, b, A, X, B);
+   HypreSmoother M(*A.As<HypreParMatrix>(), HypreSmoother::Jacobi);
+   CGSolver cg(fes.GetComm());
+   cg.SetRelTol(1e-14);
+   cg.SetAbsTol(0.0);
+   cg.SetMaxIter(20000);
+   cg.SetPrintLevel(-1);
+   cg.SetOperator(*A);
+   cg.SetPreconditioner(M);
+   cg.Mult(B, X);
+   a.RecoverFEMSolution(X, b, x);
+}
+
+// Max difference between the parallel and the serial solution (values and
+// gradients at quadrature points) and geometry; local element e of pmesh is
+// element emap[e] of smesh. Reduced over the ranks.
+Diff CompareParSer(ParMesh &pmesh, const GridFunction &up, Mesh &smesh,
+                   const GridFunction &us, const Array<int> &emap)
+{
+   Diff d;
+   REQUIRE(emap.Size() == pmesh.GetNE());
+   const IntegrationRule &ir =
+      IntRules.Get(smesh.GetElementBaseGeometry(0), 5);
+   IsoparametricTransformation T1, T2;
+   Vector x1, x2, g1, g2;
+   for (int e = 0; e < pmesh.GetNE(); e++)
+   {
+      pmesh.GetElementTransformation(e, &T1);
+      smesh.GetElementTransformation(emap[e], &T2);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         T1.SetIntPoint(&ip);
+         T2.SetIntPoint(&ip);
+         T1.Transform(ip, x1);
+         T2.Transform(ip, x2);
+         x1 -= x2;
+         d.x = std::max(d.x, x1.Normlinf());
+         const real_t v1 = up.GetValue(T1, ip), v2 = us.GetValue(T2, ip);
+         d.u = std::max(d.u, std::abs(v1 - v2));
+         d.umax = std::max(d.umax, std::abs(v2));
+         up.GetGradient(T1, g1);
+         us.GetGradient(T2, g2);
+         g1 -= g2;
+         d.du = std::max(d.du, g1.Normlinf());
+      }
+   }
+   real_t loc[4] = {d.x, d.u, d.du, d.umax}, glob[4];
+   MPI_Allreduce(loc, glob, 4, MPITypeMap<real_t>::mpi_type, MPI_MAX,
+                 pmesh.GetComm());
+   d.x = glob[0]; d.u = glob[1]; d.du = glob[2]; d.umax = glob[3];
+   return d;
+}
+
+} // namespace
+
+TEST_CASE("NURBSNew H1 parallel ex1 equals serial", "[NURBSNew][Parallel]")
+{
+   int nranks, rank;
+   MPI_Comm_size(MPI_COMM_WORLD, &nranks);
+   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+   const char *fname = GENERATE("../../data/square-disc-nurbs.mesh",
+                                "../../data/pipe-nurbs.mesh",
+                                "../../data/square-disc-nurbs-patch.mesh",
+                                "../../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh",
+                                "../../data/segment-nurbs.mesh");
+   const int order = GENERATE(-1, 3);
+   INFO("mesh: " << fname << ", order " << order << ", ranks " << nranks);
+   Mesh smesh(fname, 1, 1);
+   REQUIRE(smesh.HasNURBSCore());
+   if (smesh.Dimension() < 3) { smesh.UniformRefinement(); }
+
+   std::unique_ptr<int[]> part(
+      smesh.GenerateNURBSCorePartitioning(nranks));
+   if (!part)
+   {
+      // fewer patches than ranks: an element partitioning; the parallel mesh
+      // uses the old core unless it happens to keep the patches whole
+      part.reset(smesh.GeneratePartitioning(nranks));
+   }
+   const bool whole_patches = smesh.NURBSCorePartitioningIsPatchwise(part.get());
+   ParMesh pmesh(MPI_COMM_WORLD, smesh, part.get());
+   REQUIRE(pmesh.HasNURBSCore() == whole_patches);
+   REQUIRE(pmesh.IsNURBS() == !whole_patches);
+
+   // ex1p refines the parallel mesh (new core only; the old ParMesh does not
+   // refine NURBS meshes)
+   if (whole_patches)
+   {
+      pmesh.UniformRefinement();
+      smesh.UniformRefinement();
+   }
+
+   std::unique_ptr<FiniteElementCollection> sfec, pfec;
+   if (order > 0)
+   {
+      sfec.reset(smesh.NewNaturalFECollection(order));
+      pfec.reset(pmesh.NewNaturalFECollection(order));
+   }
+   else
+   {
+      sfec.reset(new NURBSFECollection);
+      pfec.reset(new NURBSFECollection);
+   }
+   if (!whole_patches && order > 0)
+   {
+      // the old core's degree-p space is the max-smooth B-spline space,
+      // the new one is geometry respecting: not the same space
+      return;
+   }
+   FiniteElementSpace sfes(&smesh, sfec.get());
+   ParFiniteElementSpace pfes(&pmesh, pfec.get());
+   REQUIRE(pfes.GlobalTrueVSize() == sfes.GetTrueVSize());
+
+   GridFunction us(&sfes);
+   ParGridFunction up(&pfes);
+   SolveEx1(sfes, us);
+   SolveEx1(pfes, up);
+
+   Array<int> emap;
+   if (whole_patches)
+   {
+      pmesh.GetNURBSCoreElementMap().Copy(emap);
+   }
+   else
+   {
+      for (int e = 0; e < smesh.GetNE(); e++)
+      {
+         if (part[e] == rank) { emap.Append(e); }
+      }
+   }
+   const Diff d = CompareParSer(pmesh, up, smesh, us, emap);
+   REQUIRE(d.x < 1e-12);
+   REQUIRE(d.umax > 0.0);
+   REQUIRE(d.u < 1e-9*d.umax);
+   REQUIRE(d.du < 1e-8*std::max(real_t(1), d.umax));
+}
+
+#endif // MFEM_USE_MPI

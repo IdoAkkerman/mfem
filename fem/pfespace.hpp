@@ -181,6 +181,12 @@ private:
    /// Construct ldof_group and ldof_ltdof.
    void ConstructTrueDofs();
    void ConstructTrueNURBSDofs();
+   /// ldof_group and ldof_ltdof for a space on the new NURBS core.
+   void ConstructTrueNURBSCoreDofs();
+   /** Common part of the NURBS cores: ldof_group, gtopo, gcomm and
+       ldof_ltdof from the groups of the scalar DOFs. */
+   void FinishTrueNURBSDofs(const Array<int> &scalar_ldof_group,
+                            ListOfIntegerSets &groups);
 
    void ApplyLDofSigns(Array<int> &dofs) const;
    void ApplyLDofSigns(Table &el_dof) const;
@@ -351,6 +357,12 @@ public:
        the standard constructor with the same arguments minus the
        NURBSExtension, @a ext. */
    ParFiniteElementSpace(ParMesh *pm, NURBSExtension *ext,
+                         const FiniteElementCollection *f,
+                         int dim = 1, int ordering = Ordering::byNODES);
+
+   /** @brief A NURBS space on the new core of @a pm with the given space
+       extension (global, on every rank), which is owned by the space. */
+   ParFiniteElementSpace(ParMesh *pm, nurbs::SpaceExtension *ext,
                          const FiniteElementCollection *f,
                          int dim = 1, int ordering = Ordering::byNODES);
 

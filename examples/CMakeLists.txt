@@ -177,6 +177,24 @@ if (MFEM_ENABLE_TESTING)
     COMMAND ex1 -no-vis -m ../data/square-disc-nurbs.mesh -o 3)
   add_test(NAME ex1_nurbs_3d_ser
     COMMAND ex1 -no-vis -m ../data/pipe-nurbs.mesh -o 2)
+  if (MFEM_USE_MPI)
+    # whole NURBS patches per rank
+    add_test(NAME ex1p_nurbs_iso_np=${MFEM_MPI_NP}
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:ex1p> -no-vis -m ../data/square-disc-nurbs.mesh -o -1
+      ${MPIEXEC_POSTFLAGS})
+    add_test(NAME ex1p_nurbs_o3_np=${MFEM_MPI_NP}
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:ex1p> -no-vis -m ../data/square-disc-nurbs.mesh -o 3
+      ${MPIEXEC_POSTFLAGS})
+    add_test(NAME ex1p_nurbs_3d_np=${MFEM_MPI_NP}
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:ex1p> -no-vis -m ../data/pipe-nurbs.mesh -o 2
+      ${MPIEXEC_POSTFLAGS})
+  endif()
   # Additional runs: adaptive time stepping in ex50 and ex51.
   foreach(TEST_NAME ex50 ex51)
     add_test(NAME ${TEST_NAME}_adt_ser

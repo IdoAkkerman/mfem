@@ -54,7 +54,10 @@
 //               Specifically, we discretize using a FE space of the specified
 //               order, or if order < 1 using an isoparametric/isogeometric
 //               space (i.e. quadratic for quadratic curvilinear mesh, NURBS for
-//               NURBS mesh, etc.)
+//               NURBS mesh, etc.) On a NURBS mesh the order is the B-spline
+//               degree of a NURBS space with the continuity of the geometry
+//               where possible (before, -o on a NURBS mesh gave Lagrange
+//               elements on the NURBS geometry).
 //
 //               The example highlights the use of mesh refinement, finite
 //               element grid functions, as well as linear and bilinear forms
@@ -169,7 +172,9 @@ int main(int argc, char *argv[])
    }
 
    // 7. Define a parallel finite element space on the parallel mesh. Here we
-   //    use continuous Lagrange finite elements of the specified order.
+   //    use the natural continuous finite elements of the mesh of the
+   //    specified order: Lagrange elements, or NURBS of that degree on a
+   //    NURBS mesh.
    //    - If order < 1, we instead use an isoparametric/isogeometric space.
    //    - If the mesh is simplicial and partial assembly is requested,
    //      we use the positive basis, which supports device execution.
@@ -178,7 +183,7 @@ int main(int argc, char *argv[])
                      BasisType::Positive : BasisType::GaussLobatto;
    if (order > 0)
    {
-      fec = new H1_FECollection(order, dim, basis_type);
+      fec = pmesh.NewNaturalFECollection(order, basis_type);
    }
    else if (pmesh.GetNodes())
    {
