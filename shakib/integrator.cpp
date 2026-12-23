@@ -106,11 +106,42 @@ bool Constraints::Apply(int i, double Y[4], double S[4][4]) const
          for (int l = 0; l < n; l++) { Jd[k][l] = dq[qk[k]][dep[l]]; }
       }
       if (!shk_solve(n, Jd, r, dx)) { return false; }
+      // step halving: keep the state admissible (rho, T > 0 and finite) and
+      // do not increase the scaled residual
+      double r0 = 0.0;
+      // velocity scale: sqrt(p/rho) (or |u| + 1e-300 for the incompressible EOS)
+      const double vsc = (P.eos == SHK_EOS_INC) ?
+                         fabs(q[1]) + fabs(q[2]) + fabs(b.g[1]) + fabs(b.g[2]) + 1e-300
+                         : sqrt(fabs(q[4]/q[0])) + 1e-300;
+      for (int k = 0; k < n; k++)
+      {
+         const double sc = (qk[k] == 1 || qk[k] == 2) ? vsc
+                           : fabs(b.g[qk[k]]) + fabs(q[qk[k]]) + 1e-300;
+         r0 += r[k]*r[k]/(sc*sc);
+      }
+      double Ys[4] = { Y[0], Y[1], Y[2], Y[3] }, lam = 1.0;
+      for (int ls = 0; ls < 30; ls++, lam *= 0.5)
+      {
+         for (int l = 0; l < n; l++) { Y[dep[l]] = Ys[dep[l]] - lam*dx[l]; }
+         double qt[5], dqt[5][4];
+         prim5(P, Y, qt, dqt);
+         bool adm = qt[0] > 0.0 && qt[3] > 0.0 && std::isfinite(qt[4])
+                    && (P.eos == SHK_EOS_INC || qt[4] > 0.0);
+         if (!adm) { continue; }
+         double r1 = 0.0;
+         for (int k = 0; k < n; k++)
+         {
+            const double rk = qt[qk[k]] - b.g[qk[k]];
+            const double sc = (qk[k] == 1 || qk[k] == 2) ? vsc
+                              : fabs(b.g[qk[k]]) + fabs(q[qk[k]]) + 1e-300;
+            r1 += rk*rk/(sc*sc);
+         }
+         if (r1 <= r0 || r0 < 1e-28) { break; }
+      }
       double nx = 0.0, ny = 0.0;
       for (int l = 0; l < n; l++)
       {
-         Y[dep[l]] -= dx[l];
-         nx += dx[l]*dx[l];
+         nx += lam*lam*dx[l]*dx[l];
          ny += Y[dep[l]]*Y[dep[l]];
       }
       if (!std::isfinite(nx)) { return false; }
@@ -211,9 +242,15 @@ void IntegratorBase::ScatterVec(DenseMatrix &Re, const Array<Vector *> &elvec)
    {
       if (!hasS[a]) { continue; }
       const double *S = &Sn[16*a];
+      // free rows: S^T R; dependent rows (zero column of S) keep their own
+      // residual: they are essential in the solve, and their value is the
+      // boundary reaction used for the consistent fluxes ([S] 5.3)
       double r[4];
       for (int d = 0; d < 4; d++)
       {
+         bool dep = true;
+         for (int c = 0; c < 4; c++) { if (S[4*c + d] != 0.0) { dep = false; } }
+         if (dep) { r[d] = Re(a, d); continue; }
          r[d] = 0.0;
          for (int c = 0; c < 4; c++) { r[d] += S[4*c + d]*Re(a, c); }
       }

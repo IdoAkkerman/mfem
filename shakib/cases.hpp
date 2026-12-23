@@ -192,6 +192,44 @@ inline Case make_case(const std::string &name)
       c.tfinal = lam;
       c.p_inf = 1.0/g;
    }
+   else if (name == "S5" || name == "H4")
+   {
+      // Flat plate (Carter), M = 3, Re = 1000, [S] 4.3.1, 5.2, 5.3.2; [H] 5.4.
+      // Base mesh 14 x 8 (h = 0.1); -rs k gives 14*2^k x 8*2^k.
+      // attributes: 1 plate (x > 0), 5 symmetry (x < 0), 2 outflow,
+      // 3 top, 4 inflow
+      const double R = (c.gamma - 1.0)*c.cv;
+      c.mu_law = SHK_MU_SUTHERLAND; c.mu0 = 0.0906; c.suth_S = 0.0001406;
+      const double Tinf = 2.769e-4, Tw = 7.754e-4, pinf = R*Tinf;
+      c.mesh = [ = ]()
+      {
+         Mesh *m = cartesian(14, 8, -0.2, 1.2, 0.0, 0.8);
+         for (int be = 0; be < m->GetNBE(); be++)
+         {
+            if (m->GetBdrAttribute(be) != 1) { continue; }
+            Array<int> v;
+            m->GetBdrElementVertices(be, v);
+            double xc = 0.5*(m->GetVertex(v[0])[0] + m->GetVertex(v[1])[0]);
+            if (xc < 0.0) { m->SetBdrAttribute(be, 5); }
+         }
+         m->SetAttributes();
+         return m;
+      };
+      PrimFun inf = const_state(R, 1.0, 1.0, 0.0, pinf);
+      c.ic = inf;
+      BCSpec in; in.attr = 4; in.prio = 3; in.g = inf;
+      in.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+      BCSpec top = in; top.attr = 3;
+      BCSpec plate; plate.attr = 1; plate.prio = 2; plate.wall = true;
+      plate.mask = BC_U1 | BC_U2 | BC_T;
+      plate.g = [ = ](const Vector &, double, double q[5])
+      { q[0] = 1.0; q[1] = 0.0; q[2] = 0.0; q[3] = Tw; q[4] = R*Tw; };
+      BCSpec sym; sym.attr = 5; sym.prio = 1; sym.mask = BC_U2; sym.g = inf;
+      sym.nat.no_shear = 1; sym.nat.no_heat = 1;
+      BCSpec out; out.attr = 2;
+      c.bcs = { in, top, plate, sym, out };
+      c.rho_inf = 1.0; c.u_inf = 1.0; c.p_inf = pinf;
+   }
    else
    {
       MFEM_ABORT("unknown case " << name);

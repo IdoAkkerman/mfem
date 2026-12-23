@@ -168,7 +168,7 @@ int main(int argc, char *argv[])
    int dc_zeroth = 1, ls = 1, tau_time = -1, qorder = 3;
    int nl_passes = 1, newton_maxit = 10, lin_maxit = 500, kdim = 100;
    int prec_type = 0, ilu_fill = 1, vis_every = 0, print_every = 1;
-   int newton_pl = -1, lin_pl = -1;
+   int newton_pl = -1, lin_pl = -1, out_noheat = 0, out_novisc = 0;
    double dt = 1.0, cfl = 0.0, tfinal = -1.0, steady_tol = 1e-8;
    double newton_rtol = 1e-6, newton_atol = 1e-14, lin_rtol = 1e-4;
    double dc_scale = 1.0, tau_reg = 1e-12, cfl0 = -1.0, cfl_growth = 1.2;
@@ -209,6 +209,10 @@ int main(int argc, char *argv[])
    args.AddOption(&prefix, "-o", "--output", "Output prefix (default: case_vars).");
    args.AddOption(&vis_every, "-vs", "--vis-steps", "ParaView output every n steps (0: end only, <0 never).");
    args.AddOption(&print_every, "-pe", "--print-every", "Print every n steps.");
+   args.AddOption(&out_noheat, "-onh", "--outflow-no-heat",
+                  "Outflow (attribute 2): zero normal heat flux ([H] U-set flat plate).");
+   args.AddOption(&out_novisc, "-onv", "--outflow-no-visc",
+                  "Outflow (attribute 2): drop viscous and heat terms ([S] Fig. 5.2.1).");
    args.AddOption(&newton_pl, "-npl", "--newton-print", "Newton print level.");
    args.AddOption(&lin_pl, "-lpl", "--linear-print", "GMRES print level.");
    args.Parse();
@@ -322,7 +326,14 @@ int main(int argc, char *argv[])
                          g1(fes_v.DofToVDof(i, 1)), g2(i)
                        };
          double S[4][4];
-         MFEM_VERIFY(cons.Apply(i, Y, S), "constraint failed at node " << i);
+         double Y0[4] = { Y[0], Y[1], Y[2], Y[3] };
+         MFEM_VERIFY(cons.Apply(i, Y, S), "constraint failed at node " << i
+                     << " x " << node_x(i)[0] << " " << node_x(i)[1]
+                     << " mask " << cons.Get(i).mask << " Y " << Y0[0] << " "
+                     << Y0[1] << " " << Y0[2] << " " << Y0[3] << " g "
+                     << cons.Get(i).g[0] << " " << cons.Get(i).g[1] << " "
+                     << cons.Get(i).g[2] << " " << cons.Get(i).g[3] << " "
+                     << cons.Get(i).g[4]);
          g0(i) = Y[0]; g1(fes_v.DofToVDof(i, 0)) = Y[1];
          g1(fes_v.DofToVDof(i, 1)) = Y[2]; g2(i) = Y[3];
       }
@@ -376,6 +387,8 @@ int main(int argc, char *argv[])
       {
          if (b.attr == a) { nat = b.nat; wall = b.wall; }
       }
+      if (a == 2 && out_noheat) { nat.no_heat = 1; }
+      if (a == 2 && out_novisc) { nat.no_visc = 1; }
       bfree->Data(a) = nat;
       bwall->Data(a) = nat;
       if (wall) { bmark_wall[a-1] = 2; } else { bmark_free[a-1] = 1; }
@@ -594,12 +607,79 @@ int main(int argc, char *argv[])
    }
    from_true();
    write_nodes(prefix + "_nodes.txt", t);
+
+   // Consistent wall fluxes ([S] 5.3, library item L4): nodal reaction of the
+   // released equations divided by the lumped boundary mass, with the wall
+   // boundary integrals left out (marker value 2).
+   bool have_wall = false;
+   Array<int> wmark(nattr);
+   wmark = 0;
+   for (const BCSpec &b : cs.bcs) { if (b.wall) { wmark[b.attr-1] = 1; have_wall = true; } }
+   if (have_wall)
+   {
+      BlockVector flux(toff);
+      Array<Array<int>*> fm({&wmark, &wmark, &wmark});
+      form.SetTimeAndStep(t, dt);
+      form.SetInitialSolution(x);
+      form.GetBoundaryFlux(zero, fm, flux);
+      ParGridFunction f0(&fes_s), f1(&fes_v), f2(&fes_s);
+      f0.SetFromTrueDofs(flux.GetBlock(0));
+      f1.SetFromTrueDofs(flux.GetBlock(1));
+      f2.SetFromTrueDofs(flux.GetBlock(2));
+      // wall nodes
+      Array<int> onwall(nd);
+      onwall = 0;
+      for (int be = 0; be < pmesh.GetNBE(); be++)
+      {
+         if (!wmark[pmesh.GetBdrAttribute(be)-1]) { continue; }
+         Array<int> bd;
+         fes_s.GetBdrElementDofs(be, bd);
+         for (int i : bd) { onwall[i] = 1; }
+      }
+      vector<double> buf;
+      for (int i = 0; i < nd; i++)
+      {
+         if (!onwall[i] || fes_s.GetLocalTDofNumber(i) < 0) { continue; }
+         double Y[4] = { g0(i), g1(fes_v.DofToVDof(i, 0)), g1(fes_v.DofToVDof(i, 1)), g2(i) };
+         ShkPrim<double> q;
+         shk_prim(&P, Y, q);
+         Vector xx = node_x(i);
+         double v[7] = { xx[0], xx[1], q.p, f0(i), f1(fes_v.DofToVDof(i, 0)),
+                         f1(fes_v.DofToVDof(i, 1)), f2(i)
+                       };
+         buf.insert(buf.end(), v, v + 7);
+      }
+      int n = (int) buf.size();
+      vector<int> cnt(Mpi::WorldSize()), disp(Mpi::WorldSize());
+      MPI_Gather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, MPI_COMM_WORLD);
+      vector<double> all;
+      if (myid == 0)
+      {
+         int tot = 0;
+         for (int r = 0; r < Mpi::WorldSize(); r++) { disp[r] = tot; tot += cnt[r]; }
+         all.resize(tot);
+      }
+      MPI_Gatherv(buf.data(), n, MPI_DOUBLE, all.data(), cnt.data(), disp.data(),
+                  MPI_DOUBLE, 0, MPI_COMM_WORLD);
+      if (myid == 0)
+      {
+         ofstream f(prefix + "_wall.txt");
+         f << "# x y p r_mass r_mom1 r_mom2 r_energy   (r = reaction/lumped mass;"
+           << " traction = -r_mom, heat flux q.n = -r_energy)\n";
+         f << "# rho_inf " << cs.rho_inf << " u_inf " << cs.u_inf << " p_inf "
+           << cs.p_inf << "\n" << setprecision(12);
+         for (size_t k = 0; k < all.size(); k += 7)
+         {
+            for (int j = 0; j < 7; j++) { f << all[k+j] << (j < 6 ? " " : "\n"); }
+         }
+      }
+   }
    if (vis_every >= 0) { vis(step, t); }
 
    // Error against the exact solution (rho), normalized by the perturbation
    if (cs.exact)
    {
-      double e2 = 0.0, n2 = 0.0;
+      double e2 = 0.0, n2 = 0.0, ea2 = 0.0, na2 = 0.0;
       for (int e = 0; e < pmesh.GetNE(); e++)
       {
          const FiniteElement *fe = fes_s.GetFE(e);
@@ -630,14 +710,31 @@ int main(int argc, char *argv[])
             const double w = ip.weight*T->Weight();
             e2 += w*(q.rho - qe[0])*(q.rho - qe[0]);
             n2 += w*(qe[0] - q0[0])*(qe[0] - q0[0]);
+            // [S] Fig. 4.3.9 measure: |V^h - V|_A0 / |V|_A0, with
+            // e.A0 e ~ (V^h - V).(U^h - U) and A0 V = d/de U(V + e V)
+            ShkPrim<double> qx;
+            qx.rho = qe[0]; qx.u[0] = qe[1]; qx.u[1] = qe[2]; qx.T = qe[3]; qx.p = qe[4];
+            double Vh[4], Vx[4], Uh[4], Ux[4];
+            shk_V(&P, q, Vh); shk_V(&P, qx, Vx); shk_U(&P, q, Uh); shk_U(&P, qx, Ux);
+            shk_dual<double> Vd[4], Ud[4];
+            for (int c = 0; c < 4; c++) { Vd[c] = shk_mk<double>(Vx[c], Vx[c]); }
+            ShkPrim<shk_dual<double>> qd;
+            shk_prim_from_V(&P, Vd, qd);
+            shk_U(&P, qd, Ud);
+            for (int c = 0; c < 4; c++)
+            {
+               ea2 += w*(Vh[c] - Vx[c])*(Uh[c] - Ux[c]);
+               na2 += w*Vx[c]*Ud[c].d;
+            }
          }
       }
-      double loc[2] = { e2, n2 }, glob[2];
-      MPI_Allreduce(loc, glob, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      double loc[4] = { e2, n2, ea2, na2 }, glob[4];
+      MPI_Allreduce(loc, glob, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
       if (myid == 0)
       {
          cout << "normalized L2 error of rho: " << setprecision(8)
               << sqrt(glob[0]/glob[1]) << endl;
+         cout << "relative A0~-norm error of V: " << sqrt(fabs(glob[2])/glob[3]) << endl;
       }
    }
    return 0;
