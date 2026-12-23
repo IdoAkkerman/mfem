@@ -480,6 +480,9 @@ const
 void GridFunction::GetVectorValue(int i, const IntegrationPoint &ip,
                                   Vector &val) const
 {
+   // VectorDim() calls fes->GetFE(0), which for NURBS spaces reloads the
+   // shared finite element with the data of element 0: call it first.
+   const int vec_dim = VectorDim();
    const FiniteElement *FElem = fes->GetFE(i);
    int dof = FElem->GetDof();
    Array<int> vdofs;
@@ -510,7 +513,7 @@ void GridFunction::GetVectorValue(int i, const IntegrationPoint &ip,
    }
    else
    {
-      int vdim = VectorDim();
+      int vdim = vec_dim;
       DenseMatrix vshape(dof, vdim);
       ElementTransformation *Tr = fes->GetElementTransformation(i);
       Tr->SetIntPoint(&ip);

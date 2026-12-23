@@ -156,3 +156,42 @@ TEST_CASE("CalcDVShape","[2D/3D][HDiv/HCurl][Order]"
    TestDivShape(&mesh, order);
    TestCurlShape(&mesh, order);
 }
+
+// GridFunction::GetVectorValue(int, ...) on a NURBS H(div) space must use the
+// knot spans of the requested element (VectorDim() loads element 0).
+TEST_CASE("NURBS H(div) GetVectorValue", "[NURBS][HDiv][GridFunction]")
+{
+   Mesh mesh("../../data/square-nurbs.mesh", 1, 1);
+   mesh.UniformRefinement();
+   mesh.UniformRefinement();
+   const int order = 2, dim = 2;
+   NURBSFECollection p_fec(order);
+   NURBS_HDivFECollection u_fec(order, dim);
+   FiniteElementSpace p_space(&mesh, new NURBSExtension(mesh.NURBSExt(), order),
+                              &p_fec);
+   FiniteElementSpace u_space(&mesh, p_space.StealNURBSext(), &u_fec);
+   GridFunction u(&u_space);
+   u.Randomize(1);
+
+   IntegrationPoint ip;
+   ip.Set2(0.3, 0.8);
+   Vector val(dim), ref(dim), loc;
+   Array<int> vdofs;
+   DenseMatrix vshape;
+   real_t err = 0.0;
+   for (int e = 1; e < mesh.GetNE(); e++)
+   {
+      u.GetVectorValue(e, ip, val);
+      const FiniteElement *fe = u_space.GetFE(e);
+      ElementTransformation *T = u_space.GetElementTransformation(e);
+      T->SetIntPoint(&ip);
+      vshape.SetSize(fe->GetDof(), dim);
+      fe->CalcVShape(*T, vshape);
+      u_space.GetElementVDofs(e, vdofs);
+      u.GetSubVector(vdofs, loc);
+      vshape.MultTranspose(loc, ref);
+      val -= ref;
+      err = std::max(err, val.Normlinf()/std::max(ref.Normlinf(), 1e-12));
+   }
+   REQUIRE(err < 1e-12);
+}
