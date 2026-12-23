@@ -6,6 +6,9 @@
 //------------------------------------------------------------------------------
 
 #include "integrator.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_rbvms_hdiv_ceed.h"
+#endif
 
 namespace rbvms_hdiv
 {
@@ -328,7 +331,49 @@ void RBVMSIntegrator::AssembleElementGrad(
 bool RBVMSIntegrator::GetCeedInfo(const Array<FiniteElementSpace *> &fes,
                                   ceed::TimeDepIntegratorInfo &info)
 {
+#ifdef MFEM_USE_CEED
+   MFEM_VERIFY(fes.Size() == 2 && fes[0]->GetVDim() == 1 &&
+               fes[0]->FEColl()->GetMapType(dim) == FiniteElement::H_DIV,
+               "invalid spaces");
+   if (fes[0]->GetNE() == 0) { return false; }
+
+   ceed_ctx.assign(sizeof(HdivCeedContext), 0);
+   HdivCeedContext &c = *reinterpret_cast<HdivCeedContext *>(ceed_ctx.data());
+   c.prm = prm;
+
+   info.residual_loc = hdiv_res_qf_loc;
+   info.jacobian_loc = hdiv_jac_qf_loc;
+   info.residual_qf = hdiv_res_qf;
+   info.jacobian_qf = hdiv_jac_qf;
+   info.state.resize(2); info.rate.resize(2); info.dir.resize(2);
+   info.state[0].value = info.state[0].grad = true;
+   info.state[0].hess = prm.hess;
+   info.rate[0].value = true;
+   info.dir[0] = info.state[0];
+   info.state[1].value = info.state[1].grad = true;
+   info.dir[1] = info.state[1];
+   info.test_value.assign(2, true);
+   info.test_grad = {true, false};
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   info.n_qcoeff = dim;
+   ceed_f.SetSize(dim);
+   info.qcoeff = [this](ElementTransformation &T, const IntegrationPoint &ip,
+                        real_t *out)
+   {
+      c_force.Eval(ceed_f, T, ip);
+      for (int i = 0; i < dim; i++) { out[i] = ceed_f(i); }
+   };
+   info.qcoeff_set_time = [this](real_t t) { c_force.SetTime(t); };
+   info.rule = [](const Array<const FiniteElement *> &fe,
+                  ElementTransformation &) -> const IntegrationRule &
+   {
+      return GetRule(fe[0]->GetGeomType(), fe[0]->GetOrder());
+   };
+   return true;
+#else
    return false;
+#endif
 }
 
 // Constructor

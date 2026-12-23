@@ -215,6 +215,31 @@ real_t CheckJacobian(ParBlockTimeDepNonlinearForm &form, const Vector &k,
    return nd/nfd;
 }
 
+/** Compare the residual and the Jacobian action of @a form_a and @a form_b
+    (the libCEED and the CPU evaluation) at the rate @a k in a random
+    direction. Returns the relative differences in @a res and @a jac. */
+void CompareForms(ParBlockTimeDepNonlinearForm &form_a,
+                  ParBlockTimeDepNonlinearForm &form_b, const Vector &k,
+                  real_t &res, real_t &jac)
+{
+   const int n = k.Size();
+   Vector d(n), ra(n), rb(n);
+   d.Randomize(3 + Mpi::WorldRank());
+   d -= 0.5;
+   auto rel = [](Vector &a, const Vector &b)
+   {
+      const real_t nb = sqrt(InnerProduct(MPI_COMM_WORLD, b, b));
+      a -= b;
+      return sqrt(InnerProduct(MPI_COMM_WORLD, a, a))/nb;
+   };
+   form_a.Mult(k, ra);
+   form_b.Mult(k, rb);
+   res = rel(ra, rb);
+   form_a.GetGradient(k).Mult(d, ra);
+   form_b.GetGradient(k).Mult(d, rb);
+   jac = rel(ra, rb);
+}
+
 } // anonymous namespace
 
 int main(int argc, char *argv[])
@@ -344,12 +369,18 @@ int main(int argc, char *argv[])
 
    // Checks and output
    real_t fd_check = 0.0;
+   bool ceed_check = false;
    real_t dt_vis = -1.0;
    const char *vis_dir = "solution";
    int print_digits = 6;
    args.AddOption(&fd_check, "-fdc", "--fd-check",
                   "If > 0: before each step, check the Jacobian against\n\t"
                   "central differences with this step size.");
+   args.AddOption(&ceed_check, "-cc", "--ceed-check", "-no-cc",
+                  "--no-ceed-check",
+                  "With -ceed: before each step, compare the residual and\n\t"
+                  "the Jacobian action with the CPU evaluation (exit code 2\n\t"
+                  "if a relative difference exceeds 1e-10).");
    args.AddOption(&dt_vis, "-dtv", "--dt_vis",
                   "Time interval between VisIt outputs (<= 0: only the\n\t"
                   "final solution).");
@@ -493,6 +524,16 @@ int main(int argc, char *argv[])
    form.AddTimeDepDomainIntegrator(interior_int);
    if (use_ceed) { form.UseCeed(); }
 
+   // CPU copy of the form for -cc
+   ParBlockTimeDepNonlinearForm *form_cpu = nullptr;
+   RBVMSIntegrator *cpu_int = nullptr;
+   if (use_ceed && ceed_check)
+   {
+      form_cpu = new ParBlockTimeDepNonlinearForm(spaces);
+      cpu_int = new RBVMSIntegrator(force, prm);
+      form_cpu->AddTimeDepDomainIntegrator(cpu_int);
+   }
+
    Array<int> weak_marker(nbdr);
    weak_marker = 0;
    for (int b = 0; b < weak_bdr.Size(); b++) { weak_marker[weak_bdr[b]-1] = 1; }
@@ -510,6 +551,15 @@ int main(int argc, char *argv[])
    Array<Vector*> rhs(2);
    rhs = nullptr;
    form.SetEssentialBC(marker, rhs);
+   if (form_cpu)
+   {
+      if (weak_bdr.Size() > 0)
+      {
+         form_cpu->AddTimeDepBdrFaceIntegrator(new WeakBCIntegrator(sol_u, prm),
+                                               weak_marker);
+      }
+      form_cpu->SetEssentialBC(marker, rhs);
+   }
    Array<int> ess_tdofs;
    u_space.GetEssentialTrueDofs(normal_marker, ess_tdofs);
 
@@ -526,7 +576,8 @@ int main(int argc, char *argv[])
    SchurScaleCoefficient schur_scale(rho, mu, *interior_int,
                                      Schur_Scaling == 0 ? SchurType::STOKES :
                                      SchurType::INERTIA);
-   rbvms_hdiv::JacobianPreconditioner jac_prec(bOffsets, pc_mom, p_space, schur_scale);
+   rbvms_hdiv::JacobianPreconditioner jac_prec(bOffsets, pc_mom, p_space,
+                                               schur_scale);
    jac_prec.SetSchurTolerance(Schur_RelTol, Schur_MaxIter);
 
    // Jacobian solver
@@ -558,6 +609,7 @@ int main(int argc, char *argv[])
    ConstantCoefficient zero(0.0);
    int si = 0, vi = 1;
    int total_newton = 0, total_gmres = 0;
+   bool ceed_check_failed = false;
    bool converged = true;
    while (t < t_final - 1e-12*dt)
    {
@@ -589,6 +641,31 @@ int main(int argc, char *argv[])
          {
             cout << std::scientific << std::setprecision(3)
                  << " FD Jacobian check: |J d - FD| / |FD| = " << e << endl
+                 << std::defaultfloat << std::setprecision(print_digits);
+         }
+      }
+
+      // libCEED against CPU at the start state, at a random rate
+      if (form_cpu)
+      {
+         interior_int->SetTimeStep(dt);
+         cpu_int->SetTimeStep(dt);
+         form.SetTimeAndStep(t, dt);
+         form.SetInitialSolution(xp);
+         form_cpu->SetTimeAndStep(t, dt);
+         form_cpu->SetInitialSolution(xp);
+         Vector k(xp.Size());
+         k.Randomize(11 + Mpi::WorldRank());
+         k -= 0.5;
+         for (int i = 0; i < ess_tdofs.Size(); i++) { k(ess_tdofs[i]) = 0.0; }
+         real_t er, ej;
+         CompareForms(form, *form_cpu, k, er, ej);
+         if (!(er < 1e-10 && ej < 1e-10)) { ceed_check_failed = true; }
+         if (Mpi::Root())
+         {
+            cout << std::scientific << std::setprecision(3)
+                 << " libCEED check: residual rel diff = " << er
+                 << ", Jacobian action rel diff = " << ej << endl
                  << std::defaultfloat << std::setprecision(print_digits);
          }
       }
@@ -644,6 +721,10 @@ int main(int argc, char *argv[])
       vdc.Save();
    }
    const real_t div_u = x_u.ComputeDivError(&zero);
+   Vector zv(dim);
+   zv = 0.0;
+   VectorConstantCoefficient zvec(zv);
+   const real_t norm_u = x_u.ComputeL2Error(zvec);
    if (Mpi::Root())
    {
       line(80);
@@ -652,19 +733,26 @@ int main(int argc, char *argv[])
            << ", FGMRES " << total_gmres
            << (converged ? "" : ", some Newton solves NOT CONVERGED") << endl;
       cout << " Final: ||div u||_L2 = " << div_u << endl;
+      cout << " Final: ||u||_L2 = " << norm_u << endl;
    }
    if (problem->HasExact())
    {
       real_t eu, egu, ep;
       ComputeErrors(x_u, x_p, *problem, eu, egu, ep);
+      const long long ne = pmesh.GetGlobalNE();
       if (Mpi::Root())
       {
-         cout << " Final: h = " << std::defaultfloat
-              << 1.0/sqrt((real_t) pmesh.GetGlobalNE()) << std::scientific
+         cout << " Final: NE = " << ne << std::scientific
               << " ||u - u_ex||_L2 = " << eu
               << " |u - u_ex|_H1 = " << egu
               << " ||p - p_ex||_L2 = " << ep << endl;
       }
+   }
+   delete form_cpu;
+   if (ceed_check_failed)
+   {
+      if (Mpi::Root()) { cout << " libCEED check FAILED (> 1e-10)" << endl; }
+      return 2;
    }
    return 0;
 }
