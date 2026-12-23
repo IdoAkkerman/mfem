@@ -964,8 +964,9 @@ public:
 
 TEST_CASE("Adaptive generalized-alpha with Evolution", "[ODE][ODEAdaptive]")
 {
-   // The start rate is zero (Evolution::Mult is a stub).
-   // TODO: use the consistent start of Evolution once it is available.
+   // The start rate comes from the consistent start of Evolution (the
+   // solver calls Evolution::Mult for the first rate). The algebraic part of
+   // the start (mu) must still be made consistent by hand, see below.
    const int ne = 64, order = 1;
    const real_t eps2 = 1e-3;
    Mesh mesh = Mesh::MakeCartesian1D(ne, 1.0);
@@ -993,6 +994,7 @@ TEST_CASE("Adaptive generalized-alpha with Evolution", "[ODE][ODEAdaptive]")
    newton.SetPrintLevel(-1);
 
    Evolution evo(form, newton);
+   evo.SetConsistentStart(true);
 
    // Initial condition: c in the spinodal region.
    GridFunction x(&fes);
@@ -1005,7 +1007,10 @@ TEST_CASE("Adaptive generalized-alpha with Evolution", "[ODE][ODEAdaptive]")
    // mu is an algebraic variable: start from the mu that satisfies the second
    // equation, M mu = -r_mu(c, mu = 0). An inconsistent mu (e.g. 0) makes
    // backward Euler and generalized-alpha differ by O(1) for any dt, so no
-   // step would be accepted.
+   // step would be accepted. The consistent start cannot provide this mu: it
+   // solves R(x, k) = 0 for the rate k with the state x fixed, and the mu
+   // rows of dR/dk vanish (with mu = 0 its Newton solve breaks down with
+   // NaN).
    {
       Vector zero(fes.GetVSize()), r(fes.GetVSize());
       zero = 0.0;
@@ -1039,6 +1044,24 @@ TEST_CASE("Adaptive generalized-alpha with Evolution", "[ODE][ODEAdaptive]")
    };
    const real_t m0 = mass(x);
    const real_t e0 = integ->Energy(fes, x);
+
+   // The consistent start rate: c_t = -M^{-1} K mu, nonzero, with
+   // R(x0, k0) = 0 for dt = 0.
+   {
+      Vector k0(fes.GetVSize()), r(fes.GetVSize());
+      evo.SetTime(0.0);
+      evo.Mult(x, k0);
+      REQUIRE(newton.GetConverged());
+      const Vector kc(k0.GetData(), n);
+      REQUIRE(kc.Normlinf() > 0.0);
+      form.SetTimeAndStep(0.0, 0.0);
+      form.SetInitialSolution(x);
+      form.Mult(k0, r);
+      Vector rk(k0.Size()), zero(k0.Size());
+      zero = 0.0;
+      form.Mult(zero, rk);   // the residual at k = 0, for the scale
+      REQUIRE(r.Normlinf() <= 1e-8*rk.Normlinf());
+   }
 
    AdaptiveGeneralizedAlphaSolver solver;
    solver.Init(evo);
