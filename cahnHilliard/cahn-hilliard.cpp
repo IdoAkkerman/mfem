@@ -38,6 +38,7 @@
 #include <sstream>
 #include <memory>
 #include <cmath>
+#include <limits>
 
 using namespace std;
 using namespace mfem;
@@ -431,6 +432,7 @@ int main(int argc, char *argv[])
    long norm_calls = 0;
    int fails_seen = 0, accepted_with_fail = 0;
    bool attempt_failed = false;
+   real_t last_xnorm = 0.0;
    unique_ptr<ODESolver> ode;
    AdaptiveGeneralizedAlphaSolver *aode = nullptr;
    if (adaptive)
@@ -441,14 +443,20 @@ int main(int argc, char *argv[])
       // Same norm as the default (global l2), plus bookkeeping: the first
       // norm call of an attempt comes after both of its Newton solves, so
       // it records whether one of them did not converge.
+      // The second call (the difference x_BE - x_alpha) is floored at
+      // machine precision times the norm of x_alpha: an exact zero (Delta t
+      // below round-off of x) would make the driver keep Delta t forever.
       aode->SetNorm([&](const Vector &v)
       {
+         const real_t nrm = sqrt(InnerProduct(MPI_COMM_WORLD, v, v));
          if (norm_calls++ % 2 == 0)
          {
             attempt_failed = (newton.fails > fails_seen);
             fails_seen = newton.fails;
+            last_xnorm = nrm;
+            return nrm;
          }
-         return sqrt(InnerProduct(MPI_COMM_WORLD, v, v));
+         return std::max(nrm, std::numeric_limits<real_t>::epsilon()*last_xnorm);
       });
       ode.reset(aode);
    }
