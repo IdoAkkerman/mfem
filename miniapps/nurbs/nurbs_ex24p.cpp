@@ -155,9 +155,9 @@ int main(int argc, char *argv[])
    FiniteElementCollection *trial_fec = nullptr;
    FiniteElementCollection *test_fec = nullptr;
    NURBSExtension *NURBSext = nullptr;
-   if (pmesh->NURBSext && NURBS)
+   if (pmesh->NURBSExt() && NURBS)
    {
-      NURBSext  = new NURBSExtension(pmesh->NURBSext, order);
+      NURBSext  = new NURBSExtension(pmesh->NURBSExt(), order);
       if (prob == 0)
       {
          trial_fec  = new NURBSFECollection(order);

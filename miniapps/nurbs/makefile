@@ -23,7 +23,7 @@ MFEM_LIB_FILE = mfem_is_not_built
 SEQ_MINIAPPS = nurbs_ex1 nurbs_patch_ex1 nurbs_ex3 nurbs_ex5 nurbs_ex10 \
    nurbs_ex24 nurbs_curveint nurbs_printfunc nurbs_solenoidal nurbs_naca_cmesh \
    nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes
-PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p
+PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p nurbs_ex24p
 
 ifeq ($(MFEM_USE_MPI),NO)
    MINIAPPS = $(SEQ_MINIAPPS)
@@ -208,6 +208,18 @@ nurbs_ex1p-test-par: nurbs_ex1p
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_5))
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_6))
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX1P_ARGS_7))
+
+EX24P_ARGS_1 := -m $(MFEM_DIR)/data/pipe-nurbs-2d.mesh -r 1 -o 2 -p 0
+EX24P_ARGS_2 := -m $(MFEM_DIR)/data/pipe-nurbs-2d.mesh -r 1 -o 2 -p 2
+EX24P_ARGS_3 := -m $(MFEM_DIR)/data/cube-nurbs.mesh -r 1 -o 2 -p 0
+EX24P_ARGS_4 := -m $(MFEM_DIR)/data/cube-nurbs.mesh -r 1 -o 2 -p 1
+EX24P_ARGS_5 := -m $(MFEM_DIR)/data/cube-nurbs.mesh -r 1 -o 2 -p 2
+nurbs_ex24p-test-par: nurbs_ex24p
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX24P_ARGS_1))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX24P_ARGS_2))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX24P_ARGS_3))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX24P_ARGS_4))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX24P_ARGS_5))
 
 EX11P_ARGS_1 :=
 

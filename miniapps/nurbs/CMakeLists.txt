@@ -364,6 +364,36 @@ if (MFEM_USE_MPI)
         -m ${PROJECT_SOURCE_DIR}/data/square-disc-nurbs-patch.mesh -o 2
         --weak-bc -r 1)
 
+    add_test(NAME nurbs_ex24p_2d_r1_o2_p0_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex24p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/pipe-nurbs-2d.mesh -r 1 -o 2 -p 0
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_ex24p_2d_r1_o2_p2_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex24p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/pipe-nurbs-2d.mesh -r 1 -o 2 -p 2
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_ex24p_3d_r1_o2_p0_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex24p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/cube-nurbs.mesh -r 1 -o 2 -p 0
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_ex24p_3d_r1_o2_p1_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex24p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/cube-nurbs.mesh -r 1 -o 2 -p 1
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_ex24p_3d_r1_o2_p2_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex24p> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/cube-nurbs.mesh -r 1 -o 2 -p 2
+      ${MPIEXEC_POSTFLAGS})
+
     add_test(NAME nurbs_ex11p_np=4
       COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex11p> -no-vis
