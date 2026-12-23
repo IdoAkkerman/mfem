@@ -376,4 +376,99 @@ CEED_QFUNCTION(tdscalar_jac_qf)(void *ctx_, const CeedInt Q,
    return 0;
 }
 
+// ---------------------------------------------------------------------------
+// H(div) variant: u is an H(div) field (contravariant Piola map, packed
+// inputs, see timedep_qf.h), p a scalar field without Hessian. Inputs: geo
+// (with the Piola data), qc (2 values), the stacked field of u and the
+// stacked field of p (value, grad). Outputs: packed test value and gradient
+// of u, test value and gradient of p. Same pointwise residual (the Hessian
+// of p is zero).
+// ---------------------------------------------------------------------------
+
+CEED_QFUNCTION_HELPER void tdhdiv_point(const TDTestContext *ctx, int Q,
+                                        int q, const CeedScalar *const *in,
+                                        CeedScalar *const *out, int jac)
+{
+   const int dim = ctx->hdr.dim, nh = (dim*(dim+1))/2;
+   CeedTDCursor c; c.in = in; c.i = 0;
+   const CeedScalar *geo = in[c.i++];
+   const CeedScalar *qcp = in[c.i++];
+   CeedTDGeo G;
+   ceedtd_geo(dim, ctx->hdr.hess_geo, geo, Q, q, &G);
+   CeedTDPiola P;
+   ceedtd_piola(dim, (ctx->hdr.piola >> 1) & 1, geo,
+                CEEDTD_GEO_SIZE(dim, ctx->hdr.hess_geo), Q, q, &G, &P);
+   const double q0 = qcp[q], q1 = qcp[Q + q];
+   const int ratp = (ctx->hdr.rational >> 1) & 1;
+   CeedTDHdivField fu;
+   CeedTDField fp;
+   ceedtd_take_hdiv_field(&c, dim, ceedtd_ncomp(1, jac, 0), ctx->hess, &fu);
+   ceedtd_take_field(&c, ceedtd_ncomp(1, jac, ratp), 0, &fp);
+
+   TDTestPoint<double> s, d;
+   CeedTDValues v;
+   ceedtd_eval_hdiv(dim, &fu, CEEDTD_X(1), Q, q, &G, &P, &v);
+   for (int i = 0; i < dim; i++)
+   {
+      s.u[i] = v.v[i];
+      for (int j = 0; j < dim; j++) { s.gu[i][j] = v.g[i][j]; }
+      for (int h = 0; h < nh; h++) { s.hu[i][h] = v.h[i][h]; }
+   }
+   ceedtd_eval_hdiv(dim, &fu, CEEDTD_K(1), Q, q, &G, &P, &v);
+   for (int i = 0; i < dim; i++) { s.ku[i] = v.v[i]; }
+   ceedtd_eval(dim, &fp, CEEDTD_X(1), 1, ratp, Q, q, &G, &v);
+   s.p = v.v[0];
+   for (int j = 0; j < dim; j++) { s.gp[j] = v.g[0][j]; }
+   for (int h = 0; h < nh; h++) { s.hp[h] = 0.0; }
+   ceedtd_eval(dim, &fp, CEEDTD_K(1), 1, ratp, Q, q, &G, &v);
+   s.kp = v.v[0];
+   for (int j = 0; j < dim; j++) { s.gkp[j] = v.g[0][j]; }
+
+   TDTestResidual<double> r;
+   if (jac)
+   {
+      ceedtd_eval_hdiv(dim, &fu, CEEDTD_D(1), Q, q, &G, &P, &v);
+      for (int i = 0; i < dim; i++)
+      {
+         d.ku[i] = v.v[i];
+         for (int j = 0; j < dim; j++) { d.gu[i][j] = v.g[i][j]; }
+         for (int h = 0; h < nh; h++) { d.hu[i][h] = v.h[i][h]; }
+      }
+      ceedtd_eval(dim, &fp, CEEDTD_D(1), 1, ratp, Q, q, &G, &v);
+      d.kp = v.v[0];
+      for (int j = 0; j < dim; j++) { d.gkp[j] = v.g[0][j]; }
+      for (int h = 0; h < nh; h++) { d.hp[h] = 0.0; }
+      tdtest_jvp(ctx, dim, q0, q1, s, d, r);
+   }
+   else { tdtest_residual<double>(ctx, dim, q0, q1, s, r); }
+
+   int o = 0;
+   double *ov, *og[CEEDTD_MAX_DIM];
+   ceedtd_take_hdiv_test(out, &o, dim, 1, 1, &ov, og);
+   ceedtd_write_test_hdiv(dim, Q, q, &G, &P, r.rvu, r.rgu, ov, og);
+   double *pv, *pg;
+   ceedtd_take_test(out, &o, 1, 1, ratp, &pv, &pg);
+   double rgp[1][CEEDTD_MAX_DIM];
+   for (int j = 0; j < dim; j++) { rgp[0][j] = r.rgp[j]; }
+   ceedtd_write_test(dim, 1, Q, q, &G, &fp, ratp, &r.rvp, rgp, pv, pg);
+}
+
+CEED_QFUNCTION(tdhdiv_res_qf)(void *ctx_, const CeedInt Q,
+                              const CeedScalar *const *in,
+                              CeedScalar *const *out)
+{
+   const TDTestContext *ctx = (const TDTestContext *) ctx_;
+   for (CeedInt q = 0; q < Q; q++) { tdhdiv_point(ctx, Q, q, in, out, 0); }
+   return 0;
+}
+
+CEED_QFUNCTION(tdhdiv_jac_qf)(void *ctx_, const CeedInt Q,
+                              const CeedScalar *const *in,
+                              CeedScalar *const *out)
+{
+   const TDTestContext *ctx = (const TDTestContext *) ctx_;
+   for (CeedInt q = 0; q < Q; q++) { tdhdiv_point(ctx, Q, q, in, out, 1); }
+   return 0;
+}
+
 #endif // MFEM_QF_TIMEDEP_TEST_H

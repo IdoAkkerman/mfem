@@ -173,6 +173,68 @@ void CompareScalarForms(Mesh &mesh, int order, bool hess, bool ess, bool mixed)
    delete fec;
 }
 
+// Compare the CPU and the libCEED form with an H(div) velocity of order
+// @a order (NURBS_HDivFECollection) and the compatible NURBS pressure on the
+// NURBS @a mesh, with the normal velocity essential on boundary attribute 1
+// if @a ess. Returns the number of element groups.
+int CompareHdivForms(Mesh &mesh, int order, bool hess, bool ess)
+{
+   const int dim = mesh.Dimension();
+   if (SkipOnGen(dim, order + 1)) { return -1; }
+   NURBSFECollection p_fec(order);
+   NURBS_HDivFECollection u_fec(order, dim);
+   FiniteElementSpace fes_p(&mesh, new NURBSExtension(mesh.NURBSExt(), order),
+                            &p_fec);
+   FiniteElementSpace fes_u(&mesh, fes_p.StealNURBSext(), &u_fec);
+   Array<FiniteElementSpace *> spaces({&fes_u, &fes_p});
+   Array<int> toff({0, fes_u.GetTrueVSize(), fes_p.GetTrueVSize()});
+   toff.PartialSum();
+
+   BlockTimeDepNonlinearForm cpu(spaces), gpu(spaces);
+   cpu.AddTimeDepDomainIntegrator(new TDHdivTestIntegrator(hess));
+   gpu.AddTimeDepDomainIntegrator(new TDHdivTestIntegrator(hess));
+   gpu.UseCeed();
+   if (ess)
+   {
+      Array<int> m_u(mesh.bdr_attributes.Max()), m_p(mesh.bdr_attributes.Max());
+      m_u = 0; m_u[0] = 1; m_p = 0;
+      Array<Array<int> *> markers({&m_u, &m_p});
+      Array<Vector *> rhs({nullptr, nullptr});
+      cpu.SetEssentialBC(markers, rhs);
+      gpu.SetEssentialBC(markers, rhs);
+   }
+
+   const real_t t = 0.3, dt = 0.1;
+   Vector x0(toff.Last()), k(toff.Last()), d(toff.Last());
+   x0.Randomize(1); k.Randomize(2); d.Randomize(3);
+   x0 -= 0.5; k -= 0.5; d -= 0.5;
+   for (BlockTimeDepNonlinearForm *f : {&cpu, &gpu})
+   {
+      f->SetTimeAndStep(t, dt);
+      f->SetInitialSolution(x0);
+   }
+
+   Vector y_cpu(toff.Last()), y_gpu(toff.Last());
+   cpu.Mult(k, y_cpu);
+   gpu.Mult(k, y_gpu);
+   const real_t res_err = RelDiff(y_cpu, y_gpu);
+
+   Operator &J_cpu = cpu.GetGradient(k);
+   Operator &J_gpu = gpu.GetGradient(k);
+   J_cpu.Mult(d, y_cpu);
+   J_gpu.Mult(d, y_gpu);
+   const real_t jac_err = RelDiff(y_cpu, y_gpu);
+
+   const int ngroups = gpu.GetCeedOperator(0)->GetNumGroups();
+   mfem::out << "  H(div): NE = " << mesh.GetNE() << ", order = " << order
+             << ", hess = " << hess << ", groups = " << ngroups
+             << ", residual diff = " << res_err
+             << ", Jacobian diff = " << jac_err << '\n';
+   REQUIRE(res_err < 1e-11);
+   REQUIRE(jac_err < 1e-11);
+   return ngroups;
+}
+
 // Check the number of element groups (-1: case skipped)
 void CheckGroups(int groups, int expected)
 {
@@ -306,5 +368,52 @@ TEST_CASE("CEED time-dependent form, single field", "[CEED][CeedTimeDep]")
       Mesh mesh("../../data/disc-nurbs.mesh", 1, 1);
       mesh.UniformRefinement();
       CompareScalarForms(mesh, 2, hess, true, mixed);
+   }
+}
+
+TEST_CASE("CEED time-dependent block form, NURBS H(div)", "[CEED][CeedTimeDep]")
+{
+   SECTION("square-nurbs")
+   {
+      const bool hess = GENERATE(false, true);
+      const int order = GENERATE(1, 2);
+      Mesh mesh("../../data/square-nurbs.mesh", 1, 1);
+      mesh.DegreeElevate(order - 1);
+      mesh.UniformRefinement();
+      mesh.UniformRefinement();
+      CompareHdivForms(mesh, order, hess, true);
+   }
+   SECTION("square-nurbs, curved (polynomial)")
+   {
+      const bool hess = GENERATE(false, true);
+      Mesh mesh("../../data/square-nurbs.mesh", 1, 1);
+      mesh.DegreeElevate(1);
+      mesh.UniformRefinement();
+      mesh.UniformRefinement();
+      GridFunction &nodes = *mesh.GetNodes();
+      const int nd = nodes.FESpace()->GetNDofs();
+      for (int i = 0; i < nd; i++)
+      {
+         const int ix = nodes.FESpace()->DofToVDof(i, 0);
+         const int iy = nodes.FESpace()->DofToVDof(i, 1);
+         const real_t x = nodes(ix), y = nodes(iy);
+         nodes(ix) += 0.1*sin(M_PI*x)*sin(M_PI*y);
+         nodes(iy) += 0.1*sin(M_PI*x)*sin(2*M_PI*y);
+      }
+      mesh.NodesUpdated();
+      CompareHdivForms(mesh, 2, hess, true);
+   }
+   SECTION("pipe-nurbs-2d (rational, curved)")
+   {
+      const bool hess = GENERATE(false, true);
+      Mesh mesh("../../data/pipe-nurbs-2d.mesh", 1, 1);
+      mesh.UniformRefinement();
+      CompareHdivForms(mesh, 2, hess, true);
+   }
+   SECTION("cube-nurbs (3D, no Hessian)")
+   {
+      Mesh mesh("../../data/cube-nurbs.mesh", 1, 1);
+      mesh.UniformRefinement();
+      CompareHdivForms(mesh, 1, false, true);
    }
 }

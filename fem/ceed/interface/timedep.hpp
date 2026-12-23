@@ -101,7 +101,10 @@ struct TimeDepIntegratorInfo
     with non-tensor bases that are tabulated from the finite elements at the
     quadrature points. Second derivatives come from two extra "Hessian bases"
     per field. Rational (NURBS) fields use the polynomial basis on weighted
-    dofs and the quotient rule in the QFunction.
+    dofs and the quotient rule in the QFunction. H(div) fields (e.g.
+    NURBS_HDivFECollection) have one tabulated basis per reference vector
+    component; the contravariant Piola map and its derivatives, with the
+    derivatives of J, are applied in the QFunction (see timedep_qf.h).
 
     The geometry (w det J, J^{-1}, and the data of the second-derivative map)
     is computed once, on the host, with the element transformations, and kept
@@ -121,6 +124,8 @@ class TimeDepOperator
    Array<int> offsets;
    int dim = 0, nh = 0;
    bool rational = false, hess_geo = false;
+   /// H(div) fields present (Piola geometry data), with Hessians
+   bool piola = false, piola2 = false;
    int rational_mask = 0;
    std::vector<char> ctx_data;
    real_t qc_time = -1e300;

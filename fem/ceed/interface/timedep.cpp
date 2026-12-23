@@ -97,6 +97,43 @@ void Tabulate(const FiniteElement &fe, const IntegrationRule &ir, bool hess,
    if (nfe) { nfe->Weights() = saved; }
 }
 
+// Reference vector basis of the H(div) element @a fe at the points of @a ir,
+// packed for EVAL_GRAD bases whose "derivative" a is reference component a
+// (dim x Q x P each): T[0] the values, T[1+b] the derivatives d/dxi_b and
+// (if @a hess) T[1+dim+h] the second derivatives, h in the ordering of
+// FiniteElement::CalcHessian. One input then delivers all dim components, so
+// an H(div) field costs 1 + dim (+ nh) QFunction inputs and 1 (+ dim) outputs.
+void TabulateHdiv(const FiniteElement &fe, const IntegrationRule &ir,
+                  bool hess, std::vector<std::vector<double>> &T)
+{
+   const int P = fe.GetDof(), Q = ir.GetNPoints(), D = fe.GetDim();
+   const int nh = (D*(D+1))/2, nt = 1 + D + (hess ? nh : 0);
+   DenseMatrix vshape(P, D);
+   DenseTensor dvshape(P, D, D), hvshape;
+   if (hess) { hvshape.SetSize(P, D, nh); }
+   T.assign(nt, std::vector<double>(D*Q*P, 0.0));
+   for (int q = 0; q < Q; q++)
+   {
+      const IntegrationPoint &ip = ir.IntPoint(q);
+      fe.CalcVShape(ip, vshape);
+      fe.CalcDVShape(ip, dvshape);
+      if (hess) { fe.CalcVHessian(ip, hvshape); }
+      for (int a = 0; a < D; a++)
+      {
+         for (int p = 0; p < P; p++)
+         {
+            const int i = (a*Q + q)*P + p;
+            T[0][i] = vshape(p, a);
+            for (int b = 0; b < D; b++) { T[1 + b][i] = dvshape(p, a, b); }
+            for (int h = 0; hess && h < nh; h++)
+            {
+               T[1 + D + h][i] = hvshape(p, a, h);
+            }
+         }
+      }
+   }
+}
+
 void AppendKey(std::vector<long long> &key, const std::vector<double> &v)
 {
    for (double x : v) { key.push_back(llround(x*1e10)); }
@@ -135,6 +172,9 @@ struct TimeDepOperator::Group
    // Per field and for the residual (0) and Jacobian (1) stacked vectors:
    // value/grad basis, Hessian bases, restriction. R: output restriction.
    std::vector<CeedBasis> B[2], HA[2], HB[2], BO;
+   // H(div) fields, [field][t]: packed bases (see TabulateHdiv), t = 0 the
+   // vector value, 1..dim its reference derivatives, then its Hessian
+   std::vector<std::vector<CeedBasis>> VB[2], VBO;
    std::vector<CeedElemRestriction> RZ[2], R;
    CeedElemRestriction geo_r = nullptr, qc_r = nullptr;
    CeedVector geo = nullptr, qc = nullptr;
@@ -149,10 +189,18 @@ struct TimeDepOperator::Group
          {
             for (CeedBasis &b : *v) { if (b) { CeedBasisDestroy(&b); } }
          }
+         for (auto &w : VB[j])
+         {
+            for (CeedBasis &b : w) { if (b) { CeedBasisDestroy(&b); } }
+         }
          for (CeedElemRestriction &r : RZ[j]) { if (r) { CeedElemRestrictionDestroy(&r); } }
          if (op[j]) { CeedOperatorDestroy(&op[j]); }
       }
       for (CeedBasis &b : BO) { if (b) { CeedBasisDestroy(&b); } }
+      for (auto &w : VBO)
+      {
+         for (CeedBasis &b : w) { if (b) { CeedBasisDestroy(&b); } }
+      }
       for (CeedElemRestriction &r : R) { if (r) { CeedElemRestrictionDestroy(&r); } }
       if (geo_r) { CeedElemRestrictionDestroy(&geo_r); }
       if (qc_r) { CeedElemRestrictionDestroy(&qc_r); }
@@ -224,14 +272,26 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
                "the context must start with a CeedTDHeader");
    MFEM_VERIFY(info.rule, "TimeDepIntegratorInfo: no integration rule");
 
-   // Which fields need Hessians, which are rational
-   std::vector<bool> fhess(nf), frat(nf);
+   // Which fields need Hessians, which are rational, which are H(div)
+   // (contravariant Piola map, not rational: the NURBS H(div) shapes are
+   // polynomial)
+   std::vector<bool> fhess(nf), frat(nf), fhdiv(nf);
    for (int s = 0; s < nf; s++)
    {
       fhess[s] = info.state[s].hess || info.rate[s].hess || info.dir[s].hess;
       hess_geo = hess_geo || fhess[s];
-      frat[s] = (fes[s]->GetNURBSext() != nullptr);
+      fhdiv[s] = fes[s]->FEColl()->GetMapType(dim) == FiniteElement::H_DIV;
+      MFEM_VERIFY(fes[s]->FEColl()->GetRangeType(dim) == FiniteElement::SCALAR
+                  || fhdiv[s], "libCEED time-dependent forms: vector fields "
+                  "must be H(div) fields");
+      frat[s] = (fes[s]->GetNURBSext() != nullptr) && !fhdiv[s];
       if (frat[s]) { rational = true; rational_mask |= (1 << s); }
+      if (fhdiv[s])
+      {
+         MFEM_VERIFY(fes[s]->GetVDim() == 1, "H(div) fields must have vdim 1");
+         piola = true;
+         piola2 = piola2 || fhess[s];
+      }
       MFEM_VERIFY(fes[s]->GetVDim() <= CEEDTD_MAX_COMP,
                   "too many vector components");
    }
@@ -243,6 +303,7 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
    Array<int> dofs;
    Array<const FiniteElement*> fe(nf);
    std::vector<double> Bt, Gt, Ht;
+   std::vector<std::vector<double>> Tv;
    for (int e = 0; e < mesh.GetNE(); e++)
    {
       if (elem_marker && (*elem_marker)[mesh.GetAttribute(e)-1] == 0)
@@ -263,6 +324,13 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          if (!nfe)
          {
             key.push_back((long long)(size_t) f);
+            continue;
+         }
+         if (fhdiv[s])
+         {
+            // Polynomial vector basis (no weights) as the group key
+            TabulateHdiv(*f, ir, fhess[s], Tv);
+            for (const std::vector<double> &t : Tv) { AppendKey(key, t); }
             continue;
          }
          // Dof weights, then the polynomial basis as the group key
@@ -351,26 +419,42 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
                                         info.ctx_size, ctx_data.data()));
 
    // QFunctions
-   const int QD = CEEDTD_GEO_SIZE(dim, hess_geo);
+   const int QD0 = CEEDTD_GEO_SIZE(dim, hess_geo);
+   const int QD = QD0 + (piola ? CEEDTD_PIOLA_SIZE(dim, piola2) : 0);
    for (int j = 0; j < 2; j++)
    {
       CeedQFunction &qf = j ? jac_qf : res_qf;
       PCeedChk(CeedQFunctionCreateInterior(
                   ceed, 1, j ? info.jacobian_qf : info.residual_qf,
                   (j ? info.jacobian_loc : info.residual_loc).c_str(), &qf));
+      int n_in = 1, n_out = 0;
       PCeedChk(CeedQFunctionAddInput(qf, "geo", QD, CEED_EVAL_NONE));
       if (info.n_qcoeff > 0)
       {
          PCeedChk(CeedQFunctionAddInput(qf, "qc", info.n_qcoeff,
                                         CEED_EVAL_NONE));
+         n_in++;
       }
       for (int s = 0; s < nf; s++)
       {
          const int nc = nct[j][s];
+         if (fhdiv[s])
+         {
+            const int nt = 1 + dim + (fhess[s] ? nh : 0);
+            for (int t = 0; t < nt; t++)
+            {
+               const std::string n = "z" + Num(s) + "t" + Num(t);
+               PCeedChk(CeedQFunctionAddInput(qf, n.c_str(), nc*dim,
+                                              CEED_EVAL_GRAD));
+            }
+            n_in += nt;
+            continue;
+         }
          const std::string n = "z" + Num(s);
          PCeedChk(CeedQFunctionAddInput(qf, n.c_str(), nc, CEED_EVAL_INTERP));
          PCeedChk(CeedQFunctionAddInput(qf, ("g" + n).c_str(), nc*dim,
                                         CEED_EVAL_GRAD));
+         n_in += fhess[s] ? 4 : 2;
          if (fhess[s])
          {
             PCeedChk(CeedQFunctionAddInput(qf, ("ha" + n).c_str(), nc*dim,
@@ -383,10 +467,31 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
       {
          const int vdim = fes[s]->GetVDim();
          const bool tg = info.test_grad[s];
+         if (fhdiv[s])
+         {
+            // The value output is needed for the gradient (Piola map)
+            const int nt = (info.test_value[s] || tg ? 1 : 0) + (tg ? dim : 0);
+            for (int t = 0; t < nt; t++)
+            {
+               const std::string n = "v" + Num(s) + "t" + Num(t);
+               PCeedChk(CeedQFunctionAddOutput(qf, n.c_str(), dim,
+                                               CEED_EVAL_GRAD));
+            }
+            n_out += nt;
+            continue;
+         }
          const bool tv = info.test_value[s] || (frat[s] && tg);
          if (tv) { PCeedChk(CeedQFunctionAddOutput(qf, ("v" + Num(s)).c_str(), vdim, CEED_EVAL_INTERP)); }
          if (tg) { PCeedChk(CeedQFunctionAddOutput(qf, ("gv" + Num(s)).c_str(), vdim*dim, CEED_EVAL_GRAD)); }
+         n_out += (tv ? 1 : 0) + (tg ? 1 : 0);
       }
+      // CeedOperatorDestroy (libCEED 1.1.2) visits input_fields[i] and
+      // output_fields[i] for all i < n_in + n_out, both arrays have
+      // CEED_FIELD_MAX entries.
+      MFEM_VERIFY(n_in + n_out <= 16, "the integrator needs " << n_in
+                  << " QFunction inputs and " << n_out << " outputs; libCEED "
+                  "allows at most 16 fields in total (fewer fields, or no "
+                  "Hessians, are needed)");
       PCeedChk(CeedQFunctionSetContext(qf, ctx));
    }
 
@@ -408,32 +513,61 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          g.HB[j].assign(nf, nullptr); g.RZ[j].assign(nf, nullptr);
       }
       g.BO.assign(nf, nullptr); g.R.assign(nf, nullptr);
+      for (int j = 0; j < 2; j++)
+      {
+         g.VB[j].resize(nf);
+      }
+      g.VBO.resize(nf);
       const int e0 = g.elems[0];
       for (int s = 0; s < nf; s++)
       {
          const FiniteElement &f = *fes[s]->GetFE(e0);
          const int P = f.GetDof(), vdim = fes[s]->GetVDim();
-         Tabulate(f, ir, fhess[s], Bt, Gt, Ht);
-         std::vector<double> HAg(dim*Q*P, 0.0), HBg(dim*Q*P, 0.0), zero(Q*P, 0.0);
-         if (fhess[s])
+         if (fhdiv[s])
          {
-            for (int h = 0; h < nh; h++)
+            TabulateHdiv(f, ir, fhess[s], Tv);
+            const int nt = (int) Tv.size();
+            std::vector<double> zero(Q*P, 0.0);
+            for (int j = 0; j < 2; j++)
             {
-               double *dst = (h < dim) ? &HAg[h*Q*P] : &HBg[(h - dim)*Q*P];
-               std::memcpy(dst, &Ht[h*Q*P], sizeof(double)*Q*P);
+               g.VB[j][s].assign(nt, nullptr);
+               for (int t = 0; t < nt; t++)
+               {
+                  g.VB[j][s][t] = CreateBasis(topo, nct[j][s], P, Q, dim,
+                                              zero.data(), Tv[t].data(), ir);
+               }
+            }
+            g.VBO[s].assign(1 + dim, nullptr);
+            for (int t = 0; t <= dim; t++)
+            {
+               g.VBO[s][t] = CreateBasis(topo, 1, P, Q, dim, zero.data(),
+                                         Tv[t].data(), ir);
             }
          }
-         for (int j = 0; j < 2; j++)
+         else
          {
-            const int nc = nct[j][s];
-            g.B[j][s] = CreateBasis(topo, nc, P, Q, dim, Bt.data(), Gt.data(), ir);
+            Tabulate(f, ir, fhess[s], Bt, Gt, Ht);
+            std::vector<double> HAg(dim*Q*P, 0.0), HBg(dim*Q*P, 0.0), zero(Q*P, 0.0);
             if (fhess[s])
             {
-               g.HA[j][s] = CreateBasis(topo, nc, P, Q, dim, zero.data(), HAg.data(), ir);
-               g.HB[j][s] = CreateBasis(topo, nc, P, Q, dim, zero.data(), HBg.data(), ir);
+               for (int h = 0; h < nh; h++)
+               {
+                  double *dst = (h < dim) ? &HAg[h*Q*P] : &HBg[(h - dim)*Q*P];
+                  std::memcpy(dst, &Ht[h*Q*P], sizeof(double)*Q*P);
+               }
             }
+            for (int j = 0; j < 2; j++)
+            {
+               const int nc = nct[j][s];
+               g.B[j][s] = CreateBasis(topo, nc, P, Q, dim, Bt.data(), Gt.data(), ir);
+               if (fhess[s])
+               {
+                  g.HA[j][s] = CreateBasis(topo, nc, P, Q, dim, zero.data(), HAg.data(), ir);
+                  g.HB[j][s] = CreateBasis(topo, nc, P, Q, dim, zero.data(), HBg.data(), ir);
+               }
+            }
+            g.BO[s] = CreateBasis(topo, vdim, P, Q, dim, Bt.data(), Gt.data(), ir);
          }
-         g.BO[s] = CreateBasis(topo, vdim, P, Q, dim, Bt.data(), Gt.data(), ir);
          // Restrictions: output (block L-vector) and stacked vectors
          const int nd = fes[s]->GetNDofs();
          const bool bynodes = fes[s]->GetOrdering() == Ordering::byNODES;
@@ -495,33 +629,62 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
             {
                for (int c = 0; c < dim; c++) { gq[(o++)*Q + q] = iJ(r, c); }
             }
-            if (!hess_geo) { continue; }
-            // As FiniteElement::CalcPhysHessian
-            const DenseMatrix &Th = T.Hessian();
-            const bool curved = Th.FNorm2() > 1e-10;
-            for (int d = 0; d < dim; d++)
+            if (hess_geo)
             {
-               for (int h = 0; h < nh; h++)
+               // As FiniteElement::CalcPhysHessian
+               const DenseMatrix &Th = T.Hessian();
+               const bool curved = Th.FNorm2() > 1e-10;
+               for (int d = 0; d < dim; d++)
                {
-                  gq[(o++)*Q + q] = curved ? Th(d, h) : 0.0;
+                  for (int h = 0; h < nh; h++)
+                  {
+                     gq[(o++)*Q + q] = curved ? Th(d, h) : 0.0;
+                  }
+               }
+               const DenseMatrix &J = T.Jacobian();
+               lhm = 0.0;
+               for (int a = 0; a < dim; a++)
+                  for (int b = 0; b < dim; b++)
+                     for (int c = 0; c < dim; c++)
+                        for (int d = 0; d < dim; d++)
+                        {
+                           lhm(map[a*dim+b], map[c*dim+d]) += J(a,c)*J(b,d);
+                        }
+               mult = 0.0;
+               for (int a = 0; a < dim*dim; a++) { mult[map[a]]++; }
+               lhm.InvRightScaling(mult);
+               lhm.Invert();
+               for (int r = 0; r < nh; r++)
+               {
+                  for (int c = 0; c < nh; c++) { gq[(o++)*Q + q] = lhm(r, c); }
                }
             }
-            const DenseMatrix &J = T.Jacobian();
-            lhm = 0.0;
-            for (int a = 0; a < dim; a++)
-               for (int b = 0; b < dim; b++)
-                  for (int c = 0; c < dim; c++)
-                     for (int d = 0; d < dim; d++)
-                     {
-                        lhm(map[a*dim+b], map[c*dim+d]) += J(a,c)*J(b,d);
-                     }
-            mult = 0.0;
-            for (int a = 0; a < dim*dim; a++) { mult[map[a]]++; }
-            lhm.InvRightScaling(mult);
-            lhm.Invert();
-            for (int r = 0; r < nh; r++)
+            if (piola)
             {
-               for (int c = 0; c < nh; c++) { gq[(o++)*Q + q] = lhm(r, c); }
+               // As VectorFiniteElement::CalcPhysDVShape_RT/CalcPhysVHessian_RT
+               MFEM_ASSERT(o == QD0, "invalid geometry layout");
+               gq[(o++)*Q + q] = 1.0/T.Weight();
+               const DenseMatrix &Jm = T.Jacobian();
+               for (int r = 0; r < dim; r++)
+               {
+                  for (int c = 0; c < dim; c++) { gq[(o++)*Q + q] = Jm(r, c); }
+               }
+               const DenseMatrix &d2x = T.Hessian();
+               for (int r = 0; r < dim; r++)
+               {
+                  for (int h = 0; h < nh; h++) { gq[(o++)*Q + q] = d2x(r, h); }
+               }
+               if (piola2)
+               {
+                  const DenseMatrix &d3x = T.ThirdDerivative();
+                  for (int r = 0; r < dim; r++)
+                  {
+                     for (int h = 0; h < CEEDTD_N3(dim); h++)
+                     {
+                        gq[(o++)*Q + q] = d3x(r, h);
+                     }
+                  }
+               }
             }
          }
       }
@@ -559,6 +722,16 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          CeedVector z = j ? zj_ceed : zr_ceed;
          for (int s = 0; s < nf; s++)
          {
+            if (fhdiv[s])
+            {
+               for (int t = 0; t < (int) g.VB[j][s].size(); t++)
+               {
+                  const std::string n = "z" + Num(s) + "t" + Num(t);
+                  PCeedChk(CeedOperatorSetField(op, n.c_str(), g.RZ[j][s],
+                                                g.VB[j][s][t], z));
+               }
+               continue;
+            }
             const std::string n = "z" + Num(s);
             PCeedChk(CeedOperatorSetField(op, n.c_str(), g.RZ[j][s],
                                           g.B[j][s], z));
@@ -575,6 +748,19 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          for (int s = 0; s < nf; s++)
          {
             const bool tg = info.test_grad[s];
+            if (fhdiv[s])
+            {
+               const int t0 = (info.test_value[s] || tg) ? 0 : 1;
+               const int nt = tg ? 1 + dim : t0 ? 0 : 1;
+               for (int t = t0; t < nt; t++)
+               {
+                  const std::string n = "v" + Num(s) + "t" + Num(t - t0);
+                  PCeedChk(CeedOperatorSetField(op, n.c_str(), g.R[s],
+                                                g.VBO[s][t],
+                                                CEED_VECTOR_ACTIVE));
+               }
+               continue;
+            }
             const bool tv = info.test_value[s] || (frat[s] && tg);
             if (tv)
             {
@@ -602,6 +788,7 @@ void TimeDepOperator::UpdateContext(real_t t, real_t dt) const
    h->dim = dim;
    h->rational = rational_mask;
    h->hess_geo = hess_geo ? 1 : 0;
+   h->piola = (piola ? 1 : 0) | (piola2 ? 2 : 0);
    PCeedChk(CeedQFunctionContextRestoreData(ctx, &data));
 }
 
