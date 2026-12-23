@@ -8,7 +8,7 @@
       Topology of the final state from the knot values (threshold 0.5,
       periodic connected components), interface width along cutlines through
       knots (as Figs. 8, 9) and monotonicity of the cutlines.
-  ch_post.py snaps OUT.png run_knots_0001.dat run_knots_0005.dat ...
+  ch_post.py snaps OUT.png run_knots_0001.dat run_knots_0005.dat ...  (3D: mid-plane slices x,y,z = 1/2 per file)
       2D snapshot panels (as Figs. 6, 10, 11, 21) from knot-value files.
   ch_post.py table run_stats.dat t1 t2 ...
       Moments and energy at given times (interpolated in log t).
@@ -263,25 +263,44 @@ def cmd_table(args):
 
 
 def cmd_snaps(args):
+    """2D: one panel per file. 3D: one row per file with the mid-planes
+    x = 1/2, y = 1/2, z = 1/2 of the knot values."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     out = args[0]
     files = args[1:]
-    n = len(files)
-    ncol = min(n, 3)
-    nrow = (n + ncol - 1)//ncol
-    fig, axs = plt.subplots(nrow, ncol, figsize=(3.2*ncol, 3.4*nrow), squeeze=False)
-    for ax in axs.flat:
-        ax.axis('off')
-    for ax, f in zip(axs.flat, files):
+    data = []
+    for f in files:
         with open(f) as fh:
             head = fh.readline()
         t = float(head.split('t =')[1]) if 't =' in head else float('nan')
         N, dim, c = load_knots(f)
-        ax.imshow(c.T, origin='lower', cmap='jet', vmin=0.0, vmax=1.0,
-                  extent=(0, 1, 0, 1), interpolation='bilinear')
-        ax.set_title('t = %.3e' % t if t < 1e3 else 't = %.1e (final)' % t, fontsize=9)
+        data.append((t, N, dim, c))
+    tlabel = lambda t: 't = %.3e' % t if t < 1e3 else 't = %.1e (final)' % t
+    if data and data[0][2] == 3:
+        nrow, ncol = len(data), 3
+    else:
+        n = len(data)
+        ncol = min(n, 3)
+        nrow = (n + ncol - 1)//ncol
+    fig, axs = plt.subplots(nrow, ncol, figsize=(3.2*ncol, 3.4*nrow), squeeze=False)
+    for ax in axs.flat:
+        ax.axis('off')
+    kw = dict(origin='lower', cmap='jet', vmin=0.0, vmax=1.0,
+              extent=(0, 1, 0, 1), interpolation='bilinear')
+    if data and data[0][2] == 3:
+        for row, (t, N, dim, c) in zip(axs, data):
+            m = N//2
+            for d, (ax, sl, lab) in enumerate(zip(
+                    row, (c[m, :, :], c[:, m, :], c[:, :, m]),
+                    ('x = 1/2 (y,z)', 'y = 1/2 (x,z)', 'z = 1/2 (x,y)'))):
+                ax.imshow(sl.T, **kw)
+                ax.set_title('%s, %s' % (tlabel(t), lab), fontsize=8)
+    else:
+        for ax, (t, N, dim, c) in zip(axs.flat, data):
+            ax.imshow(c.T, **kw)
+            ax.set_title(tlabel(t), fontsize=9)
     fig.tight_layout()
     fig.savefig(out, dpi=100)
     print('wrote', out)
