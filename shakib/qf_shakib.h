@@ -929,6 +929,31 @@ int shk_tau_hm(const ShkParams *P, const ShkGeom *G, const ShkPoint<S> &pt,
 }
 
 // ---------------------------------------------------------------------------
+// 1D advection-diffusion model tau's, [S] (3.51)-(3.59) (case S1)
+// ---------------------------------------------------------------------------
+enum { SHK_TAU1D_ZERO = 0, SHK_TAU1D_OPT = 1, SHK_TAU1D_ADV = 2,
+       SHK_TAU1D_GEN = 3, SHK_TAU1D_MOD = 4
+     };
+
+/// tau of the 1D model problem a u' - kappa u'' = 0 on an element of size h
+CEED_QFUNCTION_HELPER double shk_tau1d(int type, double a, double kap, double h)
+{
+   const double aa = fabs(a), alpha = h*aa/(2.0*kap);
+   switch (type)
+   {
+      case SHK_TAU1D_OPT:
+         return h/(2.0*aa)*(alpha > 1e-3 ? 1.0/tanh(alpha) - 1.0/alpha
+                            : alpha/3.0 - alpha*alpha*alpha/45.0);
+      case SHK_TAU1D_ADV: return h/(2.0*aa);
+      case SHK_TAU1D_GEN:
+         return 1.0/sqrt(pow(2.0*aa/h, 2) + pow(4.0*kap/(h*h), 2));
+      case SHK_TAU1D_MOD:
+         return 1.0/sqrt(pow(2.0*aa/h, 2) + 9.0*pow(4.0*kap/(h*h), 2));
+      default: return 0.0;
+   }
+}
+
+// ---------------------------------------------------------------------------
 // Residual of the constant-in-time slab, [S](4.23)/dt and [H](14)
 // ---------------------------------------------------------------------------
 

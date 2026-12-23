@@ -141,7 +141,8 @@ inline Case make_case(const std::string &name)
       BCSpec l; l.attr = 4; l.prio = 2; l.g = inflow;
       l.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
       BCSpec t = l; t.attr = 3;
-      BCSpec w; w.attr = 1; w.prio = 1; w.mask = BC_U2; w.g = inflow;
+      BCSpec w; w.attr = 1; w.prio = 1; w.mask = BC_U2;
+      w.g = const_state(R, 1.0, 1.0, 0.0, 0.17857); // only u2 = 0 is used
       BCSpec o; o.attr = 2;
       c.bcs = { l, t, w, o };
       c.p_inf = 0.17857;

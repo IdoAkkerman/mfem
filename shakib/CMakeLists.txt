@@ -25,3 +25,9 @@ add_mfem_miniapp(shakib
   EXTRA_SOURCES integrator.cpp
   EXTRA_HEADERS qf_shakib.h integrator.hpp cases.hpp
   LIBRARIES mfem)
+
+add_mfem_miniapp(shakib-s1
+  MAIN shakib-s1.cpp
+  EXTRA_HEADERS qf_shakib.h
+  LIBRARIES mfem)
+add_test(NAME shakib_s1 COMMAND $<TARGET_FILE:shakib-s1> -nmax 256 -o shakib_s1_test)

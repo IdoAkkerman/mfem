@@ -84,13 +84,55 @@ public:
    void Mult(const Vector &x, Vector &y) const override { inner->Mult(x, y); }
 };
 
-/// Newton solver that does not abort when the maximum number of iterations
-/// is reached (paper mode: fixed number of passes) and records statistics.
-class CountingNewton : public NewtonSolver
+/** Newton's method (exact Jacobian, Krylov inner solver) that reports a
+    non-finite residual through #failed instead of aborting, so that a steady
+    pseudo-time step can be retried with a smaller C_tau. In paper mode
+    (rel_tol = abs_tol = 0) it performs exactly max_iter passes. */
+class SafeNewton : public NewtonSolver
 {
 public:
-   mutable int total_lin = 0;
-   CountingNewton(MPI_Comm c) : NewtonSolver(c) { }
+   mutable bool failed = false;
+   mutable int lin_its = 0;
+   SafeNewton(MPI_Comm c) : NewtonSolver(c) { }
+   void Mult(const Vector &b, Vector &x) const override
+   {
+      failed = false;
+      lin_its = 0;
+      Vector rr(x.Size()), cc(x.Size());
+      if (!iterative_mode) { x = 0.0; }
+      oper->Mult(x, rr);
+      if (b.Size() == rr.Size()) { rr -= b; }
+      double norm0 = Norm(rr), norm = norm0;
+      if (!IsFinite(norm0)) { failed = true; converged = false; final_iter = 0; return; }
+      const double goal = std::max(rel_tol*norm0, abs_tol);
+      int it = 0;
+      converged = false;
+      for (; true; it++)
+      {
+         if (print_options.iterations)
+         {
+            mfem::out << "Newton iteration " << setw(2) << it << " : ||r|| = "
+                      << norm << (it ? ", ||r||/||r_0|| = " : "");
+            if (it) { mfem::out << norm/norm0; }
+            mfem::out << endl;
+         }
+         if (norm <= goal && (rel_tol > 0.0 || abs_tol > 0.0)) { converged = true; break; }
+         if (it >= max_iter) { break; }
+         prec->SetOperator(oper->GetGradient(x));
+         prec->Mult(rr, cc);
+         if (IterativeSolver *is = dynamic_cast<IterativeSolver*>(prec))
+         {
+            lin_its += is->GetNumIterations();
+         }
+         x -= cc;
+         oper->Mult(x, rr);
+         if (b.Size() == rr.Size()) { rr -= b; }
+         norm = Norm(rr);
+         if (!IsFinite(norm)) { failed = true; it++; break; }
+      }
+      final_iter = it;
+      final_norm = norm;
+   }
 };
 
 static int set_id(const string &s)
@@ -129,7 +171,7 @@ int main(int argc, char *argv[])
    int newton_pl = -1, lin_pl = -1;
    double dt = 1.0, cfl = 0.0, tfinal = -1.0, steady_tol = 1e-8;
    double newton_rtol = 1e-6, newton_atol = 1e-14, lin_rtol = 1e-4;
-   double dc_scale = 1.0, tau_reg = 1e-12;
+   double dc_scale = 1.0, tau_reg = 1e-12, cfl0 = -1.0, cfl_growth = 1.2;
 
    OptionsParser args(argc, argv);
    args.AddOption(&case_name, "-case", "--case", "Test case (S2, S3, S4, S6, H2, H3).");
@@ -149,6 +191,8 @@ int main(int argc, char *argv[])
    args.AddOption(&ode_type, "-s", "--ode-solver", "ODE solver: must be 21 (backward Euler).");
    args.AddOption(&dt, "-dt", "--time-step", "Time step (nominal dt with -cfl).");
    args.AddOption(&cfl, "-cfl", "--courant", "Local time stepping with this C_tau (<=0: global dt).");
+   args.AddOption(&cfl0, "-cfl0", "--courant-start", "Initial C_tau (ramped to -cfl; default -cfl).");
+   args.AddOption(&cfl_growth, "-cflg", "--courant-growth", "C_tau growth factor per step.");
    args.AddOption(&max_steps, "-ts", "--max-steps", "Maximum number of time steps.");
    args.AddOption(&tfinal, "-tf", "--final-time", "Final time (transient).");
    args.AddOption(&steady_tol, "-stol", "--steady-tol", "Relative drop of the steady residual.");
@@ -353,6 +397,17 @@ int main(int argc, char *argv[])
       pspaces[s]->GetRestrictionMatrix()->BooleanMult(*marks[s], tmark);
       FiniteElementSpace::MarkerToList(tmark, *ess[s]);
    }
+   {
+      long long ne[3] = { l0.Size(), l1.Size(), l2.Size() }, nc = 0, gne[3], gnc;
+      for (int i = 0; i < nd; i++) { nc += cons.Has(i) && fes_s.GetLocalTDofNumber(i) >= 0; }
+      MPI_Allreduce(ne, gne, 3, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+      MPI_Allreduce(&nc, &gnc, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+      if (myid == 0)
+      {
+         cout << "constrained nodes " << gnc << ", essential true dofs per block "
+              << gne[0] << " " << gne[1] << " " << gne[2] << endl;
+      }
+   }
    Array<Vector*> rhs({nullptr, nullptr, nullptr});
    form.SetEssentialTrueDofs(ess, rhs);
 
@@ -366,7 +421,7 @@ int main(int argc, char *argv[])
    gmres.SetKDim(kdim);
    gmres.SetPrintLevel(lin_pl);
    gmres.SetPreconditioner(prec);
-   CountingNewton newton(MPI_COMM_WORLD);
+   SafeNewton newton(MPI_COMM_WORLD);
    newton.iterative_mode = true;
    newton.SetSolver(gmres);
    newton.SetPrintLevel(newton_pl);
@@ -475,13 +530,33 @@ int main(int argc, char *argv[])
    double rel = 1.0;
    int total_newton = 0;
    if (vis_every > 0) { vis(0, t); }
+   const double cfl_target = cfl;
+   double cfl_cur = (cfl0 > 0.0) ? cfl0 : cfl;
+   int retries = 0;
+   BlockVector xsave(toff);
    while (step < max_steps && t < tfinal - 1e-12*fabs(tfinal))
    {
       double dts = dt;
       if (!cs.steady && t + dts > tfinal) { dts = tfinal - t; }
       P.dt_tau = dts;
+      P.cfl = cfl_target > 0.0 ? cfl_cur : 0.0;
       vol->ResetStats();
+      xsave = x;
+      const double tsave = t;
       ode.Step(x, t, dts);
+      if (newton.failed)
+      {
+         x = xsave; t = tsave;
+         if (!cs.steady || cfl_target <= 0.0 || ++retries > 20)
+         {
+            if (myid == 0) { cout << "Newton failed (non-finite residual), stop" << endl; }
+            break;
+         }
+         cfl_cur *= 0.25;
+         if (myid == 0) { cout << "Newton failed: retry with C_tau = " << cfl_cur << endl; }
+         continue;
+      }
+      if (cfl_target > 0.0) { cfl_cur = std::min(cfl_target, cfl_cur*cfl_growth); }
       step++;
       const int nits = newton.GetNumIterations();
       total_newton += nits;
