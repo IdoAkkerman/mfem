@@ -363,8 +363,17 @@ CEED_QFUNCTION_HELPER void hdiv_weakbc_residual_t(const HdivParams *prm,
       {
          rg[i][j] = -mu*(n[i]*ud[j] + n[j]*ud[i]);
       }
-      // Convection, as in miniapps/fluids/rbvms
-      if (hdiv_val(uun) >= 0.0) { rv[i] = rv[i] + prm->rho*uun*ud[i]; }
+      // Convection. Form 0 (conservative, -rho u (x) u in rg): the boundary
+      // flux rho (u.n) u~ with the upwind value u~ = u on outflow and the
+      // prescribed u_g on inflow, so that the form is consistent also where
+      // u.n != 0. Form 1 (advective): rho (u.n)(u - u_g) on outflow, as in
+      // miniapps/fluids/rbvms.
+      if (prm->form == 0)
+      {
+         rv[i] = rv[i] + prm->rho*uun*((hdiv_val(uun) >= 0.0) ? u[i] :
+                                       ug[i] + 0.0*u[0]);
+      }
+      else if (hdiv_val(uun) >= 0.0) { rv[i] = rv[i] + prm->rho*uun*ud[i]; }
    }
 }
 
