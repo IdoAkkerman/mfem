@@ -49,6 +49,23 @@ public:
    }
 };
 
+/** Lid-driven cavity with a regularized lid velocity
+    u = (16 x^2 (1 - x)^2, 0), which vanishes at the corners (no velocity
+    discontinuity there). */
+class RegularizedCavity : public Problem
+{
+public:
+   void Velocity(const Vector &x, real_t t, Vector &u) const override
+   {
+      u = 0.0;
+      if (t >= 0.0 && x(1) > 1.0 - 1e-8)
+      {
+         const real_t s = x(0)*(1.0 - x(0));
+         u(0) = 16.0*s*s;
+      }
+   }
+};
+
 /** Manufactured steady solution (2D):
       u = (sin(pi x) cos(pi y), -cos(pi x) sin(pi y)),  div u = 0,
       p = sin(pi x) sin(pi y),

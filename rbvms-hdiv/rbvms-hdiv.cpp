@@ -279,7 +279,8 @@ int main(int argc, char *argv[])
    args.AddOption(&problem_type, "-p", "--problem",
                   "Problem:\n\t"
                   " 1: lid-driven cavity (unit square)\n\t"
-                  " 2: manufactured steady solution (2D)");
+                  " 2: manufactured steady solution (2D)\n\t"
+                  " 3: lid-driven cavity, regularized lid 16 x^2 (1-x)^2");
    args.AddOption(&rho, "-rho", "--density", "Density.");
    args.AddOption(&mu, "-mu", "--viscosity", "Dynamic viscosity.");
    args.AddOption(&weak_bdr, "-wbc", "--weak-bdr",
@@ -370,6 +371,11 @@ int main(int argc, char *argv[])
    // Checks and output
    real_t fd_check = 0.0;
    bool ceed_check = false;
+   bool zero_ic = false;
+   args.AddOption(&zero_ic, "-zic", "--zero-ic", "-no-zic", "--no-zero-ic",
+                  "Start from zero velocity and pressure except for the\n\t"
+                  "essential (normal) velocity dofs (to check that the\n\t"
+                  "steady state does not depend on the start).");
    real_t dt_vis = -1.0;
    const char *vis_dir = "solution";
    int print_digits = 6;
@@ -414,6 +420,7 @@ int main(int argc, char *argv[])
    {
       case 1: problem.reset(new LidDrivenCavity); break;
       case 2: problem.reset(new Manufactured); break;
+      case 3: problem.reset(new RegularizedCavity); break;
       default: MFEM_ABORT("Unknown problem " << problem_type);
    }
    problem->rho = rho;
@@ -562,6 +569,16 @@ int main(int argc, char *argv[])
    }
    Array<int> ess_tdofs;
    u_space.GetEssentialTrueDofs(normal_marker, ess_tdofs);
+   if (zero_ic)
+   {
+      Vector xu0(xp.GetBlock(0));
+      xp = 0.0;
+      for (int i = 0; i < ess_tdofs.Size(); i++)
+      {
+         xp.GetBlock(0)(ess_tdofs[i]) = xu0(ess_tdofs[i]);
+      }
+      xp.SyncFromBlocks();
+   }
 
    // Preconditioner
    Solver *pc_mom;
