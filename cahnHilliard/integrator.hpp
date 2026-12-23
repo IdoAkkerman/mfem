@@ -36,16 +36,29 @@ protected:
    Vector shape, lap, in, out;
    DenseMatrix dshape, B, TB, T;
 
+   /** Shape data at the quadrature points of one element: per point the
+       weight*detJ, then shape (nd), physical gradients (nd x dim, column
+       major) and Laplacians (nd). The mesh and the space never change, so
+       the data of each element can be cached (SetCache()). */
+   bool use_cache = true;
+   std::vector<std::vector<real_t>> cache;
+   std::vector<real_t> work;
+
    const IntegrationRule &GetRule(const FiniteElement &el,
                                   ElementTransformation &Tr) const;
-   /// Fill the input matrix B (CH_NIN x ndof) and the point inputs.
-   void EvalPoint(const FiniteElement &el, ElementTransformation &Tr,
-                  const Vector &elfun, const Vector &elrate);
+   /// Return the shape data of the element of @a Tr (cached or computed).
+   const real_t *ShapeData(const FiniteElement &el, ElementTransformation &Tr,
+                           const IntegrationRule &ir);
+   /// Point inputs and the input matrix B (CH_NIN x ndof) from shape data.
+   void EvalPoint(int nd, const real_t *sd, const Vector &elfun,
+                  const Vector &elrate);
 
 public:
    CahnHilliardIntegrator(real_t alpha, real_t theta, int dim, int nq_ = 0);
 
    const CHParams &GetParams() const { return par; }
+   /// Cache the shape data per element (default: on). Results are identical.
+   void SetCache(bool c) { use_cache = c; cache.clear(); }
    int GetNumQuadPoints1D() const { return nq; }
 
    void SetTime(const real_t &t_) override { par.t = t_; }

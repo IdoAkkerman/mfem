@@ -44,7 +44,7 @@ if (MFEM_USE_MPI)
       COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
       ${MPIEXEC_PREFLAGS}
       $<TARGET_FILE:cahn-hilliard> -n 16 -a 300 -ms 30 -no-pv
-      -out ch_smoke
+      -out ch_smoke -spd 0
       ${MPIEXEC_POSTFLAGS})
     set_tests_properties(cahn-hilliard-smoke_np${MFEM_MPI_NP} PROPERTIES
       PASS_REGULAR_EXPRESSION "monotone decay")

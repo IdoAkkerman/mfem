@@ -223,6 +223,7 @@ int main(int argc, char *argv[])
    int snaps_per_decade = 4;
    bool paraview = true;
    bool check_jac = false;
+   bool shape_cache = true;
    real_t max_wall = 0.0;     // > 0: stop after this many seconds
 
    OptionsParser args(argc, argv);
@@ -273,6 +274,9 @@ int main(int argc, char *argv[])
    args.AddOption(&check_jac, "-check-jac", "--check-jacobian", "-no-check-jac",
                   "--no-check-jacobian",
                   "Finite-difference check of the Jacobian, then exit.");
+   args.AddOption(&shape_cache, "-cache", "--shape-cache", "-no-cache",
+                  "--no-shape-cache",
+                  "Cache the shape data per element (same results, faster).");
    args.AddOption(&max_wall, "-wall", "--max-wall",
                   "Stop after this many seconds of wall time (0: no limit).");
    args.ParseCheck();
@@ -336,6 +340,7 @@ int main(int argc, char *argv[])
 
    // 3. Form, solvers, time integrator
    auto *integ = new CahnHilliardIntegrator(alpha, theta, dim, nq);
+   integ->SetCache(shape_cache);
    ParTimeDepNonlinearForm form(&fes);
    form.AddTimeDepDomainIntegrator(integ);
 
@@ -488,13 +493,16 @@ int main(int argc, char *argv[])
    bool energy_increase = false;
    real_t E_prev = st.E;
    int n_increase = 0;
+   StopWatch sw_step, sw_mon;
    real_t max_rel_increase = 0.0, t_max_increase = 0.0;
    bool t_stalled = false;
    while (t < tf && step < max_steps)
    {
       real_t dt_in = dt;
       const real_t t_old = t;
+      sw_step.Start();
       ode->Step(X, t, dt);
+      sw_step.Stop();
       if (t == t_old && !t_stalled && root)
       {
          mfem::out << "Warning: at step " << step + 1 << " the time step "
@@ -507,7 +515,9 @@ int main(int argc, char *argv[])
       step++;
       const real_t dt_taken = adaptive ? aode->GetLastStepSize() : dt_in;
       c.SetFromTrueDofs(X);
+      sw_mon.Start();
       st = monitor.Compute();
+      sw_mon.Stop();
       monitor.Write(step, t, dt_taken, st, newton.its, gmres.its,
                     adaptive ? aode->GetNumRejectedSteps() : 0, newton.fails);
       if (!std::isnan(st.E) && !std::isnan(E_prev) && st.E > E_prev)
@@ -548,7 +558,9 @@ int main(int argc, char *argv[])
       {
          mfem::out << ", " << aode->GetNumRejectedSteps() << " rejected";
       }
-      mfem::out << ", t = " << t << ", wall " << tic_toc.RealTime() << " s\n"
+      mfem::out << ", t = " << t << ", wall " << tic_toc.RealTime() << " s"
+                << " (steps " << sw_step.RealTime() << " s, monitor "
+                << sw_mon.RealTime() << " s)\n"
                 << "  Newton: " << newton.calls << " solves, " << newton.its
                 << " iterations, " << newton.fails << " not converged; GMRES: "
                 << gmres.its << " iterations ("
