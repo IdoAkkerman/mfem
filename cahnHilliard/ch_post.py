@@ -190,7 +190,16 @@ def cmd_topo(args):
     # interface width: knots strictly inside (lo + 5%, hi - 5%) of the range
     a, b = lo + 0.05*(hi - lo), hi - 0.05*(hi - lo)
     if cuts is None:
-        cuts = [N//4, N//2, 3*N//4]
+        # cutlines through the centre of the minority phase (periodic mean),
+        # plus +-N/16, so that they cross the interface nearly normally
+        per = c[:-1, :-1]
+        low = per < 0.5
+        mino = low if low.sum() < (~low).sum() else ~low
+        ang = 2*np.pi*np.arange(N)/N
+        wx = mino.sum(axis=1)
+        cx = np.angle((wx*np.exp(1j*ang)).sum())
+        n0 = int(round((cx % (2*np.pi))/(2*np.pi)*N)) % N
+        cuts = sorted(set([(n0 - N//16) % N, n0, (n0 + N//16) % N]))
     widths = []
     mono = True
     for n in cuts:

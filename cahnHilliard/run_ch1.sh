@@ -11,3 +11,7 @@ run ch1/ch1_64  8 -n 64  $P
 run ch1/ch1_128 16 -n 128 $P
 run ch1/ch1_64_nq4 8 -n 64 $P -nq 4 -no-pv
 run ch1/ch1_64_p4 16 -n 64 -o 4 -a 3000 -cb 0.63 -seed 2 -nc 64
+# Remark 8: smaller perturbations (L = 5e-4: similar dynamics; L = 5e-5: the
+# paper found no phase separation)
+run ch1/ch1_64_L5e-4 8 -n 64 $P -L 5e-4 -spd 2
+run ch1/ch1_64_L5e-5 8 -n 64 $P -L 5e-5 -spd 2
