@@ -652,9 +652,8 @@ Diff CompareParSer(ParMesh &pmesh, const GridFunction &up, Mesh &smesh,
 
 TEST_CASE("NURBSNew H1 parallel ex1 equals serial", "[NURBSNew][Parallel]")
 {
-   int nranks, rank;
+   int nranks;
    MPI_Comm_size(MPI_COMM_WORLD, &nranks);
-   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
    const char *fname = GENERATE("../../data/square-disc-nurbs.mesh",
                                 "../../data/pipe-nurbs.mesh",
                                 "../../data/square-disc-nurbs-patch.mesh",
@@ -666,26 +665,23 @@ TEST_CASE("NURBSNew H1 parallel ex1 equals serial", "[NURBSNew][Parallel]")
    REQUIRE(smesh.HasNURBSCore());
    if (smesh.Dimension() < 3) { smesh.UniformRefinement(); }
 
+   // Whole patches, or boxes of knot spans with fewer patches than ranks
+   // (milestone 6), or any element partitioning (METIS on the elements):
+   // always the new core and the same discrete problem.
+   const bool metis = GENERATE(false, true);
+   if (metis && nranks > smesh.GetNE()) { return; }
    std::unique_ptr<int[]> part(
+      metis ? smesh.GeneratePartitioning(nranks) :
       smesh.GenerateNURBSCorePartitioning(nranks));
-   if (!part)
-   {
-      // fewer patches than ranks: an element partitioning; the parallel mesh
-      // uses the old core unless it happens to keep the patches whole
-      part.reset(smesh.GeneratePartitioning(nranks));
-   }
    const bool whole_patches = smesh.NURBSCorePartitioningIsPatchwise(part.get());
+   INFO("METIS " << metis << ", whole patches " << whole_patches);
    ParMesh pmesh(MPI_COMM_WORLD, smesh, part.get());
-   REQUIRE(pmesh.HasNURBSCore() == whole_patches);
-   REQUIRE(pmesh.IsNURBS() == !whole_patches);
+   REQUIRE(pmesh.HasNURBSCore());
+   REQUIRE(!pmesh.IsNURBS());
 
-   // ex1p refines the parallel mesh (new core only; the old ParMesh does not
-   // refine NURBS meshes)
-   if (whole_patches)
-   {
-      pmesh.UniformRefinement();
-      smesh.UniformRefinement();
-   }
+   // ex1p refines the parallel mesh
+   pmesh.UniformRefinement();
+   smesh.UniformRefinement();
 
    std::unique_ptr<FiniteElementCollection> sfec, pfec;
    if (order > 0)
@@ -698,12 +694,6 @@ TEST_CASE("NURBSNew H1 parallel ex1 equals serial", "[NURBSNew][Parallel]")
       sfec.reset(new NURBSFECollection);
       pfec.reset(new NURBSFECollection);
    }
-   if (!whole_patches && order > 0)
-   {
-      // the old core's degree-p space is the max-smooth B-spline space,
-      // the new one is geometry respecting: not the same space
-      return;
-   }
    FiniteElementSpace sfes(&smesh, sfec.get());
    ParFiniteElementSpace pfes(&pmesh, pfec.get());
    REQUIRE(pfes.GlobalTrueVSize() == sfes.GetTrueVSize());
@@ -714,17 +704,7 @@ TEST_CASE("NURBSNew H1 parallel ex1 equals serial", "[NURBSNew][Parallel]")
    SolveEx1(pfes, up);
 
    Array<int> emap;
-   if (whole_patches)
-   {
-      pmesh.GetNURBSCoreElementMap().Copy(emap);
-   }
-   else
-   {
-      for (int e = 0; e < smesh.GetNE(); e++)
-      {
-         if (part[e] == rank) { emap.Append(e); }
-      }
-   }
+   pmesh.GetNURBSCoreElementMap().Copy(emap);
    const Diff d = CompareParSer(pmesh, up, smesh, us, emap);
    REQUIRE(d.x < 1e-12);
    REQUIRE(d.umax > 0.0);
@@ -733,3 +713,60 @@ TEST_CASE("NURBSNew H1 parallel ex1 equals serial", "[NURBSNew][Parallel]")
 }
 
 #endif // MFEM_USE_MPI
+
+TEST_CASE("NURBSNew box partitioning", "[NURBSNew][NURBS]")
+{
+   // Milestone 6: with fewer patches than parts every patch is split into
+   // boxes of knot spans: every part is non-empty, lies in one patch and is
+   // a Cartesian product of span ranges; the parts of a patch tile it.
+   const char *fname = GENERATE("../../data/segment-nurbs.mesh",
+                                "../../data/square-nurbs.mesh",
+                                "../../data/disc-nurbs.mesh",
+                                "../../data/pipe-nurbs.mesh",
+                                "../../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh");
+   Mesh mesh(fname, 1, 1);
+   REQUIRE(mesh.HasNURBSCore());
+   for (int r = 0; r < 2; r++) { mesh.UniformRefinement(); }
+   const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
+   const int np = mext.NumPatches(), dim = mesh.Dimension();
+   for (int nparts = 1; nparts <= 24; nparts++)
+   {
+      CAPTURE(fname, nparts);
+      std::unique_ptr<int[]> part(mesh.GenerateNURBSCorePartitioning(nparts));
+      std::vector<int> count(nparts, 0), patch(nparts, -1);
+      std::vector<std::array<int, 3>> lo(nparts), hi(nparts);
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+         const int k = part[e];
+         REQUIRE((0 <= k && k < nparts));
+         int ijk[3] = {0, 0, 0};
+         const int p = mext.GetElementPatch(e, ijk);
+         if (count[k] == 0)
+         {
+            patch[k] = p;
+            for (int d = 0; d < 3; d++) { lo[k][d] = hi[k][d] = ijk[d]; }
+         }
+         for (int d = 0; d < 3; d++)
+         {
+            lo[k][d] = std::min(lo[k][d], ijk[d]);
+            hi[k][d] = std::max(hi[k][d], ijk[d]);
+         }
+         if (nparts >= np) { REQUIRE(patch[k] == p); }
+         count[k]++;
+      }
+      // more parts than elements: one element per part, the rest empty
+      for (int k = 0; k < nparts; k++)
+      {
+         REQUIRE(count[k] == ((nparts <= mesh.GetNE() || k < mesh.GetNE()) ?
+                              std::max(count[k], 1) : 0));
+      }
+      if (nparts < np) { continue; } // whole patches (METIS)
+      for (int k = 0; k < nparts; k++)
+      {
+         if (count[k] == 0) { continue; }
+         int box = 1;
+         for (int d = 0; d < dim; d++) { box *= hi[k][d] - lo[k][d] + 1; }
+         REQUIRE(box == count[k]); // a Cartesian product of span ranges
+      }
+   }
+}

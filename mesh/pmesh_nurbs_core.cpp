@@ -9,10 +9,11 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// The ParMesh side of the new NURBS core: whole patches per rank. The core
-// (patch topology, breakpoints, geometry spec) is global and replicated on
-// every rank, like the old ParNURBSExtension; the local elements map to the
-// elements of the core. See nurbs-redesign/IMPLEMENTATION.md.
+// The ParMesh side of the new NURBS core: whole patches or boxes of knot
+// spans per rank (any element partitioning works). The core (patch topology,
+// breakpoints, geometry spec) is global and replicated on every rank, like
+// the old ParNURBSExtension; the local elements map to the elements of the
+// core. See nurbs-redesign/IMPLEMENTATION.md.
 
 #include "../config/config.hpp"
 
@@ -51,17 +52,11 @@ void ParMesh::SetNURBSCoreMaps(const Mesh &gmesh, const int *part)
    const nurbs::MeshExtension &mext = *nurbs_core;
    MFEM_VERIFY(gmesh.GetNE() == mext.GetNE() && gmesh.GetNBE() == mext.GetNBE(),
                "internal error: topology and core differ");
-   nurbs_patch_rank.SetSize(mext.NumPatches());
-   for (int p = 0; p < mext.NumPatches(); p++)
-   {
-      nurbs_patch_rank[p] = part[mext.PatchElementOffset(p)];
-   }
+   nurbs_elem_rank.SetSize(gmesh.GetNE());
    nurbs_el_map.SetSize(0);
    for (int e = 0; e < gmesh.GetNE(); e++)
    {
-      int ijk[3];
-      MFEM_VERIFY(part[e] == nurbs_patch_rank[mext.GetElementPatch(e, ijk)],
-                  "the partitioning splits a patch");
+      nurbs_elem_rank[e] = part[e];
       if (part[e] == MyRank) { nurbs_el_map.Append(e); }
    }
    nurbs_bel_map.SetSize(0);
@@ -128,15 +123,47 @@ void ParMesh::NURBSCoreUniformRefinement(int rf)
    const nurbs::SpaceSpec fine_geom =
       Nodes->FESpace()->GetNURBSCore()->RefinedSpec(*fine);
 
-   // The refined global topology, partitioned by the patch ranks; a ParMesh
-   // built from it gives the local topology and the shared entities.
+   // The refined global topology; a fine element keeps the rank of the
+   // coarse element (knot span) that contains it. A ParMesh built from it
+   // gives the local topology and the shared entities.
    Mesh gtopo_mesh;
    MakeNURBSCoreTopology(*fine, spaceDim, gtopo_mesh);
    Array<int> part(gtopo_mesh.GetNE());
-   for (int e = 0; e < part.Size(); e++)
    {
-      int ijk[3];
-      part[e] = nurbs_patch_rank[fine->GetElementPatch(e, ijk)];
+      const nurbs::MeshExtension &coarse = *nurbs_core;
+      const int dim = coarse.Dimension();
+      // per patch and direction: fine span -> coarse span
+      std::vector<std::vector<Array<int>>> span_map(coarse.NumPatches());
+      for (int p = 0; p < coarse.NumPatches(); p++)
+      {
+         span_map[p].resize(dim);
+         for (int d = 0; d < dim; d++)
+         {
+            Vector cb, fb;
+            coarse.GetPatchBreakpoints(p, d, cb);
+            fine->GetPatchBreakpoints(p, d, fb);
+            Array<int> &m = span_map[p][d];
+            m.SetSize(fb.Size() - 1);
+            int s = 0;
+            for (int i = 0; i < m.Size(); i++)
+            {
+               const real_t mid = 0.5*(fb(i) + fb(i + 1));
+               while (s + 2 < cb.Size() && mid > cb(s + 1)) { s++; }
+               m[i] = s;
+            }
+         }
+      }
+      for (int e = 0; e < part.Size(); e++)
+      {
+         int ijk[3] = {0, 0, 0};
+         const int p = fine->GetElementPatch(e, ijk);
+         int ce = 0;
+         for (int d = dim - 1; d >= 0; d--)
+         {
+            ce = ce*coarse.PatchSpans(p, d) + span_map[p][d][ijk[d]];
+         }
+         part[e] = nurbs_elem_rank[coarse.PatchElementOffset(p) + ce];
+      }
    }
    {
       ParMesh pm(MyComm, gtopo_mesh, part.GetData());
@@ -170,7 +197,7 @@ void ParMesh::NURBSCoreUniformRefinement(int rf)
    SetNURBSCoreMaps(gtopo_mesh, part.GetData());
 
    // The spaces transfer their data from the previous mesh extension (an
-   // exact knot insertion, local to the patches of this rank).
+   // exact knot insertion; on a box it needs only local source DOFs).
    last_operation = Mesh::NONE;
    sequence++;
 

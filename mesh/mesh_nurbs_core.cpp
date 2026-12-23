@@ -13,7 +13,10 @@
 // a mesh read by the old reader, element topology, vertices, refinement and
 // the writer. See nurbs-redesign/IMPLEMENTATION.md.
 
+#include <algorithm>
+#include <array>
 #include <sstream>
+#include <vector>
 
 #include "mesh_headers.hpp"
 #include "../fem/fem.hpp"
@@ -116,7 +119,15 @@ int *Mesh::GenerateNURBSCorePartitioning(int nparts, int part_method) const
    MFEM_VERIFY(HasNURBSCore(), "not a NURBS mesh on the new core");
    const nurbs::MeshExtension &mext = *nurbs_core;
    const int np = mext.NumPatches();
-   if (np < nparts) { return nullptr; }
+   MFEM_VERIFY(nparts >= 1, "invalid number of parts " << nparts);
+   if (nparts > GetNE())
+   {
+      // one element (span) per part, the remaining parts are empty
+      int *part = new int[GetNE()];
+      for (int e = 0; e < GetNE(); e++) { part[e] = e; }
+      return part;
+   }
+   if (np < nparts) { return GenerateNURBSCoreBoxPartitioning(nparts); }
    Array<int> ppart(np);
    if (nparts == 1) { ppart = 0; }
    else
@@ -132,6 +143,112 @@ int *Mesh::GenerateNURBSCorePartitioning(int nparts, int part_method) const
       int ijk[3];
       part[e] = ppart[mext.GetElementPatch(e, ijk)];
    }
+   return part;
+}
+
+/// Split the box [lo, hi) of spans into @a k boxes by recursive bisection
+/// (each cut across the longest direction, the parts divided in proportion
+/// to the elements on each side), numbered from @a first; @a part_of_span
+/// gets the part of each span (direction 0 fastest, sizes @a n).
+static void SplitBox(int dim, const int n[3], const int lo[3], const int hi[3],
+                     int k, int first, Array<int> &part_of_span)
+{
+   int len[3] = {1, 1, 1}, ne = 1;
+   for (int d = 0; d < dim; d++) { len[d] = hi[d] - lo[d]; ne *= len[d]; }
+   MFEM_VERIFY(1 <= k && k <= ne, "internal error: box partitioning");
+   if (k == 1)
+   {
+      for (int z = lo[2]; z < (dim > 2 ? hi[2] : 1); z++)
+      {
+         for (int y = lo[1]; y < (dim > 1 ? hi[1] : 1); y++)
+         {
+            for (int x = lo[0]; x < hi[0]; x++)
+            {
+               part_of_span[x + n[0]*(y + n[1]*z)] = first;
+            }
+         }
+      }
+      return;
+   }
+   int d = 0;
+   for (int e = 1; e < dim; e++) { if (len[e] > len[d]) { d = e; } }
+   const int o = ne/len[d]; // elements per span in direction d
+   const int k1 = k/2;
+   const int c = std::min(len[d] - 1,
+                          std::max(1, int(std::lround(real_t(len[d])*k1/k))));
+   // parts of the left side: in proportion, every box non-empty
+   const int kl = std::min(std::min(k - 1, c*o),
+                           std::max(std::max(1, k - (len[d] - c)*o),
+                                    int(std::lround(real_t(k)*c/len[d]))));
+   int mid_hi[3] = {hi[0], hi[1], hi[2]}, mid_lo[3] = {lo[0], lo[1], lo[2]};
+   mid_hi[d] = lo[d] + c;
+   mid_lo[d] = lo[d] + c;
+   SplitBox(dim, n, lo, mid_hi, kl, first, part_of_span);
+   SplitBox(dim, n, mid_lo, hi, k - kl, first + kl, part_of_span);
+}
+
+int *Mesh::GenerateNURBSCoreBoxPartitioning(int nparts) const
+{
+   // Parts per patch in proportion to the elements (at least one, at most
+   // the elements of the patch, largest remainders first); each patch is
+   // then split into boxes of knot spans by recursive bisection.
+   const nurbs::MeshExtension &mext = *nurbs_core;
+   const int np = mext.NumPatches(), dim = mext.Dimension();
+   const int NE = GetNE();
+   MFEM_VERIFY(nparts >= np && nparts <= NE, "box partitioning: "
+               << nparts << " parts for " << np << " patches and " << NE
+               << " elements");
+   Array<int> ne(np), k(np);
+   std::vector<std::pair<real_t, int>> rem;
+   int assigned = 0;
+   for (int p = 0; p < np; p++)
+   {
+      ne[p] = 1;
+      for (int d = 0; d < dim; d++) { ne[p] *= mext.PatchSpans(p, d); }
+      const real_t share = real_t(nparts)*ne[p]/NE;
+      k[p] = std::max(1, std::min(ne[p], int(share)));
+      assigned += k[p];
+      rem.push_back({share - k[p], p});
+   }
+   std::sort(rem.begin(), rem.end(),
+             [](const std::pair<real_t, int> &x, const std::pair<real_t, int> &y)
+   { return x.first > y.first || (x.first == y.first && x.second < y.second); });
+   while (assigned < nparts)
+   {
+      for (auto &r : rem)
+      {
+         if (assigned < nparts && k[r.second] < ne[r.second])
+         {
+            k[r.second]++;
+            assigned++;
+         }
+      }
+   }
+   while (assigned > nparts)
+   {
+      for (auto it = rem.rbegin(); it != rem.rend(); ++it)
+      {
+         if (assigned > nparts && k[it->second] > 1)
+         {
+            k[it->second]--;
+            assigned--;
+         }
+      }
+   }
+
+   int *part = new int[NE];
+   int first = 0;
+   for (int p = 0; p < np; p++)
+   {
+      int n[3] = {1, 1, 1}, lo[3] = {0, 0, 0};
+      for (int d = 0; d < dim; d++) { n[d] = mext.PatchSpans(p, d); }
+      Array<int> part_of_span(ne[p]);
+      SplitBox(dim, n, lo, n, k[p], first, part_of_span);
+      const int e0 = mext.PatchElementOffset(p);
+      for (int l = 0; l < ne[p]; l++) { part[e0 + l] = part_of_span[l]; }
+      first += k[p];
+   }
+   MFEM_VERIFY(first == nparts, "internal error: box partitioning");
    return part;
 }
 

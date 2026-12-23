@@ -300,8 +300,8 @@ protected:
    GridFunction *nurbs_weights = nullptr;
    /** Parallel (ParMesh): the core is the global one; these map the local
        elements and boundary elements to those of the core, and give the
-       rank of every patch. Empty in serial (identity). */
-   Array<int> nurbs_el_map, nurbs_bel_map, nurbs_patch_rank;
+       rank of every element of the core. Empty in serial (identity). */
+   Array<int> nurbs_el_map, nurbs_bel_map, nurbs_elem_rank;
    /** The inserted breakpoints read from a v1.2 file (per knot class, in the
        class direction), until the conversion to the new core. */
    std::vector<Vector> nurbs_inserted_read;
@@ -1482,8 +1482,9 @@ public:
    /// Like GetNURBSCoreElementMap() for the boundary elements.
    const Array<int> &GetNURBSCoreBdrElementMap() const
    { return nurbs_bel_map; }
-   /// Rank of every patch (ParMesh); empty in serial.
-   const Array<int> &GetNURBSCorePatchRanks() const { return nurbs_patch_rank; }
+   /// Rank of every element of the core (ParMesh); empty in serial.
+   const Array<int> &GetNURBSCoreElementRanks() const
+   { return nurbs_elem_rank; }
 
    /** True if this old-core NURBS mesh can be converted to the new core
        (conforming, non-periodic patches, clamped knot vectors, no spacing
@@ -1494,16 +1495,26 @@ public:
        space and the DOF numbering change. */
    void ConvertToNURBSCore();
    /** Partitioning of the elements of a new-core NURBS mesh into @a nparts
-       parts made of whole patches (the patch topology is partitioned with
-       GeneratePartitioning(nparts, part_method)). Returns nullptr if there
-       are fewer patches than parts. Caller owns the result (delete[]). */
+       parts (DESIGN.md, "Parallel partitioning"). With at least as many
+       patches as parts, whole patches (the patch topology is partitioned
+       with GeneratePartitioning(nparts, part_method)). Otherwise every patch
+       gets a number of parts in proportion to its elements and is split into
+       boxes of knot spans (one range of spans per direction; recursive
+       bisection, a Cartesian grid where the counts allow it). Every
+       part is non-empty, unless there are more parts than elements: then
+       one element per part and the remaining parts are empty. Caller owns
+       the result (delete[]). */
    int *GenerateNURBSCorePartitioning(int nparts, int part_method = 1) const;
+   /** The box partitioning of GenerateNURBSCorePartitioning() (also with
+       more patches than parts it splits every patch into boxes of knot
+       spans; each patch gets at least one part, so @a nparts >= number of
+       patches). Caller owns the result (delete[]). */
+   int *GenerateNURBSCoreBoxPartitioning(int nparts) const;
    /** True if every patch of this new-core NURBS mesh lies in a single part
        of the element partitioning @a part. */
    bool NURBSCorePartitioningIsPatchwise(const int *part) const;
    /** A copy of this new-core NURBS mesh on the old core (written and read
-       back in the patch format). Used where the new core does not apply
-       yet, e.g. a parallel partitioning that splits patches. */
+       back in the patch format), e.g. to compare the two cores. */
    Mesh *NewOldNURBSCoreCopy() const;
 
    /** @brief The natural finite element collection of order @a order on this

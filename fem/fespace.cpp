@@ -2848,8 +2848,8 @@ void FiniteElementSpace::GetNURBSCoreLocalPatches(Array<int> &patches) const
    const nurbs::MeshExtension &mext = nurbs_sext->GetMeshExtension();
    const Array<int> &emap = mesh->GetNURBSCoreElementMap();
    Array<bool> local(mext.NumPatches());
-   // serial: no patch ranks, all patches are local (a rank may have none)
-   local = (mesh->GetNURBSCorePatchRanks().Size() == 0);
+   // serial: no element ranks, all patches are local (a rank may have none)
+   local = (mesh->GetNURBSCoreElementRanks().Size() == 0);
    for (int e = 0; e < emap.Size(); e++)
    {
       int ijk[3];

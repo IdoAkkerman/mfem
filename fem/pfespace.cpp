@@ -2679,11 +2679,12 @@ void ParFiniteElementSpace::ConstructTrueNURBSCoreDofs()
 {
    // The DOFs of the local elements, numbered as the global DOFs of the
    // space extension (FiniteElementSpace::UpdateNURBSCore). The group of a
-   // DOF: the ranks of the patches of the elements it is supported on.
+   // DOF: the ranks of the elements it is supported on. With boxes (patches
+   // split between ranks) this gives the band of p shared DOFs at a cut.
    const nurbs::MeshExtension &mext = nurbs_sext->GetMeshExtension();
-   const Array<int> &patch_rank = pmesh->GetNURBSCorePatchRanks();
+   const Array<int> &elem_rank = pmesh->GetNURBSCoreElementRanks();
    const Array<int> &ldof_gdof = GetNURBSCoreGlobalDofs();
-   MFEM_VERIFY(patch_rank.Size() == mext.NumPatches() &&
+   MFEM_VERIFY(elem_rank.Size() == mext.GetNE() &&
                ldof_gdof.Size() == ndofs, "invalid NURBS core maps");
 
    IntegerSet         group;
@@ -2704,9 +2705,7 @@ void ParFiniteElementSpace::ConstructTrueNURBSCoreDofs()
    }
    for (int i = 0; i < dof_rank.Size_of_connections(); i++)
    {
-      int ijk[3];
-      dof_rank.GetJ()[i] =
-         patch_rank[mext.GetElementPatch(dof_rank.GetJ()[i], ijk)];
+      dof_rank.GetJ()[i] = elem_rank[dof_rank.GetJ()[i]];
    }
 
    Array<int> scalar_ldof_group(ndofs);

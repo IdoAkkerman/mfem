@@ -436,17 +436,6 @@ TransferOperator::TransferOperator(const SpaceExtension &from,
      vdim(vdim_), ordering(ordering_), nfrom(nfrom_local), nto(nto_local)
 {
    Init(from, to, patches, &from_g2l, &to_g2l);
-   Array<bool> covered(nto);
-   covered = false;
-   for (const PatchData &d : pd)
-   {
-      for (int i = 0; i < d.to_map.Size(); i++) { covered[d.to_map[i]] = true; }
-   }
-   for (int i = 0; i < nto; i++)
-   {
-      MFEM_VERIFY(covered[i], "TransferOperator: local DOF " << i
-                  << " is not in a local patch");
-   }
 }
 
 void TransferOperator::Init(const SpaceExtension &from,
@@ -462,19 +451,13 @@ void TransferOperator::Init(const SpaceExtension &from,
                "TransferOperator: different patch topologies");
    const int dim = mt.Dimension();
    const int np = patches.Size();
-   pd = std::vector<PatchData>(np); // no relocation (Array is copy-only)
    Array<bool> written(nto);
    written = false;
-   // global -> local DOF (identity without maps)
+   // global -> local DOF (identity without maps; -1: not local)
    auto Local = [](const Array<int> *g2l, Array<int> &map)
    {
       if (!g2l) { return; }
-      for (int i = 0; i < map.Size(); i++)
-      {
-         map[i] = (*g2l)[map[i]];
-         MFEM_VERIFY(map[i] >= 0, "TransferOperator: a DOF of a local patch "
-                     "is not local");
-      }
+      for (int i = 0; i < map.Size(); i++) { map[i] = (*g2l)[map[i]]; }
    };
    // signed map -> DOFs and signs
    auto Split = [](const Array<int> &smap, Array<int> &map, Array<int> &sign)
@@ -487,52 +470,177 @@ void TransferOperator::Init(const SpaceExtension &from,
          sign[i] = (smap[i] >= 0) ? 1 : -1;
       }
    };
+   // tensor index <-> multi-index (direction 0 fastest)
+   auto Multi = [dim](int i, const int *n, int *m)
+   {
+      for (int k = 0; k < dim; k++) { m[k] = i % n[k]; i /= n[k]; }
+   };
+   auto Flat = [dim](const int *m, const int *n)
+   {
+      int i = 0;
+      for (int k = dim - 1; k >= 0; k--) { i = i*n[k] + m[k]; }
+      return i;
+   };
    MFEM_VERIFY(from.Type() == to.Type() &&
                from.NumComponents() == to.NumComponents(),
                "TransferOperator: different space types");
    const int nc = to.NumComponents();
-   pd = std::vector<PatchData>(np*nc); // no relocation (Array is copy-only)
+   pd.clear();
    for (int q = 0; q < np; q++)
    {
       const int p = patches[q];
       for (int c = 0; c < nc; c++)
       {
-         PatchData &d = pd[q*nc + c];
-         Split(from.ComponentDofMap(c, p), d.from_map, d.from_sign);
-         Split(to.ComponentDofMap(c, p), d.to_map, d.to_sign);
-         Local(from_g2l, d.from_map);
-         Local(to_g2l, d.to_map);
-         d.from_n.SetSize(dim);
-         d.to_n.SetSize(dim);
+         // the whole patch: maps, signs and the 1D operators
+         Array<int> fmap, fsign, tmap, tsign;
+         Split(from.ComponentDofMap(c, p), fmap, fsign);
+         Split(to.ComponentDofMap(c, p), tmap, tsign);
+         Local(from_g2l, fmap);
+         Local(to_g2l, tmap);
+         int fn[3] = {1, 1, 1}, tn[3] = {1, 1, 1};
+         std::vector<std::unique_ptr<SparseMatrix>> T;
          for (int k = 0; k < dim; k++)
          {
             const Knots &kf = from.ComponentKnots(c, p, k);
             const Knots &kt = to.ComponentKnots(c, p, k);
-            d.from_n[k] = kf.NumBasis();
-            d.to_n[k] = kt.NumBasis();
-            d.T.emplace_back(new SparseMatrix);
-            Transfer1D(kf, kt, *d.T.back());
+            fn[k] = kf.NumBasis();
+            tn[k] = kt.NumBasis();
+            T.emplace_back(new SparseMatrix);
+            Transfer1D(kf, kt, *T.back());
             MFEM_VERIFY(from.IsDerivativeScaled(c, k) ==
                         to.IsDerivativeScaled(c, k), "different spaces");
             if (from.IsDerivativeScaled(c, k))
             {
                // coefficients of the scaled bases: b = S_to^-1 T S_from a
-               SparseMatrix &T = *d.T.back();
                Vector sf, st;
                DerivativeScales(kf, sf);
                DerivativeScales(kt, st);
                st.Reciprocal();
-               T.ScaleColumns(sf);
-               T.ScaleRows(st);
+               T.back()->ScaleColumns(sf);
+               T.back()->ScaleRows(st);
             }
          }
-         d.owner.SetSize(d.to_map.Size());
-         for (int i = 0; i < d.to_map.Size(); i++)
+
+         // A part of a patch (parallel boxes): the bounding box of the local
+         // target DOFs, and the source range their rows need.
+         int lo[3] = {0, 0, 0}, hi[3] = {-1, -1, -1};
+         bool any = false;
+         for (int i = 0; i < tmap.Size(); i++)
          {
-            d.owner[i] = !written[d.to_map[i]];
-            written[d.to_map[i]] = true;
+            if (tmap[i] < 0) { continue; }
+            int m[3];
+            Multi(i, tn, m);
+            for (int k = 0; k < dim; k++)
+            {
+               lo[k] = any ? std::min(lo[k], m[k]) : m[k];
+               hi[k] = any ? std::max(hi[k], m[k]) : m[k];
+            }
+            any = true;
+         }
+         if (!any) { continue; }
+         int clo[3], chi[3];
+         pd.emplace_back(new PatchData);
+         PatchData &d = *pd.back();
+         d.from_n.SetSize(dim);
+         d.to_n.SetSize(dim);
+         for (int k = 0; k < dim; k++)
+         {
+            const SparseMatrix &Tk = *T[k];
+            clo[k] = fn[k];
+            chi[k] = -1;
+            for (int r = lo[k]; r <= hi[k]; r++)
+            {
+               for (int j = Tk.GetI()[r]; j < Tk.GetI()[r + 1]; j++)
+               {
+                  clo[k] = std::min(clo[k], Tk.GetJ()[j]);
+                  chi[k] = std::max(chi[k], Tk.GetJ()[j]);
+               }
+            }
+            MFEM_VERIFY(chi[k] >= clo[k], "internal error: empty rows");
+            d.to_n[k] = hi[k] - lo[k] + 1;
+            d.from_n[k] = chi[k] - clo[k] + 1;
+            auto *S = new SparseMatrix(d.to_n[k], d.from_n[k]);
+            for (int r = lo[k]; r <= hi[k]; r++)
+            {
+               for (int j = Tk.GetI()[r]; j < Tk.GetI()[r + 1]; j++)
+               {
+                  S->Set(r - lo[k], Tk.GetJ()[j] - clo[k], Tk.GetData()[j]);
+               }
+            }
+            S->Finalize();
+            d.T.emplace_back(S);
+         }
+         int tsub = 1, fsub = 1;
+         for (int k = 0; k < dim; k++) { tsub *= d.to_n[k]; fsub *= d.from_n[k]; }
+         d.to_map.SetSize(tsub);
+         d.to_sign.SetSize(tsub);
+         d.owner.SetSize(tsub);
+         for (int i = 0; i < tsub; i++)
+         {
+            int m[3];
+            Multi(i, d.to_n.GetData(), m);
+            for (int k = 0; k < dim; k++) { m[k] += lo[k]; }
+            const int f = Flat(m, tn);
+            d.to_map[i] = tmap[f];
+            d.to_sign[i] = tsign[f];
+         }
+         d.from_map.SetSize(fsub);
+         d.from_sign.SetSize(fsub);
+         for (int i = 0; i < fsub; i++)
+         {
+            int m[3];
+            Multi(i, d.from_n.GetData(), m);
+            for (int k = 0; k < dim; k++) { m[k] += clo[k]; }
+            const int f = Flat(m, fn);
+            d.from_map[i] = fmap[f];
+            d.from_sign[i] = fsign[f];
+         }
+         // Every source DOF a local target DOF depends on must be local (true
+         // for knot insertion: the support of such a source function contains
+         // the support of the target function, which meets a local element;
+         // so no data beyond the band is needed, also at box corners).
+         for (int i = 0; i < tsub; i++)
+         {
+            if (d.to_map[i] < 0) { continue; }
+            int m[3];
+            Multi(i, d.to_n.GetData(), m);
+            int jb[3] = {0, 0, 0}, je[3] = {1, 1, 1};
+            for (int k = 0; k < dim; k++)
+            {
+               jb[k] = d.T[k]->GetI()[m[k]];
+               je[k] = d.T[k]->GetI()[m[k] + 1];
+            }
+            for (int j2 = jb[2]; j2 < je[2]; j2++)
+            {
+               for (int j1 = jb[1]; j1 < je[1]; j1++)
+               {
+                  for (int j0 = jb[0]; j0 < je[0]; j0++)
+                  {
+                     const int jj[3] = {j0, j1, j2};
+                     int fm[3] = {0, 0, 0};
+                     for (int k = 0; k < dim; k++)
+                     {
+                        fm[k] = d.T[k]->GetJ()[jj[k]];
+                     }
+                     MFEM_VERIFY(d.from_map[Flat(fm, d.from_n.GetData())] >= 0,
+                                 "TransferOperator: a local target DOF needs "
+                                 "a source DOF that is not local");
+                  }
+               }
+            }
+         }
+         for (int i = 0; i < tsub; i++)
+         {
+            const int t = d.to_map[i];
+            d.owner[i] = (t >= 0) && !written[t];
+            if (t >= 0) { written[t] = true; }
          }
       }
+   }
+   for (int i = 0; i < nto; i++)
+   {
+      MFEM_VERIFY(written[i], "TransferOperator: a target DOF is in none of "
+                  "the patches");
    }
 }
 
@@ -546,15 +654,17 @@ void TransferOperator::Mult(const Vector &x, Vector &y) const
 {
    MFEM_VERIFY(x.Size() == Width() && y.Size() == Height(),
                "TransferOperator::Mult: invalid sizes");
-   for (const PatchData &d : pd)
+   for (const auto &dp : pd)
    {
+      const PatchData &d = *dp;
       const int Nf = d.from_map.Size(), Nt = d.to_map.Size();
       Vector xp(Nf*vdim), yp;
       for (int c = 0; c < vdim; c++)
       {
          for (int i = 0; i < Nf; i++)
          {
-            xp(i + Nf*c) = d.from_sign[i]*x(VIndex(d.from_map[i], c, nfrom));
+            xp(i + Nf*c) = (d.from_map[i] < 0) ? 0.0 :
+                           d.from_sign[i]*x(VIndex(d.from_map[i], c, nfrom));
          }
       }
       Array<const SparseMatrix*> A(static_cast<int>(d.T.size()));
@@ -578,8 +688,9 @@ void TransferOperator::MultTranspose(const Vector &x, Vector &y) const
    MFEM_VERIFY(x.Size() == Height() && y.Size() == Width(),
                "TransferOperator::MultTranspose: invalid sizes");
    y = 0.0;
-   for (const PatchData &d : pd)
+   for (const auto &dp : pd)
    {
+      const PatchData &d = *dp;
       const int Nf = d.from_map.Size(), Nt = d.to_map.Size();
       Vector xp(Nt*vdim), yp;
       for (int c = 0; c < vdim; c++)
@@ -602,6 +713,7 @@ void TransferOperator::MultTranspose(const Vector &x, Vector &y) const
       {
          for (int i = 0; i < Nf; i++)
          {
+            if (d.from_map[i] < 0) { continue; }
             y(VIndex(d.from_map[i], c, nfrom)) += d.from_sign[i]*yp(i + Nf*c);
          }
       }

@@ -4794,7 +4794,7 @@ Mesh::Mesh(const Mesh &mesh, bool copy_nodes)
       nurbs_geom = new nurbs::SpaceSpec(*mesh.nurbs_geom);
       mesh.nurbs_el_map.Copy(nurbs_el_map);
       mesh.nurbs_bel_map.Copy(nurbs_bel_map);
-      mesh.nurbs_patch_rank.Copy(nurbs_patch_rank);
+      mesh.nurbs_elem_rank.Copy(nurbs_elem_rank);
       const FiniteElementSpace *wfes = mesh.nurbs_weights->FESpace();
       FiniteElementCollection *wfec =
          FiniteElementCollection::New(wfes->FEColl()->Name());
@@ -11762,7 +11762,7 @@ void Mesh::Swap(Mesh& other, bool non_geometry)
       mfem::Swap(nurbs_weights, other.nurbs_weights);
       mfem::Swap(nurbs_el_map, other.nurbs_el_map);
       mfem::Swap(nurbs_bel_map, other.nurbs_bel_map);
-      mfem::Swap(nurbs_patch_rank, other.nurbs_patch_rank);
+      mfem::Swap(nurbs_elem_rank, other.nurbs_elem_rank);
       if (nurbs_weights) { nurbs_weights->FESpace()->UpdateMeshPointer(this); }
       if (other.nurbs_weights)
       {

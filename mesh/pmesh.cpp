@@ -114,26 +114,17 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh_in, const int *partitioning_,
    MPI_Comm_size(MyComm, &NRanks);
    MPI_Comm_rank(MyComm, &MyRank);
 
-   // New NURBS core: every rank gets whole patches. If the patches cannot be
-   // kept whole (more ranks than patches, or a given partitioning that splits
-   // patches), the parallel mesh uses the old core.
-   std::unique_ptr<Mesh> old_core_mesh;
+   // New NURBS core: whole patches or boxes of knot spans per rank
+   // (GenerateNURBSCorePartitioning); a given element partitioning is used
+   // as it is.
    std::unique_ptr<int[]> nurbs_part;
-   if (mesh_in.HasNURBSCore())
+   if (mesh_in.HasNURBSCore() && !partitioning_)
    {
-      if (!partitioning_)
-      {
-         nurbs_part.reset(mesh_in.GenerateNURBSCorePartitioning(NRanks,
-                                                                part_method));
-         partitioning_ = nurbs_part.get();
-      }
-      if (!partitioning_ ||
-          !mesh_in.NURBSCorePartitioningIsPatchwise(partitioning_))
-      {
-         old_core_mesh.reset(mesh_in.NewOldNURBSCoreCopy());
-      }
+      nurbs_part.reset(mesh_in.GenerateNURBSCorePartitioning(NRanks,
+                                                             part_method));
+      partitioning_ = nurbs_part.get();
    }
-   Mesh &mesh = old_core_mesh ? *old_core_mesh : mesh_in;
+   Mesh &mesh = mesh_in;
 
    Array<int> partitioning;
    Array<bool> activeBdrElem;

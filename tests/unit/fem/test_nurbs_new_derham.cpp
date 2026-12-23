@@ -720,13 +720,14 @@ void CompareVectorParSer(ParMesh &pmesh, const GridFunction &up, Mesh &smesh,
 
 TEST_CASE("NURBSNew de Rham parallel equals serial", "[NURBSNew][Parallel]")
 {
-   // H(curl) and H(div) (ex3, ex4 problems) and L2 on whole patches per
-   // rank: the parallel solution is the serial one, also after refinement of
-   // both (the parallel transfer of the signed DOFs).
+   // H(curl) and H(div) (ex3, ex4 problems) and L2 on whole patches or
+   // boxes per rank: the parallel solution is the serial one, also after
+   // refinement of both (the parallel transfer of the signed DOFs).
    int nranks;
    MPI_Comm_size(MPI_COMM_WORLD, &nranks);
    const char *fname = GENERATE("../../data/square-disc-nurbs.mesh",
                                 "../../data/square-disc-nurbs-patch.mesh",
+                                "../../miniapps/nurbs/meshes/two-squares-nurbs-rot.mesh",
                                 "../../data/ball-nurbs.mesh");
    const int prob = GENERATE(0, 1, 2);
    const int p = 1;
@@ -734,8 +735,8 @@ TEST_CASE("NURBSNew de Rham parallel equals serial", "[NURBSNew][Parallel]")
    Mesh smesh(fname, 1, 1);
    REQUIRE(smesh.HasNURBSCore());
    const int dim = smesh.Dimension();
+   // whole patches, or boxes with fewer patches than ranks
    std::unique_ptr<int[]> part(smesh.GenerateNURBSCorePartitioning(nranks));
-   if (!part) { return; } // fewer patches than ranks: old core
    ParMesh pmesh(MPI_COMM_WORLD, smesh, part.get());
    REQUIRE(pmesh.HasNURBSCore());
    if (dim == 2)

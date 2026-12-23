@@ -240,10 +240,12 @@ public:
                     int vdim, int ordering);
 
    /** @brief The transfer restricted to the @a patches (in parallel: the
-       patches of this rank), between local DOF numberings: @a from_g2l and
-       @a to_g2l map the DOFs of the spaces to local DOFs (-1: not local),
-       @a nfrom_local and @a nto_local are the local sizes. Every local
-       target DOF must be in one of the patches. */
+       patches with an element on this rank, whole or in boxes), between
+       local DOF numberings: @a from_g2l and @a to_g2l map the DOFs of the
+       spaces to local DOFs (-1: not local), @a nfrom_local and @a nto_local
+       are the local sizes. Every local target DOF must be in one of the
+       patches. A patch is applied on the bounding box of its local target
+       DOFs; the source DOFs these need are verified to be local. */
    TransferOperator(const SpaceExtension &from, const SpaceExtension &to,
                     int vdim, int ordering, const Array<int> &patches,
                     const Array<int> &from_g2l, int nfrom_local,
@@ -263,7 +265,7 @@ private:
       std::vector<std::unique_ptr<SparseMatrix>> T; // one per direction
       Array<bool> owner;             // to DOF written by this patch
    };
-   std::vector<PatchData> pd;
+   std::vector<std::unique_ptr<PatchData>> pd;
 
    int VIndex(int dof, int comp, int ndofs) const;
    void Init(const SpaceExtension &from, const SpaceExtension &to,

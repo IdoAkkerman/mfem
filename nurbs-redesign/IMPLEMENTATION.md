@@ -280,3 +280,44 @@ Each milestone is committed, tested and reported before the next.
     consistent across rotated patches.
   - Static condensation, hybridization and -pa are not available for the
     NURBS vector spaces (decision 6).
+
+## 10. As built: milestone 6 (parallel boxes)
+
+- **Partitioning** (`Mesh::GenerateNURBSCorePartitioning`):
+  - With at least as many patches as ranks: whole patches (METIS on the patch
+    graph), as in milestone 4.
+  - With fewer patches than ranks: boxes (`GenerateNURBSCoreBoxPartitioning`).
+    Each patch gets ranks in proportion to its elements (at least one), then
+    is split into boxes of knot spans by recursive bisection. A box is one
+    range of spans per direction, and the boxes tile the patch. A pure
+    Cartesian grid is not always possible (e.g. 5 ranks on a 4 x 4 patch).
+  - With more ranks than elements: one element per rank; the other ranks are
+    empty.
+  - Cuts fall only on existing knots. The space is never changed.
+- **Any element partitioning works.** The ParMesh keeps the rank of every
+  element of the core (it used to keep patch ranks). DOF groups are the ranks
+  of the elements in a DOF's support. At a cut this gives the band of p
+  shared DOFs automatically, with no identification logic of its own.
+  - The old-core fallback of milestone 4 is gone: a new-core mesh stays on the
+    new core for any partitioning, including a METIS element partitioning.
+  - `NewOldNURBSCoreCopy` remains for comparisons.
+- **Refinement.** A fine element inherits the rank of the coarse span that
+  contains it (found from the patch breakpoints).
+  - The transfer of a patch that is split between ranks uses the bounding box
+    of the local target DOFs and the source range their 1D rows need.
+  - **Box corners (DESIGN open question): no data beyond the band is needed.**
+    For knot insertion, a source function that a target function depends on
+    has a support containing the target's support. That support meets a local
+    element, so the source DOF is local. `TransferOperator::Init` verifies
+    this for every local target DOF.
+- **Deviation from DESIGN ("the serial extension is the local piece").** The
+  core is still global and replicated on every rank, so memory per rank is
+  O(global elements), as with the old core. Boxes are realized as element
+  partitions of that global core, not as local patches with open knot
+  vectors.
+  - The discrete problem is the same, and the tensor structure of a box is
+    used by the transfer.
+  - A distributed core (local boxes as open-knot patches) is the next step.
+    It would plug in below `ParMesh::SetupNURBSCore` and
+    `FiniteElementSpace::UpdateNURBSCore`; nothing above them depends on the
+    core being global.
