@@ -241,6 +241,7 @@ int main(int argc, char *argv[])
    bool paraview = true;
    bool check_jac = false;
    bool shape_cache = true;
+   bool reject_nonconv = true;
    real_t max_wall = 0.0;     // > 0: stop after this many seconds
 
    OptionsParser args(argc, argv);
@@ -298,6 +299,9 @@ int main(int argc, char *argv[])
    args.AddOption(&shape_cache, "-cache", "--shape-cache", "-no-cache",
                   "--no-shape-cache",
                   "Cache the shape data per element (same results, faster).");
+   args.AddOption(&reject_nonconv, "-rnf", "--reject-nonconverged", "-no-rnf",
+                  "--no-reject-nonconverged",
+                  "Reject an adaptive attempt with a non-converged Newton solve.");
    args.AddOption(&max_wall, "-wall", "--max-wall",
                   "Stop after this many seconds of wall time (0: no limit).");
    args.ParseCheck();
@@ -473,6 +477,12 @@ int main(int argc, char *argv[])
             fails_seen = newton.fails;
             last_xnorm = nrm;
             return nrm;
+         }
+         // An attempt with a non-converged Newton solve is rejected: e is
+         // set to 4 tol, so Algorithm 1 retries with 0.9 (1/4)^(1/2) dt.
+         if (reject_nonconv && attempt_failed)
+         {
+            return std::max(nrm, 4.0*tol*last_xnorm);
          }
          return std::max(nrm, std::numeric_limits<real_t>::epsilon()*last_xnorm);
       });
