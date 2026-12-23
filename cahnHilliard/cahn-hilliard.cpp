@@ -92,10 +92,24 @@ static void PeriodicPairs(int dim, Array<int> &master, Array<int> &slave)
 class CountingNewton : public NewtonSolver
 {
 public:
-   mutable int calls = 0, its = 0, fails = 0;
-   mutable int lin_its = 0;
-   IterativeSolver *lin = nullptr;
+   mutable int calls = 0, its = 0, fails = 0, diverged = 0;
+   real_t div_factor = 1e4;   ///< stop if ||r|| > div_factor*||r_0|| (0: never)
    CountingNewton(MPI_Comm comm) : NewtonSolver(comm) {}
+   /** Called after each linear solve, before the update: stop (as not
+       converged) a solve whose residual or correction is not finite, or whose
+       residual has grown by more than div_factor. Such a solve would fail
+       anyway; without this check it overflows and aborts GMRES. */
+   real_t ComputeScalingFactor(const Vector &x, const Vector &b) const override
+   {
+      const real_t nr = Norm(r), nc = Norm(c);
+      if (!IsFinite(nr) || !IsFinite(nc) ||
+          (div_factor > 0.0 && nr > div_factor*GetInitialNorm()))
+      {
+         diverged++;
+         return 0.0;
+      }
+      return 1.0;
+   }
    void Mult(const Vector &b, Vector &x) const override
    {
       NewtonSolver::Mult(b, x);
@@ -214,6 +228,7 @@ int main(int argc, char *argv[])
    real_t newton_rtol = 1e-4;
    real_t newton_atol = 0.0;
    int newton_maxit = 20;
+   real_t newton_div = 1e4;
    real_t lin_rtol = 1e-6;
    int lin_maxit = 1000;
    int kdim = 200;
@@ -262,6 +277,8 @@ int main(int argc, char *argv[])
    args.AddOption(&newton_atol, "-nat", "--newton-abs-tol",
                   "Newton abs. tolerance.");
    args.AddOption(&newton_maxit, "-ni", "--newton-maxit", "Newton max its.");
+   args.AddOption(&newton_div, "-ndiv", "--newton-divergence",
+                  "Stop a Newton solve when ||r|| > ndiv ||r_0|| (0: never).");
    args.AddOption(&lin_rtol, "-lt", "--linear-tol", "GMRES rel. tolerance.");
    args.AddOption(&lin_maxit, "-li", "--linear-maxit", "GMRES max its.");
    args.AddOption(&kdim, "-kd", "--krylov-dim", "GMRES restart.");
@@ -379,6 +396,7 @@ int main(int argc, char *argv[])
    newton.SetMaxIter(newton_maxit);
    newton.SetPrintLevel(print_level > 0 ? 1 : -1);
    newton.SetSolver(gmres);
+   newton.div_factor = newton_div;
 
    Evolution evo(form, newton);
    evo.SetConsistentStart(consistent_start);
@@ -607,7 +625,8 @@ int main(int argc, char *argv[])
                 << " (steps " << sw_step.RealTime() << " s, monitor "
                 << sw_mon.RealTime() << " s)\n"
                 << "  Newton: " << newton.calls << " solves, " << newton.its
-                << " iterations, " << newton.fails << " not converged; GMRES: "
+                << " iterations, " << newton.fails << " not converged ("
+                << newton.diverged << " stopped as diverging); GMRES: "
                 << gmres.its << " iterations ("
                 << (newton.its ? real_t(gmres.its)/newton.its : 0.0)
                 << " per Newton it), " << gmres.fails << " not converged\n"
