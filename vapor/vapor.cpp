@@ -313,12 +313,14 @@ class MonolithicPreconditioner : public Solver
    unique_ptr<HypreParMatrix> A;
    unique_ptr<Solver> s;
 public:
+   StopWatch sw_setup;   ///< time in SetOperator (matrix merge + setup)
    MonolithicPreconditioner(int type_, int ilu_k_)
       : Solver(0, false), type(type_), ilu_k(ilu_k_) { }
    void SetOperator(const Operator &op) override
    {
       height = op.Height(); width = op.Width();
       if (type == 0) { return; }
+      sw_setup.Start();
       const BlockOperator *B = dynamic_cast<const BlockOperator *>(&op);
       MFEM_VERIFY(B, "expected a BlockOperator");
       const int nb = B->NumRowBlocks();
@@ -349,6 +351,7 @@ public:
          amg->SetPrintLevel(0);
          s.reset(amg);
       }
+      sw_setup.Stop();
    }
    void Mult(const Vector &b, Vector &x) const override
    {
@@ -386,10 +389,13 @@ class CountingGMRES : public GMRESSolver
 {
 public:
    mutable int its = 0, fails = 0;
+   mutable StopWatch sw;
    CountingGMRES(MPI_Comm comm) : GMRESSolver(comm) {}
    void Mult(const Vector &b, Vector &x) const override
    {
+      sw.Start();
       GMRESSolver::Mult(b, x);
+      sw.Stop();
       its += GetNumIterations();
       if (!GetConverged()) { fails++; }
    }
@@ -558,9 +564,10 @@ int main(int argc, char *argv[])
    int max_steps = -1;
    int ode_type = 32;
    int seed = 1;
+   int src_quad = 0;
    real_t Re = -1, We = -1, kappa = -1, Cmu = -1, Ck = -1, gamma = -1;
    // Solvers
-   real_t newton_rtol = 1e-8, newton_atol = 1e-12;
+   real_t newton_rtol = 1e-6, newton_atol = 1e-12;
    int newton_maxit = 20;
    real_t lin_rtol = 1e-10, lin_atol = 0.0;
    int lin_maxit = 1000, kdim = 200;
@@ -597,6 +604,9 @@ int main(int argc, char *argv[])
                   "ODE solver: 32 implicit midpoint (or 50 = generalized-alpha "
                   "rho_inf = 1, algebraically the same). Others are invalid.");
    args.AddOption(&seed, "-seed", "--seed", "Seed of the random perturbations.");
+   args.AddOption(&src_quad, "-srcq", "--source-quadrature",
+                  "Manufactured forcing: 0 at t_{n+1/2}, 1 average of t_n and "
+                  "t_{n+1} (diagnostic).");
    args.AddOption(&Re, "-Re", "--reynolds", "Override Re (constant viscosity).");
    args.AddOption(&We, "-We", "--weber", "Override We.");
    args.AddOption(&kappa, "-kappa", "--kappa", "Override kappa (constant).");
@@ -789,10 +799,21 @@ int main(int argc, char *argv[])
    if (pb.name == "mms")
    {
       const VaporParams &p = integ->GetParams();
-      integ->SetSource([&p](const Vector &x, real_t t, double *src)
+      // t is t_{n+1/2} and p.dt = Dt/2. Default: forcing at t_{n+1/2};
+      // -srcq 1: trapezoidal average of t_n and t_{n+1} (diagnostic).
+      integ->SetSource([&p, src_quad](const Vector &x, real_t t, double *src)
       {
-         double f[3];
-         mms_forcing(x(0), t, p.mu0, p.We, p.k0, p.gamma, f);
+         double f[3], g[3];
+         if (src_quad == 0)
+         {
+            mms_forcing(x(0), t, p.mu0, p.We, p.k0, p.gamma, f);
+         }
+         else
+         {
+            mms_forcing(x(0), t - p.dt, p.mu0, p.We, p.k0, p.gamma, f);
+            mms_forcing(x(0), t + p.dt, p.mu0, p.We, p.k0, p.gamma, g);
+            for (int i = 0; i < 3; i++) { f[i] = 0.5*(f[i] + g[i]); }
+         }
          src[0] = f[0]; src[1] = f[1]; src[2] = f[2];
       });
    }
@@ -990,6 +1011,7 @@ int main(int argc, char *argv[])
    long step = 0;
    real_t next_snap = snap_dt;
    Vector Vold;
+   StopWatch sw_mon;
    for (step = 1; step <= nsteps; step++)
    {
       Vold = X.GetBlock(nf - 1);
@@ -1002,7 +1024,9 @@ int main(int argc, char *argv[])
       const bool conv = newton.GetConverged();
       update_fields();
       const real_t H_prev = st.H;
+      sw_mon.Start();
       st = monitor.Compute(Y);
+      sw_mon.Stop();
       monitor.Write(int(step), t, st, newton.last_its, gmres.its);
       if (st.H > H_prev)
       {
@@ -1169,6 +1193,10 @@ int main(int argc, char *argv[])
                 << gmres.its << " iterations ("
                 << (newton.its ? real_t(gmres.its)/newton.its : 0.0)
                 << " per Newton it), " << gmres.fails << " not converged\n"
+                << "  time: GMRES " << gmres.sw.RealTime()
+                << " s (incl. preconditioner application), preconditioner "
+                << "setup " << mpc.sw_setup.RealTime() << " s, monitor "
+                << sw_mon.RealTime() << " s\n"
                 << "  final: H " << st.H << ", E " << st.E << " (E - E0 = "
                 << st.E - st0.E << "), mass " << st.mass << ", rho in ["
                 << st.rmin << ", " << st.rmax << "], theta in [" << st.tmin
