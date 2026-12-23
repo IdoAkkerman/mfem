@@ -88,12 +88,55 @@ static void PeriodicPairs(int dim, Array<int> &master, Array<int> &slave)
    else { master = Array<int>({1, 3, 6}); slave = Array<int>({2, 5, 4}); }
 }
 
+/** Preconditioner wrapper that stops overflow from reaching GMRES. If the
+    global sum of squares of the input or the output of the wrapped
+    preconditioner is not finite, the output is set to zero and the flag `bad`
+    is raised (sticky until reset). GMRES then ends (beta = 0, or a zero Krylov
+    direction), and CountingNewton stops the Newton solve as not converged.
+    Without this a BoomerAMG overflow on a nearly divergent Newton iterate
+    aborts the run in GMRES (MFEM_VERIFY(IsFinite(beta))). */
+class GuardedSolver : public Solver
+{
+   Solver &s;
+   MPI_Comm comm;
+public:
+   mutable bool bad = false;
+   mutable int hits = 0;
+   GuardedSolver(Solver &s_, MPI_Comm comm_) : Solver(0, false), s(s_), comm(comm_) {}
+   void SetOperator(const Operator &op) override
+   {
+      height = op.Height(); width = op.Width();
+      if (!bad) { s.SetOperator(op); }
+   }
+   void Mult(const Vector &b, Vector &x) const override
+   {
+      // Global sums of squares of input and output, as in GMRES's Norm():
+      // entries can be finite while the sum overflows.
+      // (Collective decisions only: BoomerAMG is collective.)
+      double ss = bad ? 0.0 : b*b, gss_in = 0.0, gss_out = 0.0;
+      MPI_Allreduce(&ss, &gss_in, 1, MPI_DOUBLE, MPI_SUM, comm);
+      if (!bad && IsFinite(gss_in))
+      {
+         s.Mult(b, x);
+         ss = x*x;
+         MPI_Allreduce(&ss, &gss_out, 1, MPI_DOUBLE, MPI_SUM, comm);
+      }
+      if (bad || !IsFinite(gss_in) || !IsFinite(gss_out))
+      {
+         if (!bad) { hits++; }
+         bad = true;
+         x = 0.0;
+      }
+   }
+};
+
 /// Newton solver that accumulates iteration statistics.
 class CountingNewton : public NewtonSolver
 {
 public:
    mutable int calls = 0, its = 0, fails = 0, diverged = 0;
    real_t div_factor = 1e4;   ///< stop if ||r|| > div_factor*||r_0|| (0: never)
+   GuardedSolver *guard = nullptr;   ///< preconditioner overflow flag
    CountingNewton(MPI_Comm comm) : NewtonSolver(comm) {}
    /** Called after each linear solve, before the update: stop (as not
        converged) a solve whose residual or correction is not finite, or whose
@@ -102,7 +145,7 @@ public:
    real_t ComputeScalingFactor(const Vector &x, const Vector &b) const override
    {
       const real_t nr = Norm(r), nc = Norm(c);
-      if (!IsFinite(nr) || !IsFinite(nc) ||
+      if ((guard && guard->bad) || !IsFinite(nr) || !IsFinite(nc) ||
           (div_factor > 0.0 && nr > div_factor*GetInitialNorm()))
       {
          diverged++;
@@ -112,6 +155,7 @@ public:
    }
    void Mult(const Vector &b, Vector &x) const override
    {
+      if (guard) { guard->bad = false; }
       NewtonSolver::Mult(b, x);
       calls++;
       its += GetNumIterations();
@@ -124,10 +168,13 @@ class CountingGMRES : public GMRESSolver
 {
 public:
    mutable int its = 0, fails = 0;
+   const GuardedSolver *guard = nullptr;
    CountingGMRES(MPI_Comm comm) : GMRESSolver(comm) {}
    void Mult(const Vector &b, Vector &x) const override
    {
+      if (guard && guard->bad) { x = 0.0; fails++; return; }
       GMRESSolver::Mult(b, x);
+      if (guard && guard->bad) { x = 0.0; }
       its += GetNumIterations();
       if (!GetConverged()) { fails++; }
    }
@@ -391,7 +438,13 @@ int main(int argc, char *argv[])
    gmres.SetMaxIter(lin_maxit);
    gmres.SetKDim(kdim);
    gmres.SetPrintLevel(print_level > 1 ? 1 : -1);
-   if (pc) { gmres.SetPreconditioner(*pc); }
+   unique_ptr<GuardedSolver> gpc;
+   if (pc)
+   {
+      gpc.reset(new GuardedSolver(*pc, MPI_COMM_WORLD));
+      gmres.SetPreconditioner(*gpc);
+      gmres.guard = gpc.get();
+   }
 
    CountingNewton newton(MPI_COMM_WORLD);
    newton.iterative_mode = true;
@@ -401,6 +454,7 @@ int main(int argc, char *argv[])
    newton.SetPrintLevel(print_level > 0 ? 1 : -1);
    newton.SetSolver(gmres);
    newton.div_factor = newton_div;
+   newton.guard = gpc.get();
 
    Evolution evo(form, newton);
    evo.SetConsistentStart(consistent_start);
@@ -639,7 +693,8 @@ int main(int argc, char *argv[])
                 << newton.diverged << " stopped as diverging); GMRES: "
                 << gmres.its << " iterations ("
                 << (newton.its ? real_t(gmres.its)/newton.its : 0.0)
-                << " per Newton it), " << gmres.fails << " not converged\n"
+                << " per Newton it), " << gmres.fails << " not converged; "
+                << "preconditioner overflow stops: " << (gpc ? gpc->hits : 0) << "\n"
                 << "  accepted steps with a non-converged Newton solve: "
                 << accepted_with_fail << "\n"
                 << "  final: E " << st.E << ", M2 " << st.M[0] << ", M3 "
