@@ -230,6 +230,37 @@ inline Case make_case(const std::string &name)
       c.bcs = { in, top, plate, sym, out };
       c.rho_inf = 1.0; c.u_inf = 1.0; c.p_inf = pinf;
    }
+   else if (name == "H1" || name == "H1b")
+   {
+      // Poiseuille, [H] 5.1, Fig. 2-3; reconstruction Q7 (see REPORT):
+      // unit square, 4 x 5 elements, centreline y = 0 (tau_12 = 0, u2 = 0,
+      // T = 0.25), wall y = 1 (u = 0, T = 0.25), inlet x = 0 (u1 = 1 - y^2,
+      // u2 = 0, T = 0.25), exit x = 1 (p = 71.0). rho = 1, T = 0.25 and
+      // p = 71.0 give R = 284 (M = 0.1003 for U = 1). H1: Re = 1e4 on the
+      // channel width 2 (mu = 2e-4, exact dp = 4e-4); H1b: mu = 4e-4, which
+      // gives the paper's "theoretical" dp = 71.0008 - 71.0000.
+      const double T0 = 0.25, p0 = 71.0, R = p0/T0;
+      c.cv = R/(c.gamma - 1.0);
+      c.mu_law = SHK_MU_CONST;
+      c.mu0 = (name == "H1") ? 2.0e-4 : 4.0e-4;
+      const double mu = c.mu0;
+      c.mesh = [ = ]() { return cartesian(4, 5, 0.0, 1.0, 0.0, 1.0); };
+      // fully developed incompressible solution (exact up to O(M^2))
+      PrimFun ex = [ = ](const Vector &x, double, double q[5])
+      {
+         q[4] = p0 + 2.0*mu*(1.0 - x[0]);
+         q[1] = 1.0 - x[1]*x[1]; q[2] = 0.0; q[3] = T0; q[0] = q[4]/(R*T0);
+      };
+      c.ic = ex;
+      BCSpec wall; wall.attr = 3; wall.prio = 3; wall.wall = true;
+      wall.mask = BC_U1 | BC_U2 | BC_T; wall.g = ex;
+      BCSpec in; in.attr = 4; in.prio = 2; in.mask = BC_U1 | BC_U2 | BC_T; in.g = ex;
+      BCSpec sym; sym.attr = 1; sym.prio = 1; sym.mask = BC_U2 | BC_T; sym.g = ex;
+      sym.nat.no_shear = 1;
+      BCSpec out; out.attr = 2; out.prio = 1; out.mask = BC_P; out.g = ex; // merged with sym at the corner
+      c.bcs = { wall, in, sym, out };
+      c.rho_inf = p0/(R*T0); c.u_inf = 1.0; c.p_inf = p0;
+   }
    else
    {
       MFEM_ABORT("unknown case " << name);

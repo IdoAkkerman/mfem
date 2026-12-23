@@ -4,8 +4,8 @@
 # with local time stepping C_tau = 10 and Newton per pseudo-step.
 # Meshes 28x16 ... 224x128 (h = 0.05 ... 0.00625); Fig. 5.2.1 run with the
 # viscous outflow terms dropped (-onv 1); LS-only run on 112x64.
-source "$(dirname "$0")/common.sh"
 NP=${NP:-16}
+source "$(dirname "$0")/common.sh"
 for r in 1 2 3 4; do
    run -case S5 -rs $r -dc quad -dcz 0 -cfl 10 -cfl0 1 -cflg 1.1 -ts 2000 -stol 1e-8 -o S5_r$r | grep -E "finish|stop"
 done
