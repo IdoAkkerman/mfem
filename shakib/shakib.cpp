@@ -173,6 +173,7 @@ int main(int argc, char *argv[])
    double newton_rtol = 1e-6, newton_atol = 1e-14, lin_rtol = 1e-4;
    double dc_scale = 1.0, tau_reg = 1e-12, cfl0 = -1.0, cfl_growth = 1.2;
 
+   double check_tol = 0.0;
    OptionsParser args(argc, argv);
    args.AddOption(&case_name, "-case", "--case", "Test case (S2, S3, S4, S6, H2, H3).");
    args.AddOption(&vars, "-vars", "--variables", "Variable set: V, U, rho, p.");
@@ -215,6 +216,8 @@ int main(int argc, char *argv[])
                   "Outflow (attribute 2): drop viscous and heat terms ([S] Fig. 5.2.1).");
    args.AddOption(&newton_pl, "-npl", "--newton-print", "Newton print level.");
    args.AddOption(&lin_pl, "-lpl", "--linear-print", "GMRES print level.");
+   args.AddOption(&check_tol, "-check", "--check",
+                  "Smoke test: exit code 1 unless the final relative residual is finite and below this (>0).");
    args.Parse();
    if (!args.Good()) { if (myid == 0) { args.PrintUsage(cout); } return 1; }
    if (myid == 0) { args.PrintOptions(cout); }
@@ -751,6 +754,11 @@ int main(int argc, char *argv[])
               << sqrt(glob[0]/glob[1]) << endl;
          cout << "relative A0~-norm error of V: " << sqrt(fabs(glob[2])/glob[3]) << endl;
       }
+   }
+   if (check_tol > 0.0 && !(IsFinite(rel) && rel < check_tol))
+   {
+      if (myid == 0) { cout << "CHECK FAILED: rel_res " << rel << " >= " << check_tol << endl; }
+      return 1;
    }
    return 0;
 }

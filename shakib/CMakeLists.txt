@@ -31,3 +31,9 @@ add_mfem_miniapp(shakib-s1
   EXTRA_HEADERS qf_shakib.h
   LIBRARIES mfem)
 add_test(NAME shakib_s1 COMMAND $<TARGET_FILE:shakib-s1> -nmax 256 -o shakib_s1_test)
+
+# Smoke test: S2 (1D Mach-2 shock, entropy variables, DC-Quad), 20 pseudo-steps;
+# fails unless the steady residual has dropped by 1e3.
+add_test(NAME shakib_S2_np${MFEM_MPI_NP}
+  COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP} $<TARGET_FILE:shakib>
+  -case S2 -dc quad -dcz 0 -cfl 10 -ts 20 -vs -1 -pe 0 -o shakib_smoke -check 1e-3)
