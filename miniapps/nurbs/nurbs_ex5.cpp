@@ -95,7 +95,7 @@ int main(int argc, char *argv[])
    // 3. Read the mesh from the given mesh file. We can handle triangular,
    //    quadrilateral, tetrahedral, hexahedral, surface and volume meshes with
    //    the same code.
-   Mesh *mesh = new Mesh(mesh_file, 1, 1);
+   Mesh *mesh = new Mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh->Dimension();
 
    // 4. Refine the mesh to increase the resolution. In this example we do

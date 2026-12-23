@@ -348,9 +348,14 @@ public:
       H_DIV_R1D, /**< For 3-component vector fields in 1D; equivalent to a
                           direct sum of a VALUE basis and a pair of INTEGRAL
                           bases */
-      H_CURL_R1D /**< For 3-component vector fields in 1D; equivalent to a
+      H_CURL_R1D, /**< For 3-component vector fields in 1D; equivalent to a
                           direct sum of an INTEGRAL basis and a pair of VALUE
                           bases */
+      RATIONAL_VALUE /**< For scalar fields on a rational (NURBS) geometry;
+                          $ u(x) = \hat u(\hat x) / W(\hat x) $ with the
+                          weight function W of the transformation, see
+                          ElementTransformation::RationalWeight(). Used by
+                          the new NURBS core (nurbs::H1TensorElement). */
    };
 
    /** @brief Enumeration for DerivType: defines which derivative method
@@ -472,6 +477,19 @@ public:
        advance, where SDim >= #dim is the physical space dimension as described
        by @a Trans. */
    void CalcPhysDShape(ElementTransformation &Trans, DenseMatrix &dshape) const;
+
+   /** @brief Reference gradients of the scalar function the element maps to
+       physical space: the shape functions for VALUE, the rational functions
+       $ \hat\phi / W $ for RATIONAL_VALUE (quotient rule, W from @a Trans).
+       Size (#dof x #dim), set in advance. */
+   virtual void CalcMappedRefDShape(ElementTransformation &Trans,
+                                    DenseMatrix &dshape) const;
+
+   /** @brief Reference Hessians (packed as in CalcHessian()) of the scalar
+       function the element maps to physical space, see
+       CalcMappedRefDShape(). */
+   void CalcMappedRefHessian(ElementTransformation &Trans,
+                             DenseMatrix &hessian) const;
 
    /// Get a const reference to the nodes of the element
    const IntegrationRule & GetNodes() const { return Nodes; }

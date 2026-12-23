@@ -49,6 +49,14 @@ FiniteElementSpace::FiniteElementSpace(const FiniteElementSpace &orig,
    mesh_ = mesh_ ? mesh_ : orig.mesh;
    fec_ = fec_ ? fec_ : orig.fec;
 
+   if (orig.nurbs_sext)
+   {
+      MFEM_VERIFY(mesh_->HasNURBSCore(), "the mesh has no NURBS core");
+      nurbs_sext = new nurbs::SpaceExtension(*mesh_->GetNURBSCore(),
+                                             orig.nurbs_sext->Spec(),
+                                             orig.nurbs_sext->IsRational());
+   }
+
    NURBSExtension *nurbs_ext = NULL;
    if (orig.NURBSext && orig.NURBSext != orig.mesh->NURBSExt())
    {
@@ -88,6 +96,17 @@ FiniteElementSpace::FiniteElementSpace(Mesh *mesh, NURBSExtension *ext,
                                        const FiniteElementCollection *fec,
                                        int vdim, int ordering)
 { Constructor(mesh, ext, fec, vdim, ordering); }
+
+FiniteElementSpace::FiniteElementSpace(Mesh *mesh, nurbs::SpaceExtension *sext,
+                                       const FiniteElementCollection *fec,
+                                       int vdim, int ordering)
+{
+   MFEM_VERIFY(mesh->HasNURBSCore() &&
+               &sext->GetMeshExtension() == mesh->GetNURBSCore(),
+               "the space extension is not on the mesh's NURBS core");
+   nurbs_sext = sext;
+   Constructor(mesh, NULL, fec, vdim, ordering);
+}
 
 void FiniteElementSpace::CopyProlongationAndRestriction(
    const FiniteElementSpace &fes, const Array<int> *perm)
@@ -449,7 +468,7 @@ void FiniteElementSpace::BuildFaceToDofTable() const
 
    if (face_dof) { return; }
 
-   if (NURBSext) { BuildNURBSFaceToDofTable(); return; }
+   if (NURBSext || nurbs_sext) { BuildNURBSFaceToDofTable(); return; }
 
    Table *fc_dof = new Table;
    Array<int> dofs;
@@ -2623,7 +2642,16 @@ void FiniteElementSpace::Constructor(Mesh *mesh_, NURBSExtension *NURBSext_,
    const NURBSFECollection *nurbs_fec =
       dynamic_cast<const NURBSFECollection *>(fec_);
 
-   if (nurbs_fec)
+   if (nurbs_fec && NURBSext_ == NULL && mesh_->HasNURBSCore())
+   {
+      // New NURBS core
+      NURBSext = NULL;
+      own_ext = 0;
+      if (!nurbs_sext) { nurbs_sext = NewDefaultNURBSCore(); }
+      UpdateNURBSCore();
+      ConstructDoFTransArray();
+   }
+   else if (nurbs_fec)
    {
 
       if (NURBSext_ == NULL)
@@ -2700,6 +2728,117 @@ void FiniteElementSpace::ConstructDoFTransArray()
             new ND_PyramidDofTransformation(nd_pyr->GetOrder());
       }
    }
+}
+
+nurbs::SpaceExtension *FiniteElementSpace::NewDefaultNURBSCore() const
+{
+   // The natural NURBS space of degree p (decision 2): the geometry's space
+   // for the variable order (the order of the mesh), else geometry
+   // respecting (DESIGN.md, "Spaces").
+   const nurbs::MeshExtension &mext = *mesh->GetNURBSCore();
+   const nurbs::SpaceSpec &geom = mesh->GetNURBSGeometrySpec();
+   // NURBSFECollection::GetOrder() hides the base class method
+   const int p = static_cast<const NURBSFECollection*>(fec)->GetOrder();
+   MFEM_VERIFY(dynamic_cast<const NURBS_HDivFECollection*>(fec) == nullptr &&
+               dynamic_cast<const NURBS_HCurlFECollection*>(fec) == nullptr,
+               "H(div) and H(curl) NURBS spaces are not yet implemented on "
+               "the new NURBS core; load the mesh with NURBSCoreType::Old");
+   const nurbs::SpaceSpec spec =
+      (p == NURBSFECollection::VariableOrder) ? geom :
+      nurbs::SpaceExtension::GeometryRespectingSpec(mext, geom, p);
+   return new nurbs::SpaceExtension(mext, spec, true);
+}
+
+void FiniteElementSpace::UpdateNURBSCore()
+{
+   MFEM_VERIFY(nurbs_sext, "internal error");
+   nvdofs = nedofs = nfdofs = nbdofs = 0;
+   bdofs = NULL;
+   elem_fos = bdr_elem_fos = NULL;
+   face_dof = NULL;
+   face_to_be.DeleteAll();
+   const Array<int> &emap = mesh->GetNURBSCoreElementMap();
+   const Array<int> &bmap = mesh->GetNURBSCoreBdrElementMap();
+   if (emap.Size() == 0 &&
+       mesh->GetNE() == nurbs_sext->GetElementDofTable().Size())
+   {
+      // serial: the elements of the core
+      nurbs_ldof_gdof.DeleteAll();
+      nurbs_gdof_ldof.DeleteAll();
+      ndofs = nurbs_sext->GetNDofs();
+      elem_dof = new Table(nurbs_sext->GetElementDofTable());
+      bdr_elem_dof = new Table(nurbs_sext->GetBdrElementDofTable());
+   }
+   else
+   {
+      // restricted view: the DOFs of the local elements, numbered in the
+      // order of the global DOFs (consistent across ranks)
+      MFEM_VERIFY(emap.Size() == mesh->GetNE() && bmap.Size() == mesh->GetNBE(),
+                  "invalid NURBS core element maps");
+      const Table &gel = nurbs_sext->GetElementDofTable();
+      const Table &gbel = nurbs_sext->GetBdrElementDofTable();
+      nurbs_gdof_ldof.SetSize(nurbs_sext->GetNDofs());
+      nurbs_gdof_ldof = -1;
+      for (int e = 0; e < emap.Size(); e++)
+      {
+         const int *row = gel.GetRow(emap[e]);
+         for (int j = 0; j < gel.RowSize(emap[e]); j++)
+         {
+            nurbs_gdof_ldof[row[j]] = 0;
+         }
+      }
+      nurbs_ldof_gdof.SetSize(0);
+      for (int g = 0; g < nurbs_gdof_ldof.Size(); g++)
+      {
+         if (nurbs_gdof_ldof[g] == 0)
+         {
+            nurbs_gdof_ldof[g] = nurbs_ldof_gdof.Size();
+            nurbs_ldof_gdof.Append(g);
+         }
+      }
+      ndofs = nurbs_ldof_gdof.Size();
+      auto Restrict = [&](const Table &G, const Array<int> &map)
+      {
+         Table *T = new Table;
+         T->MakeI(map.Size());
+         for (int i = 0; i < map.Size(); i++)
+         {
+            T->AddColumnsInRow(i, G.RowSize(map[i]));
+         }
+         T->MakeJ();
+         for (int i = 0; i < map.Size(); i++)
+         {
+            const int *row = G.GetRow(map[i]);
+            for (int j = 0; j < G.RowSize(map[i]); j++)
+            {
+               const int l = nurbs_gdof_ldof[row[j]];
+               MFEM_VERIFY(l >= 0, "a boundary DOF is not local");
+               T->AddConnection(i, l);
+            }
+         }
+         T->ShiftUpI();
+         return T;
+      };
+      elem_dof = Restrict(gel, emap);
+      bdr_elem_dof = Restrict(gbel, bmap);
+   }
+   mesh_sequence = mesh->GetSequence();
+   sequence++;
+}
+
+void FiniteElementSpace::GetNURBSCoreLocalPatches(Array<int> &patches) const
+{
+   const nurbs::MeshExtension &mext = nurbs_sext->GetMeshExtension();
+   const Array<int> &emap = mesh->GetNURBSCoreElementMap();
+   Array<bool> local(mext.NumPatches());
+   local = (emap.Size() == 0);
+   for (int e = 0; e < emap.Size(); e++)
+   {
+      int ijk[3];
+      local[mext.GetElementPatch(emap[e], ijk)] = true;
+   }
+   patches.SetSize(0);
+   for (int p = 0; p < local.Size(); p++) { if (local[p]) { patches.Append(p); } }
 }
 
 NURBSExtension *FiniteElementSpace::StealNURBSext()
@@ -3754,7 +3893,7 @@ int FiniteElementSpace::GetFaceDofs(int face, Array<int> &dofs,
    // If face_dof is already built, use it.
    // If it is not and we have a NURBS space, build the face_dof and use it.
    if ((face_dof && variant == 0) ||
-       (NURBSext && (BuildNURBSFaceToDofTable(), true)))
+       ((NURBSext || nurbs_sext) && (BuildNURBSFaceToDofTable(), true)))
    {
       face_dof->GetRow(face, dofs);
       return fec->GetOrder();
@@ -3968,6 +4107,12 @@ const FiniteElement *FiniteElementSpace::GetFE(int i) const
                  ", maximum allowed:" << mesh->GetNE()-1);
    }
 
+   if (nurbs_sext)
+   {
+      const Array<int> &emap = mesh->GetNURBSCoreElementMap();
+      return nurbs_sext->GetElement(emap.Size() ? emap[i] : i);
+   }
+
    const FiniteElement *FE =
       fec->GetFE(mesh->GetElementGeometry(i), GetElementOrderImpl(i));
 
@@ -4004,6 +4149,12 @@ const FiniteElement *FiniteElementSpace::GetTypicalFE() const
 
 const FiniteElement *FiniteElementSpace::GetBE(int i) const
 {
+   if (nurbs_sext)
+   {
+      const Array<int> &bmap = mesh->GetNURBSCoreBdrElementMap();
+      return nurbs_sext->GetBdrElement(bmap.Size() ? bmap[i] : i);
+   }
+
    int order = fec->GetOrder();
 
    if (IsVariableOrder()) // determine order from adjacent element
@@ -4071,6 +4222,13 @@ const FiniteElement *FiniteElementSpace::GetFaceElement(int i) const
                   "NURBS mesh: only boundary faces are supported!");
       NURBSext->LoadBE(face_to_be[i], fe);
    }
+   else if (nurbs_sext)
+   {
+      if (!face_dof) { BuildNURBSFaceToDofTable(); }
+      MFEM_VERIFY(face_to_be[i] >= 0, "NURBS mesh (new core): only boundary "
+                  "faces are supported in this version");
+      fe = GetBE(face_to_be[i]);
+   }
 
    return fe;
 }
@@ -4103,6 +4261,7 @@ const FiniteElement *FiniteElementSpace::GetTypicalTraceElement() const
 FiniteElementSpace::~FiniteElementSpace()
 {
    Destroy();
+   delete nurbs_sext;
 }
 
 void FiniteElementSpace::Destroy()
@@ -4322,6 +4481,45 @@ void FiniteElementSpace::Update(bool want_transform)
    if (NURBSext)
    {
       UpdateNURBS();
+      return;
+   }
+
+   if (nurbs_sext)
+   {
+      // New NURBS core: the old space lives on the previous mesh extension.
+      // The transfer to the refined space is exact (knot insertion).
+      MFEM_VERIFY(!orders_changed, "not supported for NURBS spaces");
+      MFEM_VERIFY(mesh->GetPreviousNURBSCore() ==
+                  &nurbs_sext->GetMeshExtension(),
+                  "the NURBS space must be updated after each refinement");
+      nurbs::SpaceExtension *old_sext = nurbs_sext;
+      const nurbs::MeshExtension &mext = *mesh->GetNURBSCore();
+      nurbs_sext = new nurbs::SpaceExtension(mext, old_sext->RefinedSpec(mext),
+                                             old_sext->IsRational());
+      Array<int> old_g2l;
+      nurbs_gdof_ldof.Copy(old_g2l);
+      const int old_ndofs = ndofs;
+      Destroy(); // calls Th.Clear()
+      UpdateNURBSCore();
+      ConstructDoFTransArray();
+      if (want_transform)
+      {
+         if (old_g2l.Size() == 0)
+         {
+            Th.Reset(new nurbs::TransferOperator(*old_sext, *nurbs_sext, vdim,
+                                                 ordering));
+         }
+         else
+         {
+            Array<int> patches;
+            GetNURBSCoreLocalPatches(patches);
+            Th.Reset(new nurbs::TransferOperator(*old_sext, *nurbs_sext, vdim,
+                                                 ordering, patches, old_g2l,
+                                                 old_ndofs, nurbs_gdof_ldof,
+                                                 ndofs));
+         }
+      }
+      delete old_sext;
       return;
    }
 

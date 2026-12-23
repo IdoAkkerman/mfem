@@ -141,7 +141,8 @@ TEST_CASE("CalcDVShape","[2D/3D][HDiv/HCurl][Order]"
    std::string meshName = GENERATE("square-nurbs.mesh", "cube-nurbs.mesh");
    int order = GENERATE(1,2,3,4,5);
 
-   Mesh mesh("../../data/" + meshName, 1, 1);
+   // the old NURBS core API (NURBSExtension, H(div)/H(curl)) is tested here
+   Mesh mesh("../../data/" + meshName, 1, 1, true, NURBSCoreType::Old);
    mesh.UniformRefinement();
 
    Vector nodes, dx;

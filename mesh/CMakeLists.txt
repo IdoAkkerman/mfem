@@ -17,6 +17,7 @@ set(SRCS
   gmsh.cpp
   hexahedron.cpp
   mesh.cpp
+  mesh_nurbs_core.cpp
   mesh_operators.cpp
   mesh_readers.cpp
   mesh_hdf5.cpp

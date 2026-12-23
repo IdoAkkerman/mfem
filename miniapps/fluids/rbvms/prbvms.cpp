@@ -166,7 +166,7 @@ int main(int argc, char *argv[])
    if (Mpi::Root() && strcmp(device_config, "cpu") != 0) { device.Print(); }
 
    // 3. Read the mesh from the given mesh file.
-   Mesh mesh(mesh_file, 1, 1);
+   Mesh mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh.Dimension();
 
    // Refine mesh

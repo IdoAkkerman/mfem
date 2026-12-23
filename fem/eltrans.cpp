@@ -481,6 +481,76 @@ void IsoparametricTransformation::SetIdentityTransformation(
    geom = GeomType;
 }
 
+void ElementTransformation::RationalWeightDerivs(Vector &dW, Vector *d2W)
+{
+   const int dim = GetDimension();
+   dW.SetSize(dim);
+   dW = 0.0;
+   if (d2W) { d2W->SetSize((dim*(dim+1))/2); *d2W = 0.0; }
+}
+
+void IsoparametricTransformation::EvalRationalWeight(real_t &W, Vector &dW,
+                                                     Vector *d2W)
+{
+   MFEM_ASSERT(weights.Size() == FElem->GetDof(), "invalid weights");
+   const int dof = FElem->GetDof(), dim = FElem->GetDim();
+   shape.SetSize(dof);
+   FElem->CalcShape(*IntPoint, shape);
+   W = weights*shape;
+   dW.SetSize(dim);
+   dW = 0.0;
+   if (dim > 0)
+   {
+      dshape.SetSize(dof, dim);
+      FElem->CalcDShape(*IntPoint, dshape);
+      dshape.MultTranspose(weights, dW);
+   }
+   if (d2W)
+   {
+      const int size = (dim*(dim+1))/2;
+      d2W->SetSize(size);
+      *d2W = 0.0;
+      if (size > 0)
+      {
+         d2shape.SetSize(dof, size);
+         FElem->CalcHessian(*IntPoint, d2shape);
+         d2shape.MultTranspose(weights, *d2W);
+      }
+   }
+}
+
+real_t IsoparametricTransformation::RationalWeight()
+{
+   if (weights.Size() == 0) { return 1.0; }
+   if (!(EvalState & RATIONAL_MASK))
+   {
+      // the Jacobian of the rational map computes W and grad W
+      if (!(EvalState & JACOBIAN_MASK)) { Jacobian(); }
+      if (!(EvalState & RATIONAL_MASK))
+      {
+         EvalRationalWeight(rat_W, rat_dW, nullptr);
+         EvalState |= RATIONAL_MASK;
+      }
+   }
+   return rat_W;
+}
+
+void IsoparametricTransformation::RationalWeightDerivs(Vector &dW, Vector *d2W)
+{
+   if (weights.Size() == 0)
+   {
+      ElementTransformation::RationalWeightDerivs(dW, d2W);
+      return;
+   }
+   if (d2W)
+   {
+      EvalRationalWeight(rat_W, rat_dW, d2W);
+      EvalState |= RATIONAL_MASK;
+   }
+   else { RationalWeight(); }
+   dW = rat_dW;
+}
+
 const DenseMatrix &IsoparametricTransformation::EvalJacobian()
 {
    MFEM_ASSERT((EvalState & JACOBIAN_MASK) == 0, "");
@@ -490,7 +560,48 @@ const DenseMatrix &IsoparametricTransformation::EvalJacobian()
    if (dshape.Width() > 0)
    {
       FElem->CalcDShape(*IntPoint, dshape);
-      Mult(PointMat, dshape, dFdx);
+      if (weights.Size() == 0)
+      {
+         Mult(PointMat, dshape, dFdx);
+      }
+      else
+      {
+         // homogeneous map (W x, W): J = (grad(W x) - x grad(W)^t)/W
+         const int dof = FElem->GetDof(), dim = dshape.Width();
+         const int sdim = PointMat.Height();
+         shape.SetSize(dof);
+         FElem->CalcShape(*IntPoint, shape);
+         real_t W = 0.0;
+         real_t dW[3] = {0.0, 0.0, 0.0}, x[3] = {0.0, 0.0, 0.0};
+         dFdx = 0.0;
+         for (int j = 0; j < dof; j++)
+         {
+            const real_t wj = weights(j);
+            W += wj*shape(j);
+            for (int a = 0; a < dim; a++) { dW[a] += wj*dshape(j, a); }
+            for (int i = 0; i < sdim; i++)
+            {
+               x[i] += PointMat(i, j)*wj*shape(j);
+               for (int a = 0; a < dim; a++)
+               {
+                  dFdx(i, a) += PointMat(i, j)*wj*dshape(j, a);
+               }
+            }
+         }
+         for (int i = 0; i < sdim; i++)
+         {
+            x[i] /= W;
+            for (int a = 0; a < dim; a++)
+            {
+               dFdx(i, a) = (dFdx(i, a) - x[i]*dW[a])/W;
+            }
+         }
+         // W and grad W come for free here
+         rat_W = W;
+         rat_dW.SetSize(dim);
+         for (int a = 0; a < dim; a++) { rat_dW(a) = dW[a]; }
+         EvalState |= RATIONAL_MASK;
+      }
    }
    EvalState |= JACOBIAN_MASK;
 
@@ -506,8 +617,55 @@ const DenseMatrix &IsoparametricTransformation::EvalHessian()
    d2Fdx2.SetSize(PointMat.Height(), d2shape.Width());
    if (d2shape.Width() > 0)
    {
-      FElem->CalcHessian(*IntPoint, d2shape);
-      Mult(PointMat, d2shape, d2Fdx2);
+      if (weights.Size() == 0)
+      {
+         FElem->CalcHessian(*IntPoint, d2shape);
+         Mult(PointMat, d2shape, d2Fdx2);
+      }
+      else
+      {
+         // second-order quotient rule for x = X/W with X = sum w_j P_j phi_j:
+         // x_ab = (X_ab - x W_ab - W_a x_b - W_b x_a)/W
+         static const int sym_i[3][6] = {{0}, {0, 0, 1}, {0, 0, 0, 1, 1, 2}};
+         static const int sym_j[3][6] = {{0}, {0, 1, 1}, {0, 1, 2, 1, 2, 2}};
+         const int dof = FElem->GetDof(), size = d2shape.Width();
+         const int sdim = PointMat.Height();
+         const DenseMatrix &J = Jacobian(); // fills shape/dshape for x_a
+         DenseMatrix d2s(dof, size);
+         FElem->CalcHessian(*IntPoint, d2s);
+         shape.SetSize(dof);
+         FElem->CalcShape(*IntPoint, shape);
+         DenseMatrix ds(dof, Dim);
+         FElem->CalcDShape(*IntPoint, ds);
+         real_t W = 0.0, dW[3] = {0.0, 0.0, 0.0}, d2W[6] = {0, 0, 0, 0, 0, 0};
+         real_t x[3] = {0.0, 0.0, 0.0};
+         d2Fdx2 = 0.0;
+         for (int j = 0; j < dof; j++)
+         {
+            const real_t wj = weights(j);
+            W += wj*shape(j);
+            for (int a = 0; a < Dim; a++) { dW[a] += wj*ds(j, a); }
+            for (int ab = 0; ab < size; ab++) { d2W[ab] += wj*d2s(j, ab); }
+            for (int i = 0; i < sdim; i++)
+            {
+               x[i] += PointMat(i, j)*wj*shape(j);
+               for (int ab = 0; ab < size; ab++)
+               {
+                  d2Fdx2(i, ab) += PointMat(i, j)*wj*d2s(j, ab);
+               }
+            }
+         }
+         for (int i = 0; i < sdim; i++)
+         {
+            x[i] /= W;
+            for (int ab = 0; ab < size; ab++)
+            {
+               const int a = sym_i[Dim-1][ab], b = sym_j[Dim-1][ab];
+               d2Fdx2(i, ab) = (d2Fdx2(i, ab) - x[i]*d2W[ab] - dW[a]*J(i, b)
+                                - dW[b]*J(i, a))/W;
+            }
+         }
+      }
    }
    EvalState |= HESSIAN_MASK;
 
@@ -517,6 +675,8 @@ const DenseMatrix &IsoparametricTransformation::EvalHessian()
 const DenseMatrix &IsoparametricTransformation::EvalThirdDerivative()
 {
    MFEM_ASSERT((EvalState & THIRD_DERIV_MASK) == 0, "");
+   MFEM_VERIFY(weights.Size() == 0, "third derivatives of a rational map are "
+               "not implemented");
 
    const int Dim = FElem->GetDim();
    d3shape.SetSize(FElem->GetDof(), (Dim*(Dim+1)*(Dim+2))/6);
@@ -594,7 +754,20 @@ void IsoparametricTransformation::Transform (const IntegrationPoint &ip,
    trans.SetSize(PointMat.Height());
 
    FElem -> CalcShape(ip, shape);
+   if (weights.Size() == 0)
+   {
+      PointMat.Mult(shape, trans);
+      return;
+   }
+   // rational map: x = sum_j w_j P_j phi_j / sum_j w_j phi_j
+   real_t W = 0.0;
+   for (int j = 0; j < shape.Size(); j++)
+   {
+      shape(j) *= weights(j);
+      W += shape(j);
+   }
    PointMat.Mult(shape, trans);
+   trans /= W;
 }
 
 void IsoparametricTransformation::Transform (const IntegrationRule &ir,
@@ -612,6 +785,12 @@ void IsoparametricTransformation::Transform (const IntegrationRule &ir,
    for (j = 0; j < n; j++)
    {
       FElem -> CalcShape (ir.IntPoint(j), shape);
+      real_t W = 1.0;
+      if (weights.Size() > 0)
+      {
+         W = 0.0;
+         for (k = 0; k < dof; k++) { shape(k) *= weights(k); W += shape(k); }
+      }
       for (i = 0; i < dim; i++)
       {
          tr(i, j) = 0.0;
@@ -619,6 +798,7 @@ void IsoparametricTransformation::Transform (const IntegrationRule &ir,
          {
             tr(i, j) += PointMat(i, k) * shape(k);
          }
+         tr(i, j) /= W;
       }
    }
 }

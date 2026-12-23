@@ -230,7 +230,7 @@ int main(int argc, char *argv[])
    // 3. Read the serial mesh from the given mesh file on all processors. We can
    //    handle triangular, quadrilateral, tetrahedral and hexahedral meshes
    //    with the same code.
-   Mesh *mesh = new Mesh(mesh_file, 1, 1);
+   Mesh *mesh = new Mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh->Dimension();
 
    // 4. Define the ODE solver used for time integration. Several implicit

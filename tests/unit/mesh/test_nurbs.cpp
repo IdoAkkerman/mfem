@@ -25,8 +25,10 @@ using namespace mfem;
 TEST_CASE("NURBS knot insertion and removal", "[NURBS]")
 {
    auto mesh_fname = "../../data/pipe-nurbs.mesh";
-   Mesh mesh1(mesh_fname, 1, 1);
-   Mesh mesh2(mesh_fname, 1, 1);
+   Mesh mesh1(mesh_fname, 1, 1, true,
+              NURBSCoreType::Old);
+   Mesh mesh2(mesh_fname, 1, 1, true,
+              NURBSCoreType::Old);
 
    Vector k0(1);
    Vector k1(1);
@@ -62,8 +64,10 @@ TEST_CASE("NURBS refinement and coarsening by spacing formulas", "[NURBS]")
    auto mesh_fname = GENERATE("../../data/beam-quad-nurbs-sf.mesh",
                               "../../data/square-nurbs-pw.mesh");
 
-   Mesh mesh1(mesh_fname, 1, 1);
-   Mesh mesh2(mesh_fname, 1, 1);
+   Mesh mesh1(mesh_fname, 1, 1, true,
+              NURBSCoreType::Old);
+   Mesh mesh2(mesh_fname, 1, 1, true,
+              NURBSCoreType::Old);
 
    const bool beam = mesh1.GetNE() > 1;
 
@@ -107,7 +111,8 @@ TEST_CASE("NURBS mesh reconstruction", "[NURBS]")
                "../../miniapps/nurbs/meshes/plus-nurbs-permuted.mesh",
                "../../miniapps/nurbs/meshes/ijk-hex-nurbs.mesh");
 
-   Mesh mesh1(mesh_fname, 1, 1);
+   Mesh mesh1(mesh_fname, 1, 1, true,
+              NURBSCoreType::Old);
 
    // Reconstruct mesh using patches + topology
    Array<NURBSPatch*> patches;
@@ -161,13 +166,16 @@ TEST_CASE("Native NURBS HDF5 round trip", "[NURBS][HDF5]")
                             (TestCase{"../../data/nc-nurbs3d.mesh", "nurbs-nc-v10-test.h5",
                                       "MFEM NURBS NC-patch mesh v1.0", true}));
 
-   Mesh original(test.input, 1, 1);
+   Mesh original(test.input, 1, 1, true,
+                 NURBSCoreType::Old);
    REQUIRE(original.NURBSext != nullptr);
    REQUIRE(original.NURBSext->NonconformingPatches() == test.nc_patch);
 
    original.SaveNURBSHDF5(test.output);
-   Mesh restored(test.output, 1, 1);
-   Mesh restored2 = Mesh::LoadFromFile(test.output, 1, 1);
+   Mesh restored(test.output, 1, 1, true,
+                 NURBSCoreType::Old);
+   Mesh restored2 = Mesh::LoadFromFile(test.output, 1, 1, true,
+                                       NURBSCoreType::Old);
 
    REQUIRE(restored.NURBSext != nullptr);
    REQUIRE(restored2.NURBSext != nullptr);
@@ -450,7 +458,8 @@ TEST_CASE("NURBS knotvector orientation", "[NURBS]")
 {
    // This will fail to load without CorrectPatchTopoOrientations
    auto mesh_fname = "../../miniapps/nurbs/meshes/3patch-nurbs-flipedge.mesh";
-   Mesh mesh(mesh_fname, 1, 1);
+   Mesh mesh(mesh_fname, 1, 1, true,
+                  NURBSCoreType::Old);
    REQUIRE(mesh.NURBSExt()->CheckPatches());
 }
 
@@ -459,7 +468,8 @@ TEST_CASE("NURBS NC-patch mesh loading", "[NURBS]")
    auto mesh_fname = GENERATE("../../data/nc3-nurbs.mesh",
                               "../../data/nc-nurbs3d.mesh");
 
-   Mesh mesh(mesh_fname, 1, 1);
+   Mesh mesh(mesh_fname, 1, 1, true,
+                  NURBSCoreType::Old);
    const int dim = mesh.Dimension();
    const int ne = dim == 2 ? 6 : 24;
    REQUIRE(mesh.GetNE() == ne);
@@ -513,7 +523,8 @@ TEST_CASE("NURBS 1D variable-order mesh load", "[NURBS]")
       return e;
    }();
 
-   Mesh mesh(mesh_fname, 1, 0);
+   Mesh mesh(mesh_fname, 1, 0, true,
+                  NURBSCoreType::Old);
 
    // Basic mesh properties
    REQUIRE(mesh.Dimension() == 1);
@@ -589,7 +600,8 @@ TEST_CASE("NURBS 1D shared KnotVector in patches", "[NURBS]")
    SECTION("Same orientation")
    {
       const auto mesh_fname = "./data/nurbs-segments-same-orientation.mesh";
-      Mesh mesh(mesh_fname, 1, 0);
+      Mesh mesh(mesh_fname, 1, 0, true,
+                  NURBSCoreType::Old);
 
       REQUIRE(mesh.NURBSExt() != nullptr);
       REQUIRE(mesh.Dimension() == 1);
@@ -614,7 +626,8 @@ TEST_CASE("NURBS 1D shared KnotVector in patches", "[NURBS]")
    SECTION("Opposite orientation")
    {
       const auto mesh_fname = "./data/nurbs-segments-opposite-orientation.mesh";
-      Mesh mesh(mesh_fname, 1, 0);
+      Mesh mesh(mesh_fname, 1, 0, true,
+                  NURBSCoreType::Old);
 
       REQUIRE(mesh.NURBSExt() != nullptr);
       REQUIRE(mesh.Dimension() == 1);
@@ -647,7 +660,8 @@ TEST_CASE("NURBS NC-patch large meshes", "[MFEMData][NURBS]")
 
    const std::string & fpath = (mfem_data_dir + "/nurbs/nc_patch/");
 
-   Mesh mesh(fpath + mesh_fname, 1, 1);
+   Mesh mesh(fpath + mesh_fname, 1, 1, true,
+                  NURBSCoreType::Old);
    const int dim = mesh.Dimension();
    const int ne = mesh.GetNE();
 
@@ -711,7 +725,8 @@ std::string MeshString(int dim, bool permuted)
 Mesh *MakeMesh(int dim, int N, bool permuted, bool nonuniform)
 {
    std::istringstream in(MeshString(dim, permuted));
-   Mesh *mesh = new Mesh(in, 1, 1);
+   Mesh *mesh = new Mesh(in, 1, 1, true,
+                  NURBSCoreType::Old);
    const int nkv = mesh->NURBSExt()->GetNKV();
    Array<Vector *> knots(nkv);
    for (int k = 0; k < nkv; k++)

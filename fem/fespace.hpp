@@ -74,6 +74,7 @@ struct pRefinement
 
 // Forward declarations
 class NURBSExtension;
+namespace nurbs { class SpaceExtension; }
 class BilinearFormIntegrator;
 class QuadratureSpace;
 class QuadratureInterpolator;
@@ -290,6 +291,20 @@ protected:
    Array<NURBSExtension*> VNURBSext;
    int own_ext;
    mutable Array<int> face_to_be; // NURBS FE space only
+
+   /** The space extension of the new NURBS core (owned), for a NURBS space
+       on a mesh with Mesh::HasNURBSCore(); null otherwise. */
+   nurbs::SpaceExtension *nurbs_sext = nullptr;
+   /** Parallel (restricted view of the space extension, see
+       Mesh::GetNURBSCoreElementMap()): local DOF -> DOF of nurbs_sext, and
+       the inverse (-1: not local). Empty in serial. */
+   Array<int> nurbs_ldof_gdof, nurbs_gdof_ldof;
+   /// Patches of the local elements (restricted view), for the transfer.
+   void GetNURBSCoreLocalPatches(Array<int> &patches) const;
+   /// Build the DOF tables of a new-core NURBS space from nurbs_sext.
+   void UpdateNURBSCore();
+   /// The default new-core space of the NURBS collection fec (see .cpp).
+   nurbs::SpaceExtension *NewDefaultNURBSCore() const;
 
    Array<StatelessDofTransformation *> DoFTransArray;
    mutable DofTransformation DoFTrans;
@@ -634,6 +649,14 @@ public:
                       const FiniteElementCollection *fec,
                       int vdim = 1, int ordering = Ordering::byNODES);
 
+   /** @brief Construct a NURBS space of the new core with the given space
+       extension @a sext (owned; it must be built on the mesh extension of
+       @a mesh). @a fec must be a NURBSFECollection; it only names the
+       space. */
+   FiniteElementSpace(Mesh *mesh, nurbs::SpaceExtension *sext,
+                      const FiniteElementCollection *fec,
+                      int vdim = 1, int ordering = Ordering::byNODES);
+
    /// Copy assignment not supported
    FiniteElementSpace& operator=(const FiniteElementSpace&) = delete;
 
@@ -648,6 +671,16 @@ public:
 
    const NURBSExtension *GetNURBSext() const { return NURBSext; }
    NURBSExtension *GetNURBSext() { return NURBSext; }
+
+   /** @brief The space extension of the new NURBS core, or null. A new-core
+       space is not IsNURBS() (that refers to the old core). */
+   const nurbs::SpaceExtension *GetNURBSCore() const { return nurbs_sext; }
+   /** Local DOF -> DOF of GetNURBSCore() in parallel (the space extension is
+       global, the space holds the DOFs of the local patches); empty in
+       serial, where the numbering is that of GetNURBSCore(). */
+   const Array<int> &GetNURBSCoreGlobalDofs() const { return nurbs_ldof_gdof; }
+   /// True for a NURBS space on either core.
+   bool IsAnyNURBS() const { return NURBSext || nurbs_sext; }
    NURBSExtension *StealNURBSext();
    void OwnNURBSext(NURBSExtension *NURBSext = NULL);
 

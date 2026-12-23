@@ -366,6 +366,7 @@ void Mesh::GetElementTransformation(int i,
    ElTr->ElementType = ElementTransformation::ELEMENT;
    ElTr->mesh = this;
    ElTr->Reset();
+   ElTr->ClearWeights();
    if (Nodes == NULL)
    {
       GetPointMatrix(i, ElTr->GetPointMat());
@@ -388,6 +389,12 @@ void Mesh::GetElementTransformation(int i,
          }
       }
       ElTr->SetFE(Nodes->FESpace()->GetFE(i));
+      if (NURBSCoreNodes())
+      {
+         Array<int> dofs;
+         Nodes->FESpace()->GetElementDofs(i, dofs);
+         ApplyNURBSCoreWeights(dofs, ElTr);
+      }
    }
 }
 
@@ -429,6 +436,7 @@ void Mesh::GetElementTransformation(int i, const Vector &nodes,
    ElTr->mesh = this;
    DenseMatrix &pm = ElTr->GetPointMat();
    ElTr->Reset();
+   ElTr->ClearWeights();
    nodes.HostRead();
    if (Nodes == NULL)
    {
@@ -461,6 +469,12 @@ void Mesh::GetElementTransformation(int i, const Vector &nodes,
          }
       }
       ElTr->SetFE(Nodes->FESpace()->GetFE(i));
+      if (NURBSCoreNodes())
+      {
+         Array<int> dofs;
+         Nodes->FESpace()->GetElementDofs(i, dofs);
+         ApplyNURBSCoreWeights(dofs, ElTr);
+      }
    }
 }
 
@@ -473,6 +487,7 @@ void Mesh::GetBdrElementTransformation(int i,
    ElTr->mesh = this;
    DenseMatrix &pm = ElTr->GetPointMat();
    ElTr->Reset();
+   ElTr->ClearWeights();
    if (Nodes == NULL)
    {
       GetBdrPointMatrix(i, pm);
@@ -497,6 +512,12 @@ void Mesh::GetBdrElementTransformation(int i,
             }
          }
          ElTr->SetFE(bdr_el);
+         if (NURBSCoreNodes())
+         {
+            Array<int> dofs;
+            Nodes->FESpace()->GetBdrElementDofs(i, dofs);
+            ApplyNURBSCoreWeights(dofs, ElTr);
+         }
       }
       else // L2 Nodes (e.g., periodic mesh)
       {
@@ -545,6 +566,7 @@ void Mesh::GetFaceTransformation(int FaceNo,
    FTr->mesh = this;
    DenseMatrix &pm = FTr->GetPointMat();
    FTr->Reset();
+   FTr->ClearWeights();
    if (Nodes == NULL)
    {
       const int *v = (Dim == 1) ? &FaceNo : faces[FaceNo]->GetVertices();
@@ -578,6 +600,12 @@ void Mesh::GetFaceTransformation(int FaceNo,
             }
          }
          FTr->SetFE(face_el);
+         if (NURBSCoreNodes())
+         {
+            Array<int> dofs;
+            Nodes->FESpace()->GetFaceDofs(FaceNo, dofs);
+            ApplyNURBSCoreWeights(dofs, FTr);
+         }
       }
       else // L2 Nodes (e.g., periodic mesh), go through the volume of Elem1
       {
@@ -632,6 +660,9 @@ void Mesh::GetEdgeTransformation(int EdgeNo,
    EdTr->mesh = this;
    DenseMatrix &pm = EdTr->GetPointMat();
    EdTr->Reset();
+   EdTr->ClearWeights();
+   MFEM_VERIFY(!NURBSCoreNodes(), "edge transformations of a NURBS mesh "
+               "(new core) in 3D are not implemented");
    if (Nodes == NULL)
    {
       Array<int> v;
@@ -959,6 +990,8 @@ const GeometricFactors* Mesh::GetGeometricFactors(const IntegrationRule& ir,
                                                   const int flags,
                                                   MemoryType d_mt)
 {
+   MFEM_VERIFY(!NURBSCoreNodes(), "geometric factors (partial/element/device "
+               "assembly) are not supported on NURBS meshes of the new core");
    for (int i = 0; i < geom_factors.Size(); i++)
    {
       GeometricFactors *gf = geom_factors[i];
@@ -1893,6 +1926,9 @@ void Mesh::Init()
    Nodes = NULL;
    own_nodes = 1;
    ncmesh = NULL;
+   nurbs_core = nurbs_core_prev = nullptr;
+   nurbs_geom = nullptr;
+   nurbs_weights = nullptr;
    last_operation = Mesh::NONE;
 }
 
@@ -1935,6 +1971,7 @@ void Mesh::DestroyPointers()
    {
       delete Nodes;
    }
+   DestroyNURBSCore();
 
    delete ncmesh;
 
@@ -3796,7 +3833,7 @@ void Mesh::FinalizeTopology(bool generate_bdr)
 
 void Mesh::Finalize(bool refine, bool fix_orientation)
 {
-   if (IsNURBS() || ncmesh)
+   if (IsNURBS() || ncmesh || HasNURBSCore())
    {
       MFEM_ASSERT(CheckElementOrientation(false) == 0, "");
       MFEM_ASSERT(CheckBdrElementOrientation() == 0, "");
@@ -4750,6 +4787,23 @@ Mesh::Mesh(const Mesh &mesh, bool copy_nodes)
       ncmesh = mesh.ncmesh ? new NCMesh(*mesh.ncmesh) : NULL;
    }
 
+   // Copy the new NURBS core (before the Nodes: their space uses it)
+   if (mesh.nurbs_core)
+   {
+      nurbs_core = new nurbs::MeshExtension(*mesh.nurbs_core);
+      nurbs_geom = new nurbs::SpaceSpec(*mesh.nurbs_geom);
+      mesh.nurbs_el_map.Copy(nurbs_el_map);
+      mesh.nurbs_bel_map.Copy(nurbs_bel_map);
+      mesh.nurbs_patch_rank.Copy(nurbs_patch_rank);
+      const FiniteElementSpace *wfes = mesh.nurbs_weights->FESpace();
+      FiniteElementCollection *wfec =
+         FiniteElementCollection::New(wfes->FEColl()->Name());
+      nurbs_weights = new GridFunction(
+         new FiniteElementSpace(*wfes, this, wfec));
+      nurbs_weights->MakeOwner(wfec); // owns the space and the collection
+      *nurbs_weights = *mesh.nurbs_weights;
+   }
+
    // Duplicate the Nodes, including the FiniteElementCollection and the
    // FiniteElementSpace
    if (mesh.Nodes && copy_nodes)
@@ -4793,7 +4847,8 @@ std::string ReadNativeNURBSHDF5(const std::string &filename);
 #endif
 
 Mesh Mesh::LoadFromFile(const std::string &filename, int generate_edges,
-                        int refine, bool fix_orientation)
+                        int refine, bool fix_orientation,
+                        NURBSCoreType nurbs_core)
 {
    Mesh mesh;
 #ifdef MFEM_USE_HDF5
@@ -4801,14 +4856,28 @@ Mesh Mesh::LoadFromFile(const std::string &filename, int generate_edges,
    {
       const std::string contents = ReadNativeNURBSHDF5(filename);
       std::istringstream input(contents);
-      mesh.Load(input, generate_edges, refine, fix_orientation);
+      mesh.Load(input, generate_edges, refine, fix_orientation, nurbs_core);
       return mesh;
    }
 #endif
    named_ifgzstream imesh(filename);
    if (!imesh) { MFEM_ABORT("Mesh file not found: " << filename << '\n'); }
-   else { mesh.Load(imesh, generate_edges, refine, fix_orientation); }
+   else
+   {
+      mesh.Load(imesh, generate_edges, refine, fix_orientation, nurbs_core);
+   }
    return mesh;
+}
+
+void Mesh::Load(std::istream &input, int generate_edges, int refine,
+                bool fix_orientation, NURBSCoreType nurbs_core_type)
+{
+   Loader(input, generate_edges);
+   Finalize(refine, fix_orientation);
+   if (nurbs_core_type == NURBSCoreType::New && CanConvertToNURBSCore())
+   {
+      ConvertToNURBSCore();
+   }
 }
 
 Mesh Mesh::MakeCartesian1D(int n, real_t sx)
@@ -4884,7 +4953,7 @@ Mesh Mesh::MakeRefined(Mesh &orig_mesh, const Array<int> &ref_factors,
 }
 
 Mesh::Mesh(const std::string &filename, int generate_edges, int refine,
-           bool fix_orientation)
+           bool fix_orientation, NURBSCoreType nurbs_core_type)
    : attribute_sets(attributes), bdr_attribute_sets(bdr_attributes)
 {
    // Initialization as in the default constructor
@@ -4894,7 +4963,7 @@ Mesh::Mesh(const std::string &filename, int generate_edges, int refine,
    if (IsNativeNURBSHDF5(filename))
    {
       std::istringstream input(ReadNativeNURBSHDF5(filename));
-      Load(input, generate_edges, refine, fix_orientation);
+      Load(input, generate_edges, refine, fix_orientation, nurbs_core_type);
       return;
    }
 #endif
@@ -4907,16 +4976,16 @@ Mesh::Mesh(const std::string &filename, int generate_edges, int refine,
    }
    else
    {
-      Load(imesh, generate_edges, refine, fix_orientation);
+      Load(imesh, generate_edges, refine, fix_orientation, nurbs_core_type);
    }
 }
 
 Mesh::Mesh(std::istream &input, int generate_edges, int refine,
-           bool fix_orientation)
+           bool fix_orientation, NURBSCoreType nurbs_core_type)
    : attribute_sets(attributes), bdr_attribute_sets(bdr_attributes)
 {
    SetEmpty();
-   Load(input, generate_edges, refine, fix_orientation);
+   Load(input, generate_edges, refine, fix_orientation, nurbs_core_type);
 }
 
 void Mesh::ChangeVertexDataOwnership(real_t *vertex_data, int len_vertex_data,
@@ -6541,6 +6610,7 @@ void Mesh::RefineNURBSWithKVFactors(int rf, const std::string &kvf)
 
 void Mesh::NURBSUniformRefinement(int rf, real_t tol)
 {
+   if (HasNURBSCore()) { NURBSCoreUniformRefinement(rf); return; }
    Array<int> rf_array(Dim);
    rf_array = rf;
    NURBSUniformRefinement(rf_array, tol);
@@ -10231,6 +10301,10 @@ void Mesh::NewNodes(GridFunction &nodes, bool make_owner)
    spaceDim = Nodes->FESpace()->GetVDim();
    own_nodes = (int)make_owner;
 
+   // New NURBS core: Nodes outside a NURBS space make this a standard curved
+   // mesh (as for the old core above).
+   if (HasNURBSCore() && !NURBSCoreNodes()) { DestroyNURBSCore(); }
+
    if (ncmesh)
    {
       ncmesh->MakeTopologyOnly();
@@ -11671,6 +11745,19 @@ void Mesh::Swap(Mesh& other, bool non_geometry)
       if (other.Nodes) { other.Nodes->FESpace()->UpdateMeshPointer(&other); }
       mfem::Swap(own_nodes, other.own_nodes);
 
+      mfem::Swap(nurbs_core, other.nurbs_core);
+      mfem::Swap(nurbs_core_prev, other.nurbs_core_prev);
+      mfem::Swap(nurbs_geom, other.nurbs_geom);
+      mfem::Swap(nurbs_weights, other.nurbs_weights);
+      mfem::Swap(nurbs_el_map, other.nurbs_el_map);
+      mfem::Swap(nurbs_bel_map, other.nurbs_bel_map);
+      mfem::Swap(nurbs_patch_rank, other.nurbs_patch_rank);
+      if (nurbs_weights) { nurbs_weights->FESpace()->UpdateMeshPointer(this); }
+      if (other.nurbs_weights)
+      {
+         other.nurbs_weights->FESpace()->UpdateMeshPointer(&other);
+      }
+
       mfem::Swap(CoarseFineTr, other.CoarseFineTr);
 
       mfem::Swap(sequence, other.sequence);
@@ -11730,6 +11817,10 @@ void Mesh::UniformRefinement(int ref_algo)
    if (IsNURBS())
    {
       NURBSUniformRefinement();
+   }
+   else if (HasNURBSCore())
+   {
+      NURBSCoreUniformRefinement(2);
    }
    else if (ncmesh)
    {
@@ -12563,6 +12654,12 @@ void Mesh::Printer(std::ostream &os, std::string section_delimiter,
                    const std::string &comments) const
 {
    int i, j;
+
+   if (HasNURBSCore())
+   {
+      PrintNURBSCore(os, comments);
+      return;
+   }
 
    if (IsNURBS())
    {

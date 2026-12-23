@@ -93,7 +93,7 @@ int main(int argc, char *argv[])
    // 3. Read the mesh from the given mesh file. For this NURBS patch example,
    //    only 3D hexahedral meshes are currently supported. The NURBS degree is
    //    optionally increased.
-   Mesh mesh(mesh_file, 1, 1);
+   Mesh mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh.Dimension();
 
    if (nurbs_degree_increase > 0) { mesh.DegreeElevate(nurbs_degree_increase); }

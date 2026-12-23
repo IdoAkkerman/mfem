@@ -45,7 +45,7 @@ int main(int argc, char *argv[])
    }
 
    // Read the mesh
-   Mesh mesh(mesh_file, 1, 1);
+   Mesh mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    NURBSExtension *ext = mesh.NURBSExt();
 
    if (!ext)

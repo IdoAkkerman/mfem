@@ -310,9 +310,11 @@ TEST_CASE("NURBSNew orientation", "[NURBSNew]")
                }
             }
             REQUIRE(nurbs::QuadOrientation(base, corners) == o);
-            for (int n1 : {2, 3, 5})
+            // n = 1: a single interior point along a side (found by the
+            // H1 DOF numbering of a degree-2 class)
+            for (int n1 : {1, 2, 3, 5})
             {
-               for (int n2 : {2, 4})
+               for (int n2 : {1, 2, 4})
                {
                   Array<int> perm;
                   nurbs::QuadDofPermutation(n1, n2, o, perm);
@@ -324,8 +326,11 @@ TEST_CASE("NURBSNew orientation", "[NURBSNew]")
                   {
                      for (int i = 0; i < n1; i++)
                      {
-                        // point (i,j) of the base grid, in hex coordinates
-                        const real_t a = i/(n1 - 1.0), b = j/(n2 - 1.0);
+                        // point (i,j) of the base grid, in hex coordinates;
+                        // the grids are interior grids (face DOFs), the
+                        // points at (i+1)/(n+1)
+                        const real_t a = (i + 1.0)/(n1 + 1.0);
+                        const real_t b = (j + 1.0)/(n2 + 1.0);
                         real_t P[3];
                         for (int d = 0; d < 3; d++)
                         {
@@ -339,8 +344,8 @@ TEST_CASE("NURBSNew orientation", "[NURBSNew]")
                         hit[q]++;
                         const int ti = q % m1, tj = q / m1;
                         REQUIRE(P[normal] == side);
-                        REQUIRE(P[tdir[0]] == MFEM_Approx(ti/(m1 - 1.0)));
-                        REQUIRE(P[tdir[1]] == MFEM_Approx(tj/(m2 - 1.0)));
+                        REQUIRE(P[tdir[0]] == MFEM_Approx((ti + 1.0)/(m1 + 1.0)));
+                        REQUIRE(P[tdir[1]] == MFEM_Approx((tj + 1.0)/(m2 + 1.0)));
                      }
                   }
                   for (int q = 0; q < n1*n2; q++) { REQUIRE(hit[q] == 1); }
@@ -898,7 +903,7 @@ TEST_CASE("NURBSNew topology and reader", "[NURBSNew]")
    for (const char *fname : legacy_meshes)
    {
       INFO("mesh: " << fname);
-      Mesh old(fname, 1, 1);
+      Mesh old(fname, 1, 1, true, NURBSCoreType::Old);
       REQUIRE(old.NURBSExt() != nullptr);
       const NURBSExtension &oext = *old.NURBSExt();
 

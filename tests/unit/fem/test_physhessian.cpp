@@ -125,18 +125,18 @@ static Mesh MakeMesh(int dim, MeshKind kind, bool simplex = false,
       if (kind == MeshKind::NURBSRational && single_patch)
       {
          Mesh mesh(dim == 2 ? "../../data/disc-nurbs-single-patch.mesh"
-                   : "../../data/ball-nurbs-single-patch.mesh", 1, 1);
+                   : "../../data/ball-nurbs-single-patch.mesh", 1, 1, true, NURBSCoreType::Old);
          mesh.NURBSUniformRefinement();
          return mesh;
       }
       if (kind == MeshKind::NURBSRational)
       {
          Mesh mesh(dim == 2 ? "../../data/square-disc-nurbs.mesh"
-                   : "../../data/pipe-nurbs.mesh", 1, 1);
+                   : "../../data/pipe-nurbs.mesh", 1, 1, true, NURBSCoreType::Old);
          return mesh;
       }
       Mesh mesh(dim == 2 ? "../../data/square-nurbs.mesh"
-                : "../../data/cube-nurbs.mesh", 1, 1);
+                : "../../data/cube-nurbs.mesh", 1, 1, true, NURBSCoreType::Old);
       mesh.DegreeElevate(dim == 2 ? 2 : 1);
       mesh.NURBSUniformRefinement();
       MapNodes(mesh, [](Vector &x) { Curve(x, 0.1); });
@@ -551,7 +551,7 @@ TEST_CASE("Physical NURBS H(div) gradients vs finite differences",
       const real_t s = scales[si];
       Mesh mesh = (kind == MeshKind::Affine) ?
                   Mesh(dim == 2 ? "../../data/square-nurbs.mesh"
-                       : "../../data/cube-nurbs.mesh", 1, 1)
+                       : "../../data/cube-nurbs.mesh", 1, 1, true, NURBSCoreType::Old)
                   : MakeMesh(dim, kind, false, true);
       if (kind == MeshKind::Affine)
       {
@@ -623,7 +623,8 @@ TEST_CASE("NURBS third derivatives vs finite differences",
    const MeshKind kind = GENERATE(MeshKind::NURBSPoly, MeshKind::NURBSRational);
    if (dim == 1 && kind == MeshKind::NURBSRational) { return; }
 
-   Mesh mesh = (dim == 1) ? Mesh("../../data/segment-nurbs.mesh", 1, 1)
+   Mesh mesh = (dim == 1) ? Mesh("../../data/segment-nurbs.mesh", 1, 1, true,
+                                 NURBSCoreType::Old)
                : MakeMesh(dim, kind);
    if (dim == 1)
    {
@@ -858,7 +859,7 @@ TEST_CASE("Physical NURBS H(div) Hessians vs finite differences",
       const real_t s = scales[si];
       Mesh mesh = (kind == MeshKind::Affine) ?
                   Mesh(dim == 2 ? "../../data/square-nurbs.mesh"
-                       : "../../data/cube-nurbs.mesh", 1, 1)
+                       : "../../data/cube-nurbs.mesh", 1, 1, true, NURBSCoreType::Old)
                   : MakeMesh(dim, kind, false, true);
       if (kind == MeshKind::Affine)
       {

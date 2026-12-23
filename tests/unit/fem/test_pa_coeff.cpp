@@ -1162,8 +1162,8 @@ TEST_CASE("3D Bilinear Weak Curl Integrators Partial Assembly",
    REQUIRE(mesh.Dimension() == dim);
    REQUIRE(mesh.SpaceDimension() == dim);
 
-   // convert nurbs into piecewise-quadratic curved mesh
-   if (mesh.NURBSExt())
+   // convert nurbs into piecewise-quadratic curved mesh (either NURBS core)
+   if (mesh.IsAnyNURBS())
    {
       mesh.UniformRefinement();
       mesh.SetCurvature(2);

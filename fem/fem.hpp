@@ -27,6 +27,8 @@
 #include "nonlininteg.hpp"
 #include "bilininteg.hpp"
 #include "fespace.hpp"
+#include "nurbs/elements.hpp"
+#include "nurbs/space_ext.hpp"
 #include "gridfunc.hpp"
 #include "kdtree.hpp"
 #include "linearform.hpp"

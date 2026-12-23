@@ -377,7 +377,7 @@ TEST_CASE("QuadratureFunction::ProjectGridFunction Integral",
    CAPTURE(order, mesh_fname);
 
    Mesh mesh(mesh_fname);
-   if (mesh.NURBSExt())
+   if (mesh.IsAnyNURBS()) // either NURBS core
    {
       mesh.UniformRefinement();
       mesh.SetCurvature(2);

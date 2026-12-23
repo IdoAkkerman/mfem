@@ -973,9 +973,11 @@ void DiffusionIntegrator::AssembleElementMatrix
    for (int i = 0; i < ir->GetNPoints(); i++)
    {
       const IntegrationPoint &ip = ir->IntPoint(i);
-      el.CalcDShape(ip, dshape);
-
       Trans.SetIntPoint(&ip);
+      // reference gradients of the mapped function: CalcDShape() for VALUE,
+      // the rational quotient rule for RATIONAL_VALUE (NURBS, new core)
+      el.CalcMappedRefDShape(Trans, dshape);
+
       w = Trans.Weight();
       w = ip.weight / (square ? w : w*w*w);
       // AdjugateJacobian = / adj(J),         if J is square
@@ -1053,10 +1055,10 @@ void DiffusionIntegrator::AssembleElementMatrix2(
    for (int i = 0; i < ir->GetNPoints(); i++)
    {
       const IntegrationPoint &ip = ir->IntPoint(i);
-      trial_fe.CalcDShape(ip, dshape);
-      test_fe.CalcDShape(ip, te_dshape);
-
       Trans.SetIntPoint(&ip);
+      trial_fe.CalcMappedRefDShape(Trans, dshape);
+      test_fe.CalcMappedRefDShape(Trans, te_dshape);
+
       CalcAdjugate(Trans.Jacobian(), invdfdx);
       w = Trans.Weight();
       w = ip.weight / (square ? w : w*w*w);

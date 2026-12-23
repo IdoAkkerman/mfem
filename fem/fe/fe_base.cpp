@@ -231,17 +231,66 @@ void FiniteElement::CalcPhysShape(ElementTransformation &Trans,
    {
       shape /= Trans.Weight();
    }
+   else if (map_type == RATIONAL_VALUE)
+   {
+      shape /= Trans.RationalWeight();
+   }
 }
 
 void FiniteElement::CalcPhysDShape(ElementTransformation &Trans,
                                    DenseMatrix &dshape) const
 {
-   MFEM_ASSERT(map_type == VALUE, "");
+   MFEM_ASSERT(map_type == VALUE || map_type == RATIONAL_VALUE, "");
 #ifdef MFEM_THREAD_SAFE
    DenseMatrix vshape(dof, dim);
 #endif
-   CalcDShape(Trans.GetIntPoint(), vshape);
+   CalcMappedRefDShape(Trans, vshape);
    Mult(vshape, Trans.InverseJacobian(), dshape);
+}
+
+void FiniteElement::CalcMappedRefDShape(ElementTransformation &Trans,
+                                        DenseMatrix &ds) const
+{
+   const IntegrationPoint &ip = Trans.GetIntPoint();
+   CalcDShape(ip, ds);
+   if (map_type != RATIONAL_VALUE) { return; }
+   // R = phi/W: R_a = (phi_a - R W_a)/W
+   Vector R(dof), dW;
+   CalcShape(ip, R);
+   const real_t W = Trans.RationalWeight();
+   Trans.RationalWeightDerivs(dW);
+   R /= W;
+   for (int i = 0; i < dof; i++)
+   {
+      for (int a = 0; a < dim; a++) { ds(i, a) = (ds(i, a) - R(i)*dW(a))/W; }
+   }
+}
+
+void FiniteElement::CalcMappedRefHessian(ElementTransformation &Trans,
+                                         DenseMatrix &h) const
+{
+   const IntegrationPoint &ip = Trans.GetIntPoint();
+   CalcHessian(ip, h);
+   if (map_type != RATIONAL_VALUE) { return; }
+   // R_ab = (phi_ab - R W_ab - R_a W_b - R_b W_a)/W
+   static const int si[3][6] = {{0}, {0, 0, 1}, {0, 0, 0, 1, 1, 2}};
+   static const int sj[3][6] = {{0}, {0, 1, 1}, {0, 1, 2, 1, 2, 2}};
+   const int size = (dim*(dim+1))/2;
+   Vector R(dof), dW, d2W;
+   DenseMatrix dR(dof, dim);
+   CalcShape(ip, R);
+   const real_t W = Trans.RationalWeight();
+   Trans.RationalWeightDerivs(dW, &d2W);
+   R /= W;
+   CalcMappedRefDShape(Trans, dR);
+   for (int i = 0; i < dof; i++)
+   {
+      for (int ab = 0; ab < size; ab++)
+      {
+         const int a = si[dim-1][ab], b = sj[dim-1][ab];
+         h(i, ab) = (h(i, ab) - R(i)*d2W(ab) - dR(i, a)*dW(b) - dR(i, b)*dW(a))/W;
+      }
+   }
 }
 
 namespace
@@ -564,7 +613,7 @@ struct PiolaFactors
 void FiniteElement::CalcPhysLaplacian(ElementTransformation &Trans,
                                       Vector &Laplacian) const
 {
-   MFEM_ASSERT(map_type == VALUE, "");
+   MFEM_ASSERT(map_type == VALUE || map_type == RATIONAL_VALUE, "");
    MFEM_ASSERT(Trans.GetSpaceDim() == dim,
                "only implemented for dim == space dim");
    const int size = (dim*(dim+1))/2;
@@ -589,8 +638,8 @@ void FiniteElement::CalcPhysLaplacian(ElementTransformation &Trans,
    }
 
    DenseMatrix hess(dof, size);
-   CalcHessian(Trans.GetIntPoint(), hess);
-   CalcDShape(Trans.GetIntPoint(), vshape);
+   CalcMappedRefHessian(Trans, hess);
+   CalcMappedRefDShape(Trans, vshape);
    for (int nd = 0; nd < dof; nd++)
    {
       real_t s = 0.0;
@@ -604,12 +653,12 @@ void FiniteElement::CalcPhysLaplacian(ElementTransformation &Trans,
 void FiniteElement::CalcPhysLinLaplacian(ElementTransformation &Trans,
                                          Vector &Laplacian) const
 {
-   MFEM_ASSERT(map_type == VALUE, "");
+   MFEM_ASSERT(map_type == VALUE || map_type == RATIONAL_VALUE, "");
    MFEM_ASSERT(Trans.GetSpaceDim() == dim,
                "only implemented for dim == space dim");
    const int size = (dim*(dim+1))/2;
    DenseMatrix hess(dof, size);
-   CalcHessian(Trans.GetIntPoint(), hess);
+   CalcMappedRefHessian(Trans, hess);
 
    real_t w[6];
    LaplacianWeights(dim, Trans.InverseJacobian(), w);
@@ -624,7 +673,7 @@ void FiniteElement::CalcPhysLinLaplacian(ElementTransformation &Trans,
 void FiniteElement::CalcPhysHessian(ElementTransformation &Trans,
                                     DenseMatrix& Hessian) const
 {
-   MFEM_ASSERT(map_type == VALUE, "");
+   MFEM_ASSERT(map_type == VALUE || map_type == RATIONAL_VALUE, "");
    MFEM_ASSERT(Trans.GetSpaceDim() == dim,
                "only implemented for dim == space dim");
    const int size = (dim*(dim+1))/2;
@@ -638,8 +687,8 @@ void FiniteElement::CalcPhysHessian(ElementTransformation &Trans,
    const bool affine = IsAffine(dim, Gamma);
 
    // Reference Hessian (stored in the output) and gradient
-   CalcHessian(Trans.GetIntPoint(), Hessian);
-   if (!affine) { CalcDShape(Trans.GetIntPoint(), vshape); }
+   CalcMappedRefHessian(Trans, Hessian);
+   if (!affine) { CalcMappedRefDShape(Trans, vshape); }
    RefToPhysHessian(dim, affine, C, Gamma, vshape, Hessian);
 }
 

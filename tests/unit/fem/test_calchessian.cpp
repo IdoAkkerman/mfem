@@ -322,7 +322,8 @@ TEST_CASE("Laplacian",
    if (deformed) { mfem::out<<"Mesh is deformed"<<std::endl; }
    int order = 4;
 
-   Mesh mesh("../../data/" + meshName, 1, 1);
+   // the old NURBS core API (DegreeElevate, NURBSExtension) is tested here
+   Mesh mesh("../../data/" + meshName, 1, 1, true, NURBSCoreType::Old);
    const int dim = mesh.Dimension();
 
    // Rotate mesh

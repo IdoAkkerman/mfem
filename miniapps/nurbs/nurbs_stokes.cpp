@@ -455,7 +455,7 @@ int main(int argc, char *argv[])
    device.Print();
 
    // Read the mesh from the given mesh file.
-   Mesh *mesh = new Mesh(mesh_file, 1, 1);
+   Mesh *mesh = new Mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    int dim = mesh->Dimension();
 
    // Refine the mesh to increase the resolution.

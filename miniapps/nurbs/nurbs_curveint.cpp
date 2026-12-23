@@ -225,7 +225,7 @@ int main(int argc, char *argv[])
    cout << "=========================================================="<< endl;
    cout << " Attempting to read mesh: " <<mesh_file.c_str()<< endl ;
    cout << "=========================================================="<< endl;
-   Mesh *mesh = new Mesh(mesh_file.c_str(), 1, 1);
+   Mesh *mesh = new Mesh(mesh_file.c_str(), 1, 1, true, NURBSCoreType::Old);
    mesh->PrintInfo();
 
    if (visit)

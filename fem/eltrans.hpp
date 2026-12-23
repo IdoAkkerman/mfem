@@ -44,7 +44,8 @@ protected:
       PERF_JACOBIAN_MASK  = 64,
       PERF_INVERSE_MASK  = 128,
       METRIC_MASK = 256,
-      THIRD_DERIV_MASK = 512
+      THIRD_DERIV_MASK = 512,
+      RATIONAL_MASK = 1024 ///< rational weight W and grad W evaluated
    };
    Geometry::Type geom;
 
@@ -220,6 +221,21 @@ public:
    /** We support 2D meshes embedded in 3D; in this case the function will
        return "3". */
    virtual int GetSpaceDim() const = 0;
+
+   /** @brief True if the map is rational (a NURBS geometry with weights):
+       x = X(xi)/W(xi). See IsoparametricTransformation::SetWeights(). */
+   virtual bool IsRational() const { return false; }
+
+   /** @brief The rational weight function W at the current integration
+       point; 1 for polynomial maps. Used by elements with the map type
+       FiniteElement::RATIONAL_VALUE (u = u_hat / W). */
+   virtual real_t RationalWeight() { return 1.0; }
+
+   /** @brief Reference gradient @a dW of W at the current integration point
+       and, if @a d2W is not null, its reference Hessian, packed as the
+       element Hessians ({00, 01, 11} in 2D, {00, 01, 02, 11, 12, 22} in 3D).
+       Zero for polynomial maps. */
+   virtual void RationalWeightDerivs(Vector &dW, Vector *d2W = nullptr);
 
    /** @brief Transform a point @a pt from physical space to a point @a ip in
        reference space and optionally can set a solver tolerance using @a phys_tol. */
@@ -667,6 +683,16 @@ private:
    const FiniteElement *FElem;
    DenseMatrix PointMat; // dim x dof
 
+   /** Rational weights of the control points (NURBS geometry), one per
+       column of PointMat; empty for a polynomial map. */
+   Vector weights;
+   /// W and its reference gradient at the current point (RATIONAL_MASK).
+   real_t rat_W = 1.0;
+   Vector rat_dW;
+
+   /// Evaluate W, its reference gradient and (optionally) Hessian.
+   void EvalRationalWeight(real_t &W, Vector &dW, Vector *d2W);
+
    /** @brief Evaluate the Jacobian of the transformation at the IntPoint and
        store it in dFdx. */
    const DenseMatrix &EvalJacobian() override;
@@ -704,7 +730,26 @@ public:
    void SetPointMat(const DenseMatrix &pm) { PointMat = pm; EvalState = 0; }
 
    /// Return the stored point matrix.
+   /** For a rational map (see SetWeights()) the columns are the Cartesian
+       control points. */
    const DenseMatrix &GetPointMat() const { return PointMat; }
+
+   /** @brief Set the rational weights of the control points, one per column
+       of the point matrix (NURBS geometry). The map becomes
+       $ x = \sum_j w_j P_j \phi_j / W $ with $ W = \sum_j w_j \phi_j $,
+       where @a P_j are the Cartesian control points. An empty vector gives
+       the polynomial map. */
+   void SetWeights(const Vector &w) { weights = w; EvalState = 0; }
+
+   /// Remove the rational weights: the map is polynomial again.
+   void ClearWeights() { weights.SetSize(0); EvalState = 0; }
+
+   /// The rational weights (empty for a polynomial map).
+   const Vector &GetWeights() const { return weights; }
+
+   bool IsRational() const override { return weights.Size() > 0; }
+   real_t RationalWeight() override;
+   void RationalWeightDerivs(Vector &dW, Vector *d2W = nullptr) override;
 
    /// @brief Write access to the stored point matrix. Use with caution.
    /** If the point matrix is altered using this member function the Reset

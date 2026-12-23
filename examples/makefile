@@ -140,6 +140,9 @@ ex0p-test-par: ex0p
 	@$(call mfem-test,$<, $(RUN_MPI), Parallel example,,1)
 ex1-test-seq: ex1
 	@$(call mfem-test,$<,, Serial example)
+	@$(call mfem-test,$<,, Serial example,-m ../data/square-disc-nurbs.mesh -o -1)
+	@$(call mfem-test,$<,, Serial example,-m ../data/square-disc-nurbs.mesh -o 3)
+	@$(call mfem-test,$<,, Serial example,-m ../data/pipe-nurbs.mesh -o 2)
 ex1p-test-par: ex1p
 	@$(call mfem-test,$<, $(RUN_MPI), Parallel example)
 ex10-test-seq: ex10

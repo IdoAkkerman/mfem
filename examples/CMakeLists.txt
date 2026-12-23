@@ -169,6 +169,14 @@ if (MFEM_ENABLE_TESTING)
         ${MPIEXEC_POSTFLAGS})
     endforeach()
   endif()
+  # Additional runs: ex1 on NURBS meshes (new NURBS core): isogeometric and
+  # NURBS of a given degree.
+  add_test(NAME ex1_nurbs_iso_ser
+    COMMAND ex1 -no-vis -m ../data/square-disc-nurbs.mesh -o -1)
+  add_test(NAME ex1_nurbs_o3_ser
+    COMMAND ex1 -no-vis -m ../data/square-disc-nurbs.mesh -o 3)
+  add_test(NAME ex1_nurbs_3d_ser
+    COMMAND ex1 -no-vis -m ../data/pipe-nurbs.mesh -o 2)
   # Additional runs: adaptive time stepping in ex50 and ex51.
   foreach(TEST_NAME ex50 ex51)
     add_test(NAME ${TEST_NAME}_adt_ser

@@ -42,8 +42,22 @@ class KnotVector;
 class NURBSPatch;
 class NURBSExtension;
 class FiniteElementSpace;
+class FiniteElementCollection;
 class GridFunction;
 struct Refinement;
+
+namespace nurbs
+{
+class MeshExtension;
+struct SpaceSpec;
+}
+
+/** @brief Which NURBS core a NURBS mesh file is read into (decision 1 of the
+    NURBS redesign): the new core (mesh/nurbs, fem/nurbs; the default) or the
+    old NURBSExtension. Files the new core cannot represent (nonconforming
+    patches, periodic patches, knot spacing formulas) stay on the old core.
+    Non-NURBS files ignore this flag. */
+enum class NURBSCoreType { New, Old };
 
 /** An enum type to specify if interior or boundary faces are desired. */
 enum class FaceType : bool {Interior, Boundary};
@@ -271,6 +285,42 @@ protected:
    // element and along the edges and on the faces.
    GridFunction *Nodes;
    int own_nodes;
+
+   /** @name New NURBS core (mesh/nurbs, fem/nurbs).
+       The mesh extension owns the patch topology and the breakpoints; the
+       geometry spec owns the degree and multiplicities of the Nodes space;
+       the weights are a scalar GridFunction on that space (not rational).
+       The Nodes hold homogeneous coordinates (w x) in a rational space with
+       the same spec. All null for other meshes. */
+   ///@{
+   nurbs::MeshExtension *nurbs_core = nullptr;
+   /// The mesh extension before the last refinement (for Update() of spaces).
+   nurbs::MeshExtension *nurbs_core_prev = nullptr;
+   nurbs::SpaceSpec *nurbs_geom = nullptr;
+   GridFunction *nurbs_weights = nullptr;
+   /** Parallel (ParMesh): the core is the global one; these map the local
+       elements and boundary elements to those of the core, and give the
+       rank of every patch. Empty in serial (identity). */
+   Array<int> nurbs_el_map, nurbs_bel_map, nurbs_patch_rank;
+   ///@}
+
+   /// Delete the new NURBS core data (not the Nodes).
+   void DestroyNURBSCore();
+   /** Replace the elements, boundary elements and vertices by those of the
+       new core's mesh extension (keeps Nodes and weights). */
+   void BuildNURBSCoreTopology();
+   /// Set the vertex coordinates from the Nodes (element corners).
+   void SetNURBSCoreVertices();
+   /** If the Nodes are in a rational new-core space: divide the columns of
+       the point matrix of @a T (homogeneous control points, Nodes DOFs
+       @a dofs) by their weights and give @a T the weights. Otherwise clear
+       the weights of @a T. */
+   void ApplyNURBSCoreWeights(const Array<int> &dofs,
+                              IsoparametricTransformation *T) const;
+   /// True if the Nodes are in a rational new-core space.
+   bool NURBSCoreNodes() const;
+   virtual void NURBSCoreUniformRefinement(int rf);
+   void PrintNURBSCore(std::ostream &os, const std::string &comments) const;
 
    static const int vtk_quadratic_tet[10];
    static const int vtk_quadratic_pyramid[13];
@@ -801,13 +851,15 @@ public:
        generated. See also @a Mesh::LoadFromFile. See @a Mesh::Finalize for the
        meaning of @a refine. */
    explicit Mesh(const std::string &filename, int generate_edges = 0,
-                 int refine = 1, bool fix_orientation = true);
+                 int refine = 1, bool fix_orientation = true,
+                 NURBSCoreType nurbs_core = NURBSCoreType::New);
 
    /** Creates mesh by reading data stream in MFEM, Netgen, or VTK format. If
        generate_edges = 0 (default) edges are not generated, if 1 edges are
        generated. */
    explicit Mesh(std::istream &input, int generate_edges = 0, int refine = 1,
-                 bool fix_orientation = true);
+                 bool fix_orientation = true,
+                 NURBSCoreType nurbs_core = NURBSCoreType::New);
 
    /// Create a disjoint mesh from the given mesh array
    ///
@@ -823,9 +875,13 @@ public:
    virtual void Load(std::istream &input, int generate_edges = 0,
                      int refine = 1, bool fix_orientation = true)
    {
-      Loader(input, generate_edges);
-      Finalize(refine, fix_orientation);
+      Load(input, generate_edges, refine, fix_orientation, NURBSCoreType::New);
    }
+
+   /** Like Load(), with the choice of the NURBS core for NURBS files (see
+       NURBSCoreType). */
+   void Load(std::istream &input, int generate_edges, int refine,
+             bool fix_orientation, NURBSCoreType nurbs_core);
 
    /// Swaps internal data with another mesh. By default, non-geometry members
    /// like 'ncmesh' and 'NURBSExt' are only swapped when 'non_geometry' is set.
@@ -880,7 +936,8 @@ public:
    */
    static Mesh LoadFromFile(const std::string &filename,
                             int generate_edges = 0, int refine = 1,
-                            bool fix_orientation = true);
+                            bool fix_orientation = true,
+                            NURBSCoreType nurbs_core = NURBSCoreType::New);
 
    /// Creates 1D mesh, divided into n equal intervals.
    static Mesh MakeCartesian1D(int n, real_t sx = 1.0);
@@ -1389,6 +1446,50 @@ public:
 
    NURBSExtension* NURBSExt();
    const NURBSExtension* NURBSExt() const;
+
+   /** @name New NURBS core
+       A mesh on the new core is not IsNURBS() (that means the old core); it
+       is a curved mesh whose Nodes live in a new-core NURBS space. */
+   ///@{
+   /// True if the mesh is a NURBS mesh on the new core.
+   bool HasNURBSCore() const { return nurbs_core != nullptr; }
+   /// True for a NURBS mesh on either core.
+   bool IsAnyNURBS() const { return IsNURBS() || HasNURBSCore(); }
+   const nurbs::MeshExtension *GetNURBSCore() const { return nurbs_core; }
+   /** The mesh extension before the last refinement, used by
+       FiniteElementSpace::Update(); null if there was none. */
+   const nurbs::MeshExtension *GetPreviousNURBSCore() const
+   { return nurbs_core_prev; }
+   /// Degree and multiplicities of the geometry (the Nodes space).
+   const nurbs::SpaceSpec &GetNURBSGeometrySpec() const;
+   /// The weights of the control points (scalar, Nodes numbering).
+   const GridFunction *GetNURBSWeights() const { return nurbs_weights; }
+   /** Local element -> element of the core (ParMesh); empty in serial,
+       where the elements are those of the core. */
+   const Array<int> &GetNURBSCoreElementMap() const { return nurbs_el_map; }
+   /// Like GetNURBSCoreElementMap() for the boundary elements.
+   const Array<int> &GetNURBSCoreBdrElementMap() const
+   { return nurbs_bel_map; }
+   /// Rank of every patch (ParMesh); empty in serial.
+   const Array<int> &GetNURBSCorePatchRanks() const { return nurbs_patch_rank; }
+
+   /** True if this old-core NURBS mesh can be converted to the new core
+       (conforming, non-periodic patches, clamped knot vectors, no spacing
+       formulas). */
+   bool CanConvertToNURBSCore() const;
+   /** Convert an old-core NURBS mesh to the new core. The elements, boundary
+       elements and vertices keep their numbers and attributes; the Nodes
+       space and the DOF numbering change. */
+   void ConvertToNURBSCore();
+
+   /** @brief The natural finite element collection of order @a order on this
+       mesh (decision 2): NURBS of degree @a order on a NURBS mesh, H1 with
+       the basis @a btype otherwise. On a NURBS mesh @a order is the B-spline
+       degree (DESIGN.md, "Spaces"); the space has the geometry's
+       continuity where possible. Caller owns the result. */
+   FiniteElementCollection *NewNaturalFECollection(
+      int order, int btype = BasisType::GaussLobatto) const;
+   ///@}
 
 
    /// @}

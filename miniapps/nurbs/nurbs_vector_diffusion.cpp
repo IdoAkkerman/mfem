@@ -159,7 +159,7 @@ int main(int argc, char *argv[])
    device.Print();
 
    // 2. Read the mesh from the given mesh file.
-   Mesh *mesh = new Mesh(mesh_file, 1, 1);
+   Mesh *mesh = new Mesh(mesh_file, 1, 1, true, NURBSCoreType::Old);
    if (!mesh->IsNURBS())
    {
       mfem_error("Gradient of vector shape functions "

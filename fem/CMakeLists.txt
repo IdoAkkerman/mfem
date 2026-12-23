@@ -74,6 +74,8 @@ set(SRCS
   fe.cpp
   fe/face_map_utils.cpp
   fe/fe_base.cpp
+  nurbs/elements.cpp
+  nurbs/space_ext.cpp
   fe/fe_fixed_order.cpp
   fe/fe_h1.cpp
   fe/fe_l2.cpp
@@ -236,6 +238,8 @@ set(HDRS
   fe.hpp
   fe/face_map_utils.hpp
   fe/fe_base.hpp
+  nurbs/elements.hpp
+  nurbs/space_ext.hpp
   fe/fe_fixed_order.hpp
   fe/fe_h1.hpp
   fe/fe_l2.hpp

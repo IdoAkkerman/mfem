@@ -906,10 +906,10 @@ void TestGenericTransfer(Mesh *mesh, int order, int lor)
 
 TEST_CASE("Generic Transfer Operator", "[Dimension][Order][LOR]")
 {
-   Mesh mesh2d("../../data/square-nurbs.mesh", 1, 1);
+   Mesh mesh2d("../../data/square-nurbs.mesh", 1, 1, true, NURBSCoreType::Old);
    mesh2d.UniformRefinement();
 
-   Mesh mesh3d("../../data/cube-nurbs.mesh", 1, 1);
+   Mesh mesh3d("../../data/cube-nurbs.mesh", 1, 1, true, NURBSCoreType::Old);
    mesh3d.UniformRefinement();
 
    dimension = GENERATE(2, 3);
@@ -942,11 +942,13 @@ TEST_CASE("Generic Transfer Operator -- Vector", "[Dimension][Order][LOR]")
    Mesh mesh;
    if (dimension == 2)
    {
-      mesh = Mesh::LoadFromFile("../../data/square-nurbs.mesh");
+      mesh = Mesh::LoadFromFile("../../data/square-nurbs.mesh", 0, 1, true,
+                                NURBSCoreType::Old);
    }
    else
    {
-      mesh = Mesh::LoadFromFile("../../data/cube-nurbs.mesh");
+      mesh = Mesh::LoadFromFile("../../data/cube-nurbs.mesh", 0, 1, true,
+                                NURBSCoreType::Old);
    }
    for (int r = 0; r < 2; r++)
    {

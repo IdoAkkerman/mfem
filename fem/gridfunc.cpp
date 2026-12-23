@@ -1340,9 +1340,9 @@ void GridFunction::AccumulateAndCountDerivativeValues(
       for (k = 0; k < der_dof; k++)
       {
          const IntegrationPoint &ip = ir.IntPoint(k);
-         fe->CalcDShape(ip, dshape);
-         dshape.MultTranspose(loc_func, pt_grad);
          transf->SetIntPoint(&ip);
+         fe->CalcMappedRefDShape(*transf, dshape);
+         dshape.MultTranspose(loc_func, pt_grad);
          CalcInverse(transf->Jacobian(), inv_jac);
          a = 0.0;
          for (j = 0; j < dim; j++)
@@ -1377,7 +1377,7 @@ void GridFunction::GetVectorGradientHat(
    // assuming scalar FE
    int vdim = fes->GetVDim();
    DenseMatrix dshape(dof, dim);
-   FElem->CalcDShape(T.GetIntPoint(), dshape);
+   FElem->CalcMappedRefDShape(T, dshape);
    gh.SetSize(vdim, dim);
    DenseMatrix loc_data_mat(loc_data.GetData(), dof, vdim);
    MultAtB(loc_data_mat, dshape, gh);
@@ -1608,7 +1608,8 @@ void GridFunction::GetGradient(ElementTransformation &T, Vector &grad) const
       case ElementTransformation::ELEMENT:
       {
          const FiniteElement *fe = fes->GetFE(T.ElementNo);
-         MFEM_ASSERT(fe->GetMapType() == FiniteElement::VALUE,
+         MFEM_ASSERT(fe->GetMapType() == FiniteElement::VALUE ||
+                     fe->GetMapType() == FiniteElement::RATIONAL_VALUE,
                      "invalid FE map type");
          MFEM_ASSERT(fes->GetVDim() == 1, "Defined for scalar functions.");
          int spaceDim = fes->GetMesh()->SpaceDimension();
@@ -1618,7 +1619,7 @@ void GridFunction::GetGradient(ElementTransformation &T, Vector &grad) const
 
          grad.SetSize(spaceDim);
          GetElementDofValues(T.ElementNo, lval);
-         fe->CalcDShape(T.GetIntPoint(), dshape);
+         fe->CalcMappedRefDShape(T, dshape);
          dshape.MultTranspose(lval, gh);
          T.InverseJacobian().MultTranspose(gh, grad);
       }
@@ -1672,7 +1673,9 @@ void GridFunction::GetGradients(ElementTransformation &tr,
 {
    int elNo = tr.ElementNo;
    const FiniteElement *fe = fes->GetFE(elNo);
-   MFEM_ASSERT(fe->GetMapType() == FiniteElement::VALUE, "invalid FE map type");
+   MFEM_ASSERT(fe->GetMapType() == FiniteElement::VALUE ||
+               fe->GetMapType() == FiniteElement::RATIONAL_VALUE,
+               "invalid FE map type");
    DenseMatrix dshape(fe->GetDof(), fe->GetDim());
    Vector lval, gh(fe->GetDim()), gcol;
 
@@ -1681,9 +1684,9 @@ void GridFunction::GetGradients(ElementTransformation &tr,
    for (int i = 0; i < ir.GetNPoints(); i++)
    {
       const IntegrationPoint &ip = ir.IntPoint(i);
-      fe->CalcDShape(ip, dshape);
-      dshape.MultTranspose(lval, gh);
       tr.SetIntPoint(&ip);
+      fe->CalcMappedRefDShape(tr, dshape);
+      dshape.MultTranspose(lval, gh);
       grad.GetColumnReference(i, gcol);
       const DenseMatrix &Jinv = tr.InverseJacobian();
       Jinv.MultTranspose(gh, gcol);
@@ -2488,7 +2491,7 @@ void GridFunction::ProjectCoefficient(Coefficient &coeff, ProjectType type)
 
    if (delta_c == NULL)
    {
-      if (fes->GetNURBSext() == NULL)
+      if (!fes->IsAnyNURBS())
       {
          switch (type)
          {
@@ -2615,7 +2618,7 @@ void GridFunction::ProjectCoefficientElementL2_(Coefficient &coeff,
    Va = 0.0;
    x = 0.0;
 
-   if (fes->GetNURBSext() == NULL)
+   if (!fes->IsAnyNURBS())
    {
       for (int e = 0; e < fes->GetNE(); e++)
       {
@@ -2761,7 +2764,7 @@ void GridFunction::ProjectCoefficient(VectorCoefficient &vcoeff,
    Vector vals;
    DofTransformation doftrans;
 
-   if (fes->GetNURBSext() == NULL)
+   if (!fes->IsAnyNURBS())
    {
       switch (type)
       {
@@ -2942,7 +2945,7 @@ void GridFunction::ProjectCoefficientElementL2_(VectorCoefficient &vcoeff,
    Va = 0.0;
    x = 0.0;
 
-   if (fes->GetNURBSext() == NULL)
+   if (!fes->IsAnyNURBS())
    {
       for (int e = 0; e < fes->GetNE(); e++)
       {

@@ -61,20 +61,22 @@ void SignedQuadDofPermutation(int n1, int n2, int o, int sign,
 {
    MFEM_VERIFY(0 <= o && o < 8, "invalid quad orientation " << o);
    MFEM_VERIFY(sign == 1 || sign == -1, "invalid sign");
-   // Base corners in grid units.
-   const int cx[4] = {0, n1 - 1, n1 - 1, 0}, cy[4] = {0, 0, n2 - 1, n2 - 1};
+   // Base corners of the unit square: the axes of the test frame follow from
+   // these, also when a grid side has a single point (n1 or n2 = 1).
+   const int ux[4] = {0, 1, 1, 0}, uy[4] = {0, 0, 1, 1};
    const int t0 = BaseIndex(o, 0), t1 = BaseIndex(o, 1), t3 = BaseIndex(o, 3);
    // Unit axes of the test frame in base coordinates.
-   auto unit = [](int d) { return (d > 0) - (d < 0); };
-   const int a1x = unit(cx[t1] - cx[t0]), a1y = unit(cy[t1] - cy[t0]);
-   const int a2x = unit(cx[t3] - cx[t0]), a2y = unit(cy[t3] - cy[t0]);
+   const int a1x = ux[t1] - ux[t0], a1y = uy[t1] - uy[t0];
+   const int a2x = ux[t3] - ux[t0], a2y = uy[t3] - uy[t0];
+   // Origin of the test frame in base grid units.
+   const int ox = ux[t0]*(n1 - 1), oy = uy[t0]*(n2 - 1);
    const int m1 = (a1x != 0) ? n1 : n2;
    perm.SetSize(n1*n2);
    for (int j = 0; j < n2; j++)
    {
       for (int i = 0; i < n1; i++)
       {
-         const int dx = i - cx[t0], dy = j - cy[t0];
+         const int dx = i - ox, dy = j - oy;
          const int ti = dx*a1x + dy*a1y;
          const int tj = dx*a2x + dy*a2y;
          const int k = ti + m1*tj;
