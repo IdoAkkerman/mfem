@@ -254,7 +254,7 @@ int main(int argc, char *argv[])
    real_t lin_rtol = 1e-6;
    int lin_maxit = 1000;
    int kdim = 200;
-   int prec = 3;              // 0 none, 1 BoomerAMG (systems), 2 Jacobi, 3 block AMG
+   int prec = 5;              // 0 none, 1 AMG systems, 2 Jacobi, 3-6 block AMG
    int print_level = 0;
    int adt_print_level = 0;
    // Output
@@ -308,7 +308,8 @@ int main(int argc, char *argv[])
    args.AddOption(&kdim, "-kd", "--krylov-dim", "GMRES restart.");
    args.AddOption(&prec, "-pc", "--preconditioner",
                   "0: none, 1: BoomerAMG (systems), 2: Jacobi, "
-                  "3: BoomerAMG per field (block diagonal).");
+                  "3: BoomerAMG per field (block diagonal), 4: same, block "
+                  "lower Gauss-Seidel, 5: block upper GS, 6: symmetric GS.");
    args.AddOption(&print_level, "-pl", "--print-level", "Solver print level.");
    args.AddOption(&adt_print_level, "-apl", "--adaptive-print-level",
                   "Print level of the adaptive dt driver (1: every attempt).");
@@ -446,9 +447,9 @@ int main(int argc, char *argv[])
       j->SetType(HypreSmoother::Jacobi);
       pc.reset(j);
    }
-   else if (prec == 3)
+   else if (prec >= 3 && prec <= 6)
    {
-      pc.reset(new BlockAMG(nf));
+      pc.reset(new BlockAMG(nf, prec - 3));
    }
    CountingGMRES gmres(MPI_COMM_WORLD);
    gmres.iterative_mode = false;

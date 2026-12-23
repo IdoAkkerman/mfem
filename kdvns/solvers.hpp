@@ -82,17 +82,43 @@ public:
    }
 };
 
-/** Block-diagonal preconditioner: one BoomerAMG per field. The operator is a
+/** Block preconditioner with one BoomerAMG per field. The operator is a
     HypreParMatrix on a space with @a nf fields ordered by nodes, so that the
-    true dofs of each rank are [field 0 | field 1 | ...] in equal parts. */
+    true dofs of each rank are [field 0 | field 1 | ...] in equal parts.
+    Modes: 0 block diagonal (Jacobi); 1 block lower Gauss-Seidel (fields in
+    the order rho, u_1, ..., using the coupling blocks A(f,g), g < f);
+    2 block upper Gauss-Seidel (reverse order); 3 symmetric (1 then 2). */
 class BlockAMG : public Solver
 {
-   int nf;
+   int nf, mode;
    Array2D<HypreParMatrix*> blocks;
    std::vector<std::unique_ptr<HypreBoomerAMG>> amg;
-   mutable Vector bb, xb;
+   mutable Vector bb, xb, r, t;
+   /// One block sweep: x_f = AMG_f (b_f - sum_{g != f, g in done} A(f,g) x_g)
+   void Sweep(const Vector &b, Vector &x, bool forward,
+              std::vector<bool> &done) const
+   {
+      const int n = b.Size()/nf;
+      r.SetSize(n); t.SetSize(n);
+      for (int k = 0; k < nf; k++)
+      {
+         const int f = forward ? k : nf - 1 - k;
+         bb.MakeRef(const_cast<Vector&>(b), f*n, n);
+         r = bb;
+         for (int g = 0; g < nf; g++)
+         {
+            if (g == f || !done[g]) { continue; }
+            xb.MakeRef(x, g*n, n);
+            blocks(f, g)->Mult(xb, t);
+            r -= t;
+         }
+         xb.MakeRef(x, f*n, n);
+         amg[f]->Mult(r, xb);
+         done[f] = true;
+      }
+   }
 public:
-   BlockAMG(int nf_) : Solver(0, false), nf(nf_) {}
+   BlockAMG(int nf_, int mode_ = 0) : Solver(0, false), nf(nf_), mode(mode_) {}
    ~BlockAMG() { Clear(); }
    void Clear()
    {
@@ -117,12 +143,40 @@ public:
    }
    void Mult(const Vector &b, Vector &x) const override
    {
-      const int n = b.Size()/nf;
-      for (int f = 0; f < nf; f++)
+      std::vector<bool> done(nf, false);
+      if (mode == 0)
       {
-         bb.MakeRef(const_cast<Vector&>(b), f*n, n);
-         xb.MakeRef(x, f*n, n);
-         amg[f]->Mult(bb, xb);
+         const int n = b.Size()/nf;
+         for (int f = 0; f < nf; f++)
+         {
+            bb.MakeRef(const_cast<Vector&>(b), f*n, n);
+            xb.MakeRef(x, f*n, n);
+            amg[f]->Mult(bb, xb);
+         }
+         return;
+      }
+      if (mode == 1 || mode == 3) { Sweep(b, x, true, done); }
+      if (mode == 2) { Sweep(b, x, false, done); }
+      if (mode == 3)
+      {
+         // backward sweep using all blocks (the forward result for g > f is
+         // replaced in turn)
+         const int n = b.Size()/nf;
+         r.SetSize(n); t.SetSize(n);
+         for (int f = nf - 2; f >= 0; f--)
+         {
+            bb.MakeRef(const_cast<Vector&>(b), f*n, n);
+            r = bb;
+            for (int g = 0; g < nf; g++)
+            {
+               if (g == f) { continue; }
+               xb.MakeRef(x, g*n, n);
+               blocks(f, g)->Mult(xb, t);
+               r -= t;
+            }
+            xb.MakeRef(x, f*n, n);
+            amg[f]->Mult(r, xb);
+         }
       }
    }
 };
