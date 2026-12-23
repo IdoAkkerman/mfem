@@ -502,6 +502,7 @@ int main(int argc, char *argv[])
    real_t t;
    int si, ri, vi;
    struct stat info;
+   bool restart_rate = false;
    if (restart && stat("restart/step.dat", &info) == 0)
    {
       // Read
@@ -546,9 +547,11 @@ int main(int argc, char *argv[])
 
          dx_u[0]->GetTrueDofs(dxp.GetBlock(0));
          dx_p[0]->GetTrueDofs(dxp.GetBlock(1));
-         dx_phi[2]->GetTrueDofs(dxp.GetBlock(2));
+         dx_phi[0]->GetTrueDofs(dxp.GetBlock(2));
 
-         ode_solver_ws->GetState().Append(dxp);
+         // The rate is passed to the ODE solver after its Init(), which
+         // resets the state.
+         restart_rate = true;
       }
    }
    else
@@ -706,6 +709,7 @@ int main(int argc, char *argv[])
 
    BlockEvolution evo(form, newton_solver);
    ode_solver->Init(evo);
+   if (restart_rate) { ode_solver_ws->GetState().Append(dxp); }
 
 
 
