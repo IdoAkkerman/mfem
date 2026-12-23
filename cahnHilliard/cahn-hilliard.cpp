@@ -1,0 +1,542 @@
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files
+// LICENSE and NOTICE for details. LLNL-CODE-806117.
+//
+// This file is part of the MFEM library. For more information and source code
+// availability visit https://mfem.org.
+//
+// MFEM is free software; you can redistribute it and/or modify it under the
+// terms of the BSD-3 license. We welcome feedback and contributions, see file
+// CONTRIBUTING.md for details.
+//
+//         --------------------------------------------------------
+//         Cahn-Hilliard: reproduction of Gomez, Calo, Bazilevs, Hughes,
+//         "Isogeometric analysis of the Cahn-Hilliard phase-field model",
+//         CMAME 197 (2008) 4333-4352.
+//         --------------------------------------------------------
+//
+// Dimensionless Cahn-Hilliard equation with degenerate mobility and
+// logarithmic free energy, eqs. (9)-(12), primal H^2 weak form (14), periodic
+// C^{p-1} B-splines on (0,L)^d, generalized-alpha (rho_inf = 0.5) with the
+// adaptive time step of Algorithm 1 (backward-Euler error estimate).
+//
+// The physics is in qf_cahn_hilliard.h (pointwise), the integrator in
+// integrator.cpp, the moments and energy in monitor.cpp.
+//
+// Sample runs (see the run scripts run_ch*.sh for the paper cases):
+//   mpirun -np 4 cahn-hilliard -n 32 -a 3000 -cb 0.63 -tf 1e-5
+//   mpirun -np 4 cahn-hilliard -n 16 -a 300 -fixed -dt 1e-6 -ms 20
+//   mpirun -np 2 cahn-hilliard -n 8 -a 300 -check-jac
+
+#include "mfem.hpp"
+#include "integrator.hpp"
+#include "monitor.hpp"
+#include <fstream>
+#include <iostream>
+#include <iomanip>
+#include <random>
+#include <sstream>
+#include <memory>
+#include <cmath>
+
+using namespace std;
+using namespace mfem;
+using namespace mfem::cahnhilliard;
+
+// Single-patch unit square and cube, order 1 geometry (affine).
+static const char *square_mesh =
+   "MFEM NURBS mesh v1.0\n"
+   "dimension\n2\n"
+   "elements\n1\n1 3 0 1 2 3\n"
+   "boundary\n4\n1 1 0 1\n2 1 2 3\n3 1 3 0\n4 1 1 2\n"
+   "edges\n4\n0 0 1\n0 3 2\n1 0 3\n1 1 2\n"
+   "vertices\n4\n"
+   "knotvectors\n2\n1 2 0 0 1 1\n1 2 0 0 1 1\n"
+   "weights\n1\n1\n1\n1\n"
+   "FiniteElementSpace\nFiniteElementCollection: NURBS1\nVDim: 2\nOrdering: 1\n"
+   "0 0\n1 0\n1 1\n0 1\n";
+
+static const char *cube_mesh =
+   "MFEM NURBS mesh v1.0\n"
+   "dimension\n3\n"
+   "elements\n1\n1 5 0 1 2 3 4 5 6 7\n"
+   "boundary\n6\n1 3 3 2 1 0\n2 3 4 5 6 7\n3 3 0 1 5 4\n4 3 1 2 6 5\n"
+   "5 3 2 3 7 6\n6 3 3 0 4 7\n"
+   "edges\n12\n0 0 1\n0 3 2\n0 4 5\n0 7 6\n1 0 3\n1 1 2\n1 4 7\n1 5 6\n"
+   "2 0 4\n2 1 5\n2 2 6\n2 3 7\n"
+   "vertices\n8\n"
+   "knotvectors\n3\n1 2 0 0 1 1\n1 2 0 0 1 1\n1 2 0 0 1 1\n"
+   "weights\n1\n1\n1\n1\n1\n1\n1\n1\n"
+   "FiniteElementSpace\nFiniteElementCollection: NURBS1\nVDim: 3\nOrdering: 1\n"
+   "0 0 0\n1 0 0\n1 1 0\n0 1 0\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n";
+
+/// Box (0,L)^dim with N uniform elements per direction (single patch).
+static Mesh *MakeBox(int dim, int N, real_t L)
+{
+   istringstream in(dim == 2 ? square_mesh : cube_mesh);
+   Mesh *mesh = new Mesh(in, 1, 1);
+   *mesh->GetNodes() *= L;
+   if (N > 1) { mesh->NURBSUniformRefinement(N); }
+   return mesh;
+}
+
+/// Periodic master/slave boundary pairs of the boxes above.
+static void PeriodicPairs(int dim, Array<int> &master, Array<int> &slave)
+{
+   if (dim == 2) { master = Array<int>({1, 3}); slave = Array<int>({2, 4}); }
+   else { master = Array<int>({1, 3, 6}); slave = Array<int>({2, 5, 4}); }
+}
+
+/// Newton solver that accumulates iteration statistics.
+class CountingNewton : public NewtonSolver
+{
+public:
+   mutable int calls = 0, its = 0, fails = 0;
+   mutable int lin_its = 0;
+   IterativeSolver *lin = nullptr;
+   CountingNewton(MPI_Comm comm) : NewtonSolver(comm) {}
+   void Mult(const Vector &b, Vector &x) const override
+   {
+      NewtonSolver::Mult(b, x);
+      calls++;
+      its += GetNumIterations();
+      if (!GetConverged()) { fails++; }
+   }
+};
+
+/// GMRES that accumulates its iteration count into a counter.
+class CountingGMRES : public GMRESSolver
+{
+public:
+   mutable int its = 0, fails = 0;
+   CountingGMRES(MPI_Comm comm) : GMRESSolver(comm) {}
+   void Mult(const Vector &b, Vector &x) const override
+   {
+      GMRESSolver::Mult(b, x);
+      its += GetNumIterations();
+      if (!GetConverged()) { fails++; }
+   }
+};
+
+/** Write c at all knots (corner vertices of the elements) on rank 0:
+    "i j [k] x y [z] c". Used for cutlines (Fig. 8, 9) and the topology. */
+static void WriteKnotValues(const ParGridFunction &c, int N, real_t L,
+                            const string &file)
+{
+   ParFiniteElementSpace *fes = c.ParFESpace();
+   ParMesh *pmesh = fes->GetParMesh();
+   const int dim = pmesh->Dimension();
+   vector<double> loc;   // (flat index, value)
+   Vector x;
+   const int nc = (dim == 2) ? 4 : 8;
+   for (int e = 0; e < pmesh->GetNE(); e++)
+   {
+      ElementTransformation *Tr = pmesh->GetElementTransformation(e);
+      for (int v = 0; v < nc; v++)
+      {
+         IntegrationPoint ip;
+         ip.Set3(v & 1 ? 1.0 : 0.0, v & 2 ? 1.0 : 0.0, v & 4 ? 1.0 : 0.0);
+         Tr->SetIntPoint(&ip);
+         Tr->Transform(ip, x);
+         long idx = 0;
+         for (int d = dim - 1; d >= 0; d--)
+         {
+            idx = idx*(N + 1) + lround(x(d)/L*N);
+         }
+         loc.push_back(double(idx));
+         loc.push_back(c.GetValue(*Tr, ip));
+      }
+   }
+   MPI_Comm comm = fes->GetComm();
+   int nloc = int(loc.size()), np, rank;
+   MPI_Comm_size(comm, &np);
+   MPI_Comm_rank(comm, &rank);
+   vector<int> counts(np), displs(np);
+   MPI_Gather(&nloc, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+   int tot = 0;
+   if (rank == 0) { for (int r = 0; r < np; r++) { displs[r] = tot; tot += counts[r]; } }
+   vector<double> all(rank == 0 ? tot : 0);
+   MPI_Gatherv(loc.data(), nloc, MPI_DOUBLE, all.data(), counts.data(),
+               displs.data(), MPI_DOUBLE, 0, comm);
+   if (rank != 0) { return; }
+   long nk = 1;
+   for (int d = 0; d < dim; d++) { nk *= (N + 1); }
+   vector<double> val(nk, NAN);
+   for (int i = 0; i < tot; i += 2) { val[long(all[i])] = all[i + 1]; }
+   ofstream out(file);
+   out << setprecision(12);
+   out << "# knot values, N = " << N << ", L = " << L << "\n";
+   for (long i = 0; i < nk; i++)
+   {
+      long r = i;
+      int ijk[3] = {0, 0, 0};
+      for (int d = 0; d < dim; d++) { ijk[d] = int(r % (N + 1)); r /= (N + 1); }
+      for (int d = 0; d < dim; d++) { out << ijk[d] << " "; }
+      for (int d = 0; d < dim; d++) { out << ijk[d]*L/N << " "; }
+      out << val[i] << "\n";
+   }
+}
+
+int main(int argc, char *argv[])
+{
+   Mpi::Init(argc, argv);
+   Hypre::Init();
+   const int myid = Mpi::WorldRank();
+   const bool root = (myid == 0);
+
+   // Model and test case
+   int dim = 2;
+   real_t alpha = 3000.0;
+   real_t s_lambda = 0.0;     // > 0: lambda = s h^2 (mesh-dependent alpha)
+   int s_N = 0;               // > 0: use h = L/s_N in lambda = s h^2
+   real_t theta = 1.5;
+   real_t cbar = 0.63;
+   real_t amp = 0.05;
+   int seed = 1;
+   real_t L = 1.0;
+   // Discretization
+   int N = 32;
+   int Nc = 0;                // coarse mesh of the initial condition (0: N)
+   int order = 2;
+   int nq = 0;                // Gauss points per direction (0: order + 1)
+   // Time integration
+   bool adaptive = true;
+   real_t rho_inf = 0.5;
+   real_t tol = 1e-3;
+   real_t rho_s = 0.9;
+   real_t dt = 1e-9;
+   real_t tf = 1e100;
+   int max_steps = 1000000;
+   bool consistent_start = true;
+   // Solvers
+   real_t newton_rtol = 1e-4;
+   real_t newton_atol = 0.0;
+   int newton_maxit = 20;
+   real_t lin_rtol = 1e-6;
+   int lin_maxit = 1000;
+   int kdim = 200;
+   int prec = 1;              // 0: none, 1: BoomerAMG, 2: Jacobi
+   int print_level = 0;
+   // Output
+   const char *out_dir = "ch_out";
+   int snaps_per_decade = 4;
+   bool paraview = true;
+   bool check_jac = false;
+   real_t max_wall = 0.0;     // > 0: stop after this many seconds
+
+   OptionsParser args(argc, argv);
+   args.AddOption(&dim, "-d", "--dim", "Space dimension (2 or 3).");
+   args.AddOption(&alpha, "-a", "--alpha", "Sharpness alpha = L0^2/(3 lambda).");
+   args.AddOption(&s_lambda, "-s", "--s-lambda",
+                  "If > 0: lambda = s h^2, alpha = 1/(3 s h^2) (eq. (32)).");
+   args.AddOption(&s_N, "-sN", "--s-N",
+                  "With -s: h = L/sN instead of the mesh size (fixed lambda).");
+   args.AddOption(&theta, "-th", "--theta", "Temperature ratio theta.");
+   args.AddOption(&cbar, "-cb", "--cbar", "Volume fraction (mean of c0).");
+   args.AddOption(&amp, "-L", "--amplitude",
+                  "Random perturbation is uniform in [-L, L].");
+   args.AddOption(&seed, "-seed", "--seed", "Seed of the mt19937_64 PRNG.");
+   args.AddOption(&L, "-dl", "--domain-length", "Domain (0,dl)^d.");
+   args.AddOption(&N, "-n", "--elements", "Elements per direction.");
+   args.AddOption(&Nc, "-nc", "--coarse-elements",
+                  "Elements per direction of the mesh on which the initial "
+                  "condition is generated (0: N). N must be a multiple.");
+   args.AddOption(&order, "-o", "--order", "B-spline degree (C^{p-1}).");
+   args.AddOption(&nq, "-nq", "--quad-points",
+                  "Gauss points per direction (0: order + 1).");
+   args.AddOption(&adaptive, "-adt", "--adaptive", "-fixed", "--fixed-dt",
+                  "Adaptive dt (Algorithm 1) or fixed dt.");
+   args.AddOption(&rho_inf, "-ri", "--rho-inf", "Generalized-alpha rho_inf.");
+   args.AddOption(&tol, "-tol", "--tolerance", "Algorithm 1 tolerance.");
+   args.AddOption(&rho_s, "-rs", "--rho-s", "Algorithm 1 safety factor.");
+   args.AddOption(&dt, "-dt", "--time-step", "(Initial) time step.");
+   args.AddOption(&tf, "-tf", "--t-final", "Final time.");
+   args.AddOption(&max_steps, "-ms", "--max-steps", "Maximum accepted steps.");
+   args.AddOption(&consistent_start, "-cs", "--consistent-start", "-zs",
+                  "--zero-start", "Initial rate: consistent (L1) or zero.");
+   args.AddOption(&newton_rtol, "-nt", "--newton-tol", "Newton rel. tolerance.");
+   args.AddOption(&newton_atol, "-nat", "--newton-abs-tol",
+                  "Newton abs. tolerance.");
+   args.AddOption(&newton_maxit, "-ni", "--newton-maxit", "Newton max its.");
+   args.AddOption(&lin_rtol, "-lt", "--linear-tol", "GMRES rel. tolerance.");
+   args.AddOption(&lin_maxit, "-li", "--linear-maxit", "GMRES max its.");
+   args.AddOption(&kdim, "-kd", "--krylov-dim", "GMRES restart.");
+   args.AddOption(&prec, "-pc", "--preconditioner",
+                  "0: none, 1: BoomerAMG, 2: Jacobi.");
+   args.AddOption(&print_level, "-pl", "--print-level", "Solver print level.");
+   args.AddOption(&out_dir, "-out", "--output", "Output directory/prefix.");
+   args.AddOption(&snaps_per_decade, "-spd", "--snaps-per-decade",
+                  "ParaView snapshots per decade of t (0: none).");
+   args.AddOption(&paraview, "-pv", "--paraview", "-no-pv", "--no-paraview",
+                  "ParaView output.");
+   args.AddOption(&check_jac, "-check-jac", "--check-jacobian", "-no-check-jac",
+                  "--no-check-jacobian",
+                  "Finite-difference check of the Jacobian, then exit.");
+   args.AddOption(&max_wall, "-wall", "--max-wall",
+                  "Stop after this many seconds of wall time (0: no limit).");
+   args.ParseCheck();
+
+   if (Nc <= 0) { Nc = N; }
+   MFEM_VERIFY(dim == 2 || dim == 3, "dim must be 2 or 3");
+   MFEM_VERIFY(N % Nc == 0, "N must be a multiple of the coarse N");
+   if (s_lambda > 0.0)
+   {
+      const real_t h = L/(s_N > 0 ? s_N : N);
+      alpha = 1.0/(3.0*s_lambda*h*h);   // L0 = 1
+   }
+   if (root)
+   {
+      mfem::out << "Cahn-Hilliard: dim " << dim << ", alpha " << alpha
+                << ", theta " << theta << ", cbar " << cbar << ", L " << amp
+                << ", seed " << seed << " (mt19937_64), domain (0," << L
+                << ")^" << dim << "\n  mesh " << N << "^" << dim << ", p "
+                << order << " C^" << order - 1 << " periodic, IC on " << Nc
+                << "^" << dim << ", Gauss " << (nq > 0 ? nq : order + 1)
+                << "/dir\n  time: " << (adaptive ? "adaptive" : "fixed")
+                << " generalized-alpha rho_inf " << rho_inf << ", dt0 " << dt
+                << ", tol " << tol << ", rho_s " << rho_s << ", start: "
+                << (consistent_start ? "consistent" : "zero") << endl;
+   }
+
+   // 1. Meshes and spaces. Coarse (serial) space for the initial condition,
+   //    fine parallel space for the computation; both C^{p-1} periodic.
+   Array<int> master, slave;
+   PeriodicPairs(dim, master, slave);
+
+   unique_ptr<Mesh> cmesh(MakeBox(dim, Nc, L));
+   NURBSFECollection cfec(order);
+   NURBSExtension *cext = new NURBSExtension(cmesh->NURBSExt(), order);
+   cext->ConnectBoundaries(master, slave, true);
+   FiniteElementSpace cfes(cmesh.get(), cext, &cfec);
+
+   unique_ptr<Mesh> smesh(MakeBox(dim, N, L));
+   ParMesh pmesh(MPI_COMM_WORLD, *smesh);
+   smesh.reset();
+   NURBSFECollection fec(order);
+   NURBSExtension *fext = new NURBSExtension(pmesh.NURBSExt(), order);
+   fext->ConnectBoundaries(master, slave, true);
+   ParFiniteElementSpace fes(&pmesh, fext, &fec);
+   const HYPRE_BigInt ndofs = fes.GlobalTrueVSize();
+   if (root) { mfem::out << "  unknowns: " << ndofs << endl; }
+
+   // 2. Initial condition (30): control variables of the coarse space are
+   //    cbar + r, r uniform in [-L,L]; exact transfer by knot insertion.
+   GridFunction cc(&cfes);
+   {
+      std::mt19937_64 gen(seed);
+      std::uniform_real_distribution<double> uni(-amp, amp);
+      for (int i = 0; i < cc.Size(); i++) { cc(i) = cbar + uni(gen); }
+   }
+   ParGridFunction c(&fes);
+   fes.GetNURBSext()->KnotInsertionTransfer(*cext, cc, c);
+   Vector X(fes.GetTrueVSize());
+   c.GetTrueDofs(X);
+   c.SetFromTrueDofs(X);
+
+   // 3. Form, solvers, time integrator
+   auto *integ = new CahnHilliardIntegrator(alpha, theta, dim, nq);
+   ParTimeDepNonlinearForm form(&fes);
+   form.AddTimeDepDomainIntegrator(integ);
+
+   unique_ptr<Solver> pc;
+   if (prec == 1)
+   {
+      auto *amg = new HypreBoomerAMG();
+      amg->SetPrintLevel(0);
+      pc.reset(amg);
+   }
+   else if (prec == 2)
+   {
+      {
+         auto *jac = new HypreSmoother();
+         jac->SetType(HypreSmoother::Jacobi);
+         pc.reset(jac);
+      }
+   }
+   CountingGMRES gmres(MPI_COMM_WORLD);
+   gmres.iterative_mode = false;
+   gmres.SetRelTol(lin_rtol);
+   gmres.SetAbsTol(0.0);
+   gmres.SetMaxIter(lin_maxit);
+   gmres.SetKDim(kdim);
+   gmres.SetPrintLevel(print_level > 1 ? 1 : -1);
+   if (pc) { gmres.SetPreconditioner(*pc); }
+
+   CountingNewton newton(MPI_COMM_WORLD);
+   newton.iterative_mode = true;
+   newton.SetRelTol(newton_rtol);
+   newton.SetAbsTol(newton_atol);
+   newton.SetMaxIter(newton_maxit);
+   newton.SetPrintLevel(print_level > 0 ? 1 : -1);
+   newton.SetSolver(gmres);
+
+   Evolution evo(form, newton);
+   evo.SetConsistentStart(consistent_start);
+
+   if (check_jac)
+   {
+      // Finite-difference check of the assembled Jacobian (w.r.t. the rate)
+      // at the initial condition, random rate k and direction v.
+      int fails = 0;
+      for (real_t dtc : {1e-6, 1e-3, 1.0})
+      {
+         form.SetTimeAndStep(0.0, dtc);
+         form.SetInitialSolution(X);
+         Vector k(X.Size()), v(X.Size()), r1(X.Size()), r2(X.Size()),
+                Jv(X.Size());
+         k.Randomize(seed + 1); k -= 0.5; k *= 10.0;
+         v.Randomize(seed + 2); v -= 0.5;
+         Operator &J = form.GetGradient(k);
+         J.Mult(v, Jv);
+         if (root)
+         {
+            mfem::out << "Jacobian FD check, dt = " << dtc << endl;
+         }
+         real_t prev = 0.0, best = 1e300;
+         for (real_t eps : {1e-2, 1e-3, 1e-4, 1e-5, 1e-6})
+         {
+            Vector kp(k), km(k);
+            kp.Add(eps, v); km.Add(-eps, v);
+            form.Mult(kp, r1);
+            form.Mult(km, r2);
+            r1 -= r2; r1 /= 2*eps;
+            r1 -= Jv;
+            const real_t err = sqrt(InnerProduct(MPI_COMM_WORLD, r1, r1))/
+                               sqrt(InnerProduct(MPI_COMM_WORLD, Jv, Jv));
+            if (root)
+            {
+               mfem::out << "  eps " << eps << "  |FD - Jv|/|Jv| = " << err;
+               if (prev > 0) { mfem::out << "  ratio " << prev/err; }
+               mfem::out << endl;
+            }
+            prev = err;
+            best = std::min(best, err);
+         }
+         // central differences: O(eps^2) until round-off dominates
+         if (!(best < 1e-7)) { fails++; }
+      }
+      if (root) { mfem::out << (fails ? "FAILED" : "PASSED") << endl; }
+      return fails ? 1 : 0;
+   }
+
+   unique_ptr<ODESolver> ode;
+   AdaptiveGeneralizedAlphaSolver *aode = nullptr;
+   if (adaptive)
+   {
+      aode = new AdaptiveGeneralizedAlphaSolver(rho_inf, tol, rho_s);
+      aode->SetComm(MPI_COMM_WORLD);
+      aode->SetPrintLevel(print_level > 0 ? 1 : 0);
+      ode.reset(aode);
+   }
+   else
+   {
+      ode.reset(new GeneralizedAlphaSolver(rho_inf));
+   }
+   ode->Init(evo);
+
+   // 4. Output
+   Monitor monitor(c, integ->GetParams(), cbar, nq);
+   const string prefix = out_dir;
+   monitor.Open(prefix + "_stats.dat");
+   unique_ptr<ParaViewDataCollection> pv;
+   if (paraview)
+   {
+      pv.reset(new ParaViewDataCollection(prefix + "_pv", &pmesh));
+      pv->SetLevelsOfDetail(order);
+      pv->SetHighOrderOutput(true);
+      pv->SetDataFormat(VTKFormat::BINARY);
+      pv->RegisterField("c", &c);
+   }
+   int cycle = 0;
+   auto save = [&](real_t t)
+   {
+      if (!pv) { return; }
+      pv->SetCycle(cycle++);
+      pv->SetTime(t);
+      pv->Save();
+   };
+
+   real_t t = 0.0;
+   Stats st = monitor.Compute();
+   monitor.Write(0, t, 0.0, st, 0, 0, 0, 0);
+   save(t);
+   if (root)
+   {
+      mfem::out << "step 0: M2 " << st.M[0] << ", E " << st.E << ", mass "
+                << st.mass << ", c in [" << st.cmin << ", " << st.cmax << "]"
+                << endl;
+   }
+   // Snapshots at t = 10^(j/snaps_per_decade)
+   real_t next_snap_exp = -12.0;
+   auto next_snap = [&]() { return pow(10.0, next_snap_exp); };
+   if (snaps_per_decade > 0)
+   {
+      while (next_snap() <= t) { next_snap_exp += 1.0/snaps_per_decade; }
+   }
+
+   tic_toc.Clear();
+   tic_toc.Start();
+   int step = 0;
+   bool energy_increase = false;
+   real_t E_prev = st.E;
+   int n_increase = 0;
+   while (t < tf && step < max_steps)
+   {
+      real_t dt_in = dt;
+      ode->Step(X, t, dt);
+      step++;
+      const real_t dt_taken = adaptive ? aode->GetLastStepSize() : dt_in;
+      c.SetFromTrueDofs(X);
+      st = monitor.Compute();
+      monitor.Write(step, t, dt_taken, st, newton.its, gmres.its,
+                    adaptive ? aode->GetNumRejectedSteps() : 0, newton.fails);
+      if (!std::isnan(st.E) && !std::isnan(E_prev) && st.E > E_prev)
+      {
+         n_increase++;
+         energy_increase = true;
+      }
+      E_prev = st.E;
+      if (root && (step % 100 == 0 || print_level > 0))
+      {
+         mfem::out << "step " << step << ": t " << t << ", dt " << dt_taken
+                   << ", E " << st.E << ", M2 " << st.M[0] << ", newton "
+                   << newton.its << " (" << newton.fails << " fails), gmres "
+                   << gmres.its << ", rejected "
+                   << (adaptive ? aode->GetNumRejectedSteps() : 0) << ", wall "
+                   << tic_toc.RealTime() << " s" << endl;
+      }
+      if (snaps_per_decade > 0 && t >= next_snap())
+      {
+         save(t);
+         while (next_snap() <= t) { next_snap_exp += 1.0/snaps_per_decade; }
+      }
+      if (max_wall > 0.0 && tic_toc.RealTime() > max_wall)
+      {
+         if (root) { mfem::out << "Wall-time limit reached." << endl; }
+         break;
+      }
+   }
+   save(t);
+   WriteKnotValues(c, N, L, prefix + "_knots_final.dat");
+
+   if (root)
+   {
+      mfem::out << "Done: " << step << " accepted steps";
+      if (adaptive)
+      {
+         mfem::out << ", " << aode->GetNumRejectedSteps() << " rejected";
+      }
+      mfem::out << ", t = " << t << ", wall " << tic_toc.RealTime() << " s\n"
+                << "  Newton: " << newton.calls << " solves, " << newton.its
+                << " iterations, " << newton.fails << " not converged; GMRES: "
+                << gmres.its << " iterations ("
+                << (newton.its ? real_t(gmres.its)/newton.its : 0.0)
+                << " per Newton it), " << gmres.fails << " not converged\n"
+                << "  final: E " << st.E << ", M2 " << st.M[0] << ", M3 "
+                << st.M[1] << ", M10 " << st.M[4] << ", mass " << st.mass
+                << ", c in [" << st.cmin << ", " << st.cmax << "]\n"
+                << "  energy increased in " << n_increase << " steps"
+                << (energy_increase ? "" : " (monotone decay)") << endl;
+   }
+   return 0;
+}
