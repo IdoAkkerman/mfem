@@ -571,7 +571,7 @@ int main(int argc, char *argv[])
    int newton_maxit = 20;
    real_t lin_rtol = 1e-10, lin_atol = 0.0;
    int lin_maxit = 1000, kdim = 200;
-   int prec = 2, ilu_k = 1;
+   int prec = 2, ilu_k = 0;
    int print_level = 0;
    bool stop_on_fail = true;
    // Output
@@ -583,6 +583,7 @@ int main(int argc, char *argv[])
    bool shape_cache = true;
    const char *save_file = "";
    const char *ref_file = "";
+   const char *load_file = "";
    real_t max_wall = 0.0;
 
    OptionsParser args(argc, argv);
@@ -644,6 +645,10 @@ int main(int argc, char *argv[])
    args.AddOption(&ref_file, "-ref", "--reference",
                   "Compare the final solution with <file>.<rank> (same mesh "
                   "and number of ranks): L2 norms of the differences.");
+   args.AddOption(&load_file, "-load", "--load",
+                  "Start from the true-dof vector in <file>.<rank> (written by "
+                  "-save with the same mesh and number of ranks) instead of the "
+                  "initial condition. With -tf 0 and -ref: compare two files.");
    args.AddOption(&max_wall, "-wall", "--max-wall",
                   "Stop after this many seconds of wall time (0: no limit).");
    args.ParseCheck();
@@ -840,6 +845,16 @@ int main(int argc, char *argv[])
       Vector V0;
       proj.Solve(b, V0);
       X.GetBlock(nf - 1) = V0;
+   }
+
+   if (strlen(load_file))
+   {
+      ifstream in(string(load_file) + "." + to_string(myid), ios::binary);
+      MFEM_VERIFY(in.good(), "cannot open " << load_file);
+      int sz = 0;
+      in.read((char *) &sz, sizeof(int));
+      MFEM_VERIFY(sz == X.Size(), "size mismatch in " << load_file);
+      in.read((char *) X.GetData(), sizeof(real_t)*sz);
    }
 
    // 6. Solvers

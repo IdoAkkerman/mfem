@@ -4,7 +4,7 @@
 # Usage: run_b2.sh entropy|table2|refs|all
 #  entropy: T = 10 with dt = 1e-2, 5e-3, 2e-3 (Fig. 9a; the paper's
 #           dt = 1e-5 to T = 10 (1e6 steps) is not run, see the report)
-#  refs:    reference solutions at t = 1 with dt = 1e-4 and 5e-5 (the paper
+#  refs:    reference solutions at t = 1 with dt = 2e-4 and 1e-4 (the paper
 #           uses one overkill run with dt = 1e-5); Richardson combination in
 #           b2_post.py
 #  table2:  dt = 5e-2, 1e-2, 5e-3, 1e-3, 5e-4 to t = 1, saved for Table 2
@@ -23,15 +23,24 @@ if [ $WHAT = entropy -o $WHAT = all ]; then
   wait
 fi
 if [ $WHAT = refs -o $WHAT = all ]; then
-  for dt in 1e-4 5e-5; do
+  for dt in 2e-4 1e-4; do
     mpirun -np $NP2 $VAPOR -p bubbles -dt $dt -tf 1 $SOLV -save b2_t1_dt$dt.vec \
       -out b2_t1_dt$dt > b2_t1_dt$dt.log 2>&1 &
   done
   wait
 fi
 if [ $WHAT = table2 -o $WHAT = all ]; then
-  for dt in 5e-2 1e-2 5e-3 1e-3 5e-4; do
-    mpirun -np $NP2 $VAPOR -p bubbles -dt $dt -tf 1 $SOLV -save b2_t1_dt$dt.vec \
-      -out b2_t1_dt$dt > b2_t1_dt$dt.log 2>&1
+  # Richardson reference (4 X_{1e-4} - X_{2e-4})/3 and its distance to the
+  # two runs (an estimate of the reference error)
+  python3 -I $(dirname $VAPOR)/b2_post.py richardson $NP2
+  for dt in 2e-4 1e-4; do
+    mpirun -np $NP2 $VAPOR -p bubbles -load b2_t1_dt$dt.vec -tf 0 \
+      -ref b2_t1_ref.vec -out b2_refcheck_dt$dt > b2_refcheck_dt$dt.log 2>&1
   done
+  for dt in 5e-2 1e-2 5e-3 1e-3 5e-4; do
+    mpirun -np $NP2 $VAPOR -p bubbles -dt $dt -tf 1 $SOLV -ref b2_t1_ref.vec \
+      -out b2_t1_dt$dt > b2_t1_dt$dt.log 2>&1 &
+  done
+  wait
+  python3 -I $(dirname $VAPOR)/b2_post.py table2
 fi

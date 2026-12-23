@@ -138,6 +138,77 @@ CEED_QFUNCTION_HELPER vapor_dual vapor_make_dual(double v, double d)
 CEED_QFUNCTION_HELPER void vapor_set(double &a, double v) { a = v; }
 CEED_QFUNCTION_HELPER void vapor_set(vapor_dual &a, double v) { a.v = v; a.d = 0.0; }
 
+/** Multi-direction forward-mode dual number (N directions at once), used for
+    the full pointwise tangent: one residual evaluation gives all columns, so
+    the logarithms are evaluated once. */
+template <int N>
+struct vapor_mdual { double v; double d[N]; };
+
+#define VAPOR_MD_BINOP(OP, DEXPR)                                          \
+template <int N> CEED_QFUNCTION_HELPER                                     \
+vapor_mdual<N> operator OP(const vapor_mdual<N> &a, const vapor_mdual<N> &b)\
+{ vapor_mdual<N> r; r.v = a.v OP b.v;                                      \
+  for (int i = 0; i < N; i++) { r.d[i] = DEXPR; } return r; }
+VAPOR_MD_BINOP(+, a.d[i] + b.d[i])
+VAPOR_MD_BINOP(-, a.d[i] - b.d[i])
+VAPOR_MD_BINOP(*, a.d[i]*b.v + a.v*b.d[i])
+#undef VAPOR_MD_BINOP
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator/(const vapor_mdual<N> &a, const vapor_mdual<N> &b)
+{
+   vapor_mdual<N> r; r.v = a.v/b.v; const double ib = 1.0/b.v;
+   for (int i = 0; i < N; i++) { r.d[i] = (a.d[i] - r.v*b.d[i])*ib; }
+   return r;
+}
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator-(const vapor_mdual<N> &a)
+{
+   vapor_mdual<N> r; r.v = -a.v;
+   for (int i = 0; i < N; i++) { r.d[i] = -a.d[i]; }
+   return r;
+}
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator+(const vapor_mdual<N> &a, double b)
+{ vapor_mdual<N> r = a; r.v += b; return r; }
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator+(double b, const vapor_mdual<N> &a)
+{ vapor_mdual<N> r = a; r.v += b; return r; }
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator-(const vapor_mdual<N> &a, double b)
+{ vapor_mdual<N> r = a; r.v -= b; return r; }
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator-(double b, const vapor_mdual<N> &a)
+{
+   vapor_mdual<N> r; r.v = b - a.v;
+   for (int i = 0; i < N; i++) { r.d[i] = -a.d[i]; }
+   return r;
+}
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator*(const vapor_mdual<N> &a, double b)
+{
+   vapor_mdual<N> r; r.v = a.v*b;
+   for (int i = 0; i < N; i++) { r.d[i] = a.d[i]*b; }
+   return r;
+}
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator*(double b, const vapor_mdual<N> &a) { return a*b; }
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator/(const vapor_mdual<N> &a, double b) { return a*(1.0/b); }
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> operator/(double a, const vapor_mdual<N> &b)
+{
+   vapor_mdual<N> r; r.v = a/b.v; const double f = -r.v/b.v;
+   for (int i = 0; i < N; i++) { r.d[i] = f*b.d[i]; }
+   return r;
+}
+template <int N> CEED_QFUNCTION_HELPER
+vapor_mdual<N> vapor_log(const vapor_mdual<N> &a)
+{
+   vapor_mdual<N> r; r.v = log(a.v); const double f = 1.0/a.v;
+   for (int i = 0; i < N; i++) { r.d[i] = f*a.d[i]; }
+   return r;
+}
+
 // ---------------------------------------------------------------------------
 // Van der Waals functions, dimensionless form (91)-(104), b = 1,
 // theta_ref = theta_crit. g = gamma.
@@ -437,31 +508,62 @@ CEED_QFUNCTION_HELPER void vapor_jvp(const VaporParams *prm, const VaporPoint &p
    for (int i = 0; i < nf*(D + 1); i++) { jv[i] = o[i].d; }
 }
 
+/// Pointwise tangent with NS (= vapor_ns(dim)) simultaneous directions.
+template <int NS>
+CEED_QFUNCTION_HELPER void vapor_tangent_n(const VaporParams *prm,
+                                           const VaporPoint &p,
+                                           const double *src, double *T)
+{
+   const int D = prm->dim, nf = D + 3, no = vapor_no(D);
+   const double dt = prm->dt;
+   typedef vapor_mdual<NS> MD;
+   VaporPointT<MD> q;
+   for (int f = 0; f < nf; f++)
+   {
+      q.y[f].v = p.y[f];
+      q.k[f].v = p.k[f];
+      for (int j = 0; j < D; j++) { q.gy[f][j].v = p.gy[f][j]; q.gk[f][j].v = p.gk[f][j]; }
+      for (int s = 0; s < NS; s++)
+      {
+         q.y[f].d[s] = 0.0; q.k[f].d[s] = 0.0;
+         for (int j = 0; j < D; j++) { q.gy[f][j].d[s] = 0.0; q.gk[f][j].d[s] = 0.0; }
+      }
+      // slot f*(D+1): value; f*(D+1)+1+j: gradient. V: value only.
+      const int sv = f*(D + 1);
+      q.y[f].d[sv] = dt;
+      q.k[f].d[sv] = 1.0;
+      if (f < D + 2)
+      {
+         for (int j = 0; j < D; j++)
+         {
+            q.gy[f][j].d[sv + 1 + j] = dt;
+            q.gk[f][j].d[sv + 1 + j] = 1.0;
+         }
+      }
+   }
+   q.lap.v = p.lap;
+   for (int s = 0; s < NS; s++) { q.lap.d[s] = 0.0; }
+   q.lap.d[NS - 1] = dt;
+   VaporResidualT<MD> R;
+   vapor_residual_t<MD>(prm, q, src, R);
+   MD o[VAPOR_MAX_NO];
+   vapor_flatten(D, R, o);
+   for (int i = 0; i < no; i++)
+      for (int s = 0; s < NS; s++) { T[i*NS + s] = o[i].d[s]; }
+}
+
 /** Pointwise tangent: T[o*ns + s] = d(output o)/d(slot s) with respect to the
     rate (state moving with dt), ns = vapor_ns(dim), no = vapor_no(dim).
     Slot f*(D+1) is the value of field f, f*(D+1)+1+j its j-th derivative, and
-    slot nf*(D+1) the Laplacian of rho. Row-major. */
+    slot nf*(D+1) the Laplacian of rho. The gradient slots of V are zero (V
+    enters through its value only). Row-major. */
 CEED_QFUNCTION_HELPER void vapor_tangent(const VaporParams *prm,
                                          const VaporPoint &p, const double *src,
                                          double *T)
 {
-   const int D = prm->dim, ns = vapor_ns(D), no = vapor_no(D);
-   double dir[VAPOR_MAX_NS], jv[VAPOR_MAX_NO];
-   for (int s = 0; s < ns; s++) { dir[s] = 0.0; }
-   for (int s = 0; s < ns; s++)
-   {
-      // V enters only through its value; its gradient slots are zero.
-      const int f = s/(D + 1);
-      if (f == D + 2 && s % (D + 1) != 0)
-      {
-         for (int o = 0; o < no; o++) { T[o*ns + s] = 0.0; }
-         continue;
-      }
-      dir[s] = 1.0;
-      vapor_jvp(prm, p, src, dir, jv);
-      dir[s] = 0.0;
-      for (int o = 0; o < no; o++) { T[o*ns + s] = jv[o]; }
-   }
+   if (prm->dim == 1) { vapor_tangent_n<9>(prm, p, src, T); }
+   else if (prm->dim == 2) { vapor_tangent_n<16>(prm, p, src, T); }
+   else { vapor_tangent_n<25>(prm, p, src, T); }
 }
 
 // ---------------------------------------------------------------------------

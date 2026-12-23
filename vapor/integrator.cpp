@@ -152,7 +152,7 @@ void VaporIntegrator::AssembleElementGrad(
    const Array2D<DenseMatrix *> &elmats)
 {
    const int dim = par.dim, nf = dim + 3, nc = dim + 1;
-   const int ns = vapor_ns(dim), no = vapor_no(dim);
+   const int ns = vapor_ns(dim);
    const int nd = el[0]->GetDof();
    for (int e = 0; e < nf; e++)
       for (int f = 0; f < nf; f++)
@@ -167,53 +167,70 @@ void VaporIntegrator::AssembleElementGrad(
    const int stride = Stride(nd);
    VaporPoint p;
    double src[VAPOR_MAX_NF];
-   std::vector<double> T(no*ns);
-   // tmp(oc, b) = sum_sc T(e oc, f sc) B_f(sc, b), sc over the trial slots
-   std::vector<real_t> tmp(nc*nd);
+   double T[VAPOR_MAX_NO*VAPOR_MAX_NS];
+   // G(a, s) = w sum_oc phi_oc(a) T(e oc, s) for one test equation e
+   std::vector<real_t> G(nd*ns);
+   // element matrix, column-major per block (e, f)
+   std::vector<real_t> M(nf*nf*nd*nd, 0.0);
    for (int q = 0; q < ir.GetNPoints(); q++)
    {
       const real_t *d = sd + q*stride;
       EvalPoint(nd, d, elfun, elrate, p, src);
-      vapor_tangent(&par, p, source ? src : nullptr, T.data());
+      vapor_tangent(&par, p, source ? src : nullptr, T);
       const real_t w = d[0];
-      const real_t *sh = d + 1 + dim, *ds = sh + nd, *lp = ds + nd*dim;
-      for (int f = 0; f < nf; f++)
+      // phi_c(a): c = 0 value, c = 1..dim gradient components
+      const real_t *sh = d + 1 + dim, *lp = sh + nd*(dim + 1);
+      for (int e = 0; e < nf; e++)
       {
-         for (int e = 0; e < nf; e++)
+         // test side
+         for (int s = 0; s < ns; s++)
          {
-            // trial side
-            bool nz = false;
+            real_t *g = G.data() + s*nd;
+            for (int a = 0; a < nd; a++) { g[a] = 0.0; }
             for (int oc = 0; oc < nc; oc++)
             {
-               const double *Trow = T.data() + (e*nc + oc)*ns + f*nc;
-               real_t *t = tmp.data() + oc*nd;
+               const real_t t = w*T[(e*nc + oc)*ns + s];
+               if (t == 0.0) { continue; }
+               const real_t *ph = sh + oc*nd;
+               for (int a = 0; a < nd; a++) { g[a] += t*ph[a]; }
+            }
+         }
+         // trial side: M(e,f)(a,b) += sum_c G(a, f*nc + c) phi_c(b)
+         for (int f = 0; f < nf; f++)
+         {
+            real_t *Mef = M.data() + (e*nf + f)*nd*nd;
+            const int ncf = (f == nf - 1) ? 1 : nc;   // V: value only
+            for (int c = 0; c < ncf; c++)
+            {
+               const real_t *g = G.data() + (f*nc + c)*nd;
+               const real_t *ph = sh + c*nd;
                for (int b = 0; b < nd; b++)
                {
-                  real_t s = Trow[0]*sh[b];
-                  for (int j = 0; j < dim; j++) { s += Trow[1 + j]*ds[j*nd + b]; }
-                  if (f == 0) { s += T[(e*nc + oc)*ns + nf*nc]*lp[b]; }
-                  t[b] = s;
-                  nz = nz || (s != 0.0);
+                  const real_t pb = ph[b];
+                  if (pb == 0.0) { continue; }
+                  real_t *col = Mef + b*nd;
+                  for (int a = 0; a < nd; a++) { col[a] += g[a]*pb; }
                }
             }
-            if (!nz) { continue; }
-            // test side
-            DenseMatrix &M = *elmats(e, f);
-            for (int b = 0; b < nd; b++)
+            if (f == 0)
             {
-               for (int a = 0; a < nd; a++)
+               const real_t *g = G.data() + (ns - 1)*nd;
+               for (int b = 0; b < nd; b++)
                {
-                  real_t s = sh[a]*tmp[b];
-                  for (int j = 0; j < dim; j++)
-                  {
-                     s += ds[j*nd + a]*tmp[(1 + j)*nd + b];
-                  }
-                  M(a, b) += w*s;
+                  real_t *col = Mef + b*nd;
+                  for (int a = 0; a < nd; a++) { col[a] += g[a]*lp[b]; }
                }
             }
          }
       }
    }
+   for (int e = 0; e < nf; e++)
+      for (int f = 0; f < nf; f++)
+      {
+         const real_t *Mef = M.data() + (e*nf + f)*nd*nd;
+         real_t *out = elmats(e, f)->GetData();   // column-major nd x nd
+         for (int i = 0; i < nd*nd; i++) { out[i] = Mef[i]; }
+      }
 }
 
 } // namespace vapor
