@@ -11,10 +11,10 @@
 
 // Tests of the physical-space derivatives of shape functions
 // (CalcPhysDShape, CalcPhysHessian, CalcPhysLaplacian for scalar elements and
-// CalcPhysDVShape for NURBS H(div) elements) against finite differences in
-// physical coordinates. The physical point is perturbed and mapped back to the
-// reference element with InverseElementTransformation; a fourth order central
-// difference stencil is used.
+// CalcPhysDVShape for NURBS H(div) and H(curl) elements) against finite
+// differences in physical coordinates. The physical point is perturbed and
+// mapped back to the reference element with InverseElementTransformation; a
+// fourth order central difference stencil is used.
 //
 // Meshes: affine, bilinear/trilinear distorted, curved high-order H1, curved
 // polynomial NURBS and curved rational NURBS, in 2D and 3D. Every mesh is also
@@ -381,17 +381,18 @@ static ScalarErrors CheckScalar(Mesh &mesh, const FiniteElementSpace &fes,
    return errs;
 }
 
-/// Errors of the H(div) quantities on one mesh.
-struct HDivErrors
+/// Errors of the vector (H(div) or H(curl)) quantities on one mesh.
+struct VectorErrors
 {
    ErrorLog grad;
 };
 
-/// Compare CalcPhysDVShape with finite differences of CalcPhysVShape.
-static HDivErrors CheckHDiv(Mesh &mesh, const FiniteElementSpace &fes,
-                            Vector &vals)
+/** Compare CalcPhysDVShape with finite differences of CalcPhysVShape. Works
+    for any vector element (H(div) or H(curl) Piola map). */
+static VectorErrors CheckVectorGrad(Mesh &mesh, const FiniteElementSpace &fes,
+                                    Vector &vals)
 {
-   HDivErrors errs;
+   VectorErrors errs;
    const int dim = mesh.Dimension();
    const int ne = std::min(mesh.GetNE(), 4);
    std::vector<real_t> all;
@@ -566,7 +567,7 @@ TEST_CASE("Physical NURBS H(div) gradients vs finite differences",
                              &fec);
 
       Vector vals;
-      HDivErrors errs = CheckHDiv(mesh, fes, vals);
+      VectorErrors errs = CheckVectorGrad(mesh, fes, vals);
       std::cout << "hdiv   " << dim << "D " << std::setw(15)
                 << (kind == MeshKind::Affine ? "affine-NURBS" : KindName(kind))
                 << " scale " << std::setw(6) << s
@@ -584,6 +585,91 @@ TEST_CASE("Physical NURBS H(div) gradients vs finite differences",
          Array<int> orders(vals.Size());
          orders = 1;
          Unscale(vals, orders, s, pow(s, dim-1));
+         const real_t err = RelErr(vals, ref_vals);
+         CAPTURE(err);
+         CHECK(err < scale_tol);
+      }
+   }
+}
+
+/** NURBS mesh for the H(curl) tests. NURBS H(curl) spaces need single-patch
+    meshes, so all kinds are built from the single-patch square/cube (or the
+    single-patch disc/ball for the rational case):
+    - Affine: refined square/cube mapped by an affine map,
+    - Distorted: piecewise multilinear map (degree 1, refined, control points
+      perturbed),
+    - NURBSPoly: degree elevated, refined and smoothly curved,
+    - NURBSRational: the single-patch disc/ball. */
+static Mesh MakeSinglePatchMesh(int dim, MeshKind kind)
+{
+   if (kind == MeshKind::NURBSRational) { return MakeMesh(dim, kind, false, true); }
+   Mesh mesh(dim == 2 ? "../../data/square-nurbs.mesh"
+             : "../../data/cube-nurbs.mesh", 1, 1);
+   switch (kind)
+   {
+      case MeshKind::Affine:
+         mesh.DegreeElevate(1);
+         mesh.NURBSUniformRefinement();
+         MapNodes(mesh, Affine);
+         break;
+      case MeshKind::Distorted:
+         mesh.NURBSUniformRefinement();
+         mesh.NURBSUniformRefinement();
+         MapNodes(mesh, [](Vector &x) { Wobble(x, 0.04); });
+         break;
+      case MeshKind::NURBSPoly:
+         mesh.DegreeElevate(dim == 2 ? 2 : 1);
+         mesh.NURBSUniformRefinement();
+         MapNodes(mesh, [](Vector &x) { Curve(x, 0.1); });
+         break;
+      default:
+         MFEM_ABORT("unsupported mesh kind");
+   }
+   return mesh;
+}
+
+TEST_CASE("Physical NURBS H(curl) gradients vs finite differences",
+          "[PhysHessian][NURBS]")
+{
+   const int dim = GENERATE(2, 3);
+   const MeshKind kind = GENERATE(MeshKind::Affine, MeshKind::Distorted,
+                                  MeshKind::NURBSPoly,
+                                  MeshKind::NURBSRational);
+   const int order = 2;
+
+   const real_t scales[3] = {1.0, 1e-4, 1e4};
+   Vector ref_vals;
+   for (int si = 0; si < 3; si++)
+   {
+      const real_t s = scales[si];
+      Mesh mesh = MakeSinglePatchMesh(dim, kind);
+      if (s != 1.0) { ScaleMesh(mesh, s); }
+
+      NURBS_HCurlFECollection fec(order, dim);
+      FiniteElementSpace fes(&mesh, new NURBSExtension(mesh.NURBSExt(), order),
+                             &fec);
+
+      Vector vals;
+      VectorErrors errs = CheckVectorGrad(mesh, fes, vals);
+      std::cout << "hcurl  " << dim << "D " << std::setw(15)
+                << (kind == MeshKind::Affine ? "affine-NURBS" :
+                    kind == MeshKind::Distorted ? "distorted-NURBS" :
+                    KindName(kind))
+                << " scale " << std::setw(6) << s
+                << std::scientific << std::setprecision(2)
+                << "  dvshape " << errs.grad.max_err
+                << std::defaultfloat << std::endl;
+
+      CAPTURE(dim, KindName(kind), s);
+      CHECK(errs.grad.max_err < fd_tol);
+
+      if (si == 0) { ref_vals = vals; }
+      else
+      {
+         // grad v ~ s^(-1) * s^(-1) (covariant Piola map J^-T)
+         Array<int> orders(vals.Size());
+         orders = 1;
+         Unscale(vals, orders, s, s);
          const real_t err = RelErr(vals, ref_vals);
          CAPTURE(err);
          CHECK(err < scale_tol);

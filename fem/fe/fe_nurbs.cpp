@@ -1536,22 +1536,7 @@ void NURBS_HCurl2DFiniteElement::CalcPhysDVShape(ElementTransformation &Trans,
                                                  DenseTensor &dvshape) const
 {
    MFEM_ASSERT(map_type == H_CURL, "");
-   DenseTensor tshape(dof, dim, dim);
-   CalcDVShape(Trans.GetIntPoint(), tshape);
-   const DenseMatrix &JI = Trans.InverseJacobian();
-
-   dvshape = 0.0;
-   for (int i=0; i<2; i++)
-      for (int j=0; j<2; j++)
-         for (int k=0; k<2; k++)
-            for (int l=0; l<2; l++)
-            {
-               real_t JijJIlk = JI(j,i)*JI(l,k);
-               for (int d=0; d<dof; d++)
-               {
-                  dvshape(d,i,k) += tshape(d,j,l)*JijJIlk ;
-               }
-            }
+   CalcPhysDVShape_ND(Trans, dvshape);
 }
 
 void NURBS_HCurl2DFiniteElement::Project(VectorCoefficient &vc,
@@ -1866,22 +1851,7 @@ void NURBS_HCurl3DFiniteElement::CalcPhysDVShape(ElementTransformation &Trans,
                                                  DenseTensor &dvshape) const
 {
    MFEM_ASSERT(map_type == H_CURL, "");
-   DenseTensor tshape(dof, dim, dim);
-   CalcDVShape(Trans.GetIntPoint(), tshape);
-   const DenseMatrix &JI = Trans.InverseJacobian();
-
-   dvshape = 0.0;
-   for (int i=0; i<3; i++)
-      for (int j=0; j<3; j++)
-         for (int k=0; k<3; k++)
-            for (int l=0; l<3; l++)
-            {
-               real_t JijJIlk = JI(j,i)*JI(l,k);
-               for (int d=0; d<dof; d++)
-               {
-                  dvshape(d,i,k) += tshape(d,j,l)*JijJIlk ;
-               }
-            }
+   CalcPhysDVShape_ND(Trans, dvshape);
 }
 
 void NURBS_HCurl3DFiniteElement::Project(VectorCoefficient &vc,

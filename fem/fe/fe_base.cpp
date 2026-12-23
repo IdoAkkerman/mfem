@@ -1531,6 +1531,69 @@ void VectorFiniteElement::CalcVShape_ND(
    Mult(vshape, Trans.InverseJacobian(), shape);
 }
 
+void VectorFiniteElement::CalcPhysDVShape_ND(
+   ElementTransformation &Trans, DenseTensor &dvshape) const
+{
+   MFEM_ASSERT(map_type == H_CURL, "");
+   MFEM_ASSERT(Trans.GetSpaceDim() == dim,
+               "only implemented for dim == space dim");
+#ifdef MFEM_THREAD_SAFE
+   DenseMatrix vshape(dof, dim);
+   DenseTensor tshape(dof, dim, dim);
+#else
+   tshape.SetSize(dof, dim, dim);
+#endif
+   const IntegrationPoint &ip = Trans.GetIntPoint();
+   CalcVShape(ip, vshape);
+   CalcDVShape(ip, tshape);
+
+   // The covariant Piola map u_i = Jinv_ai v_a. With
+   // dJinv_ai/dxi_b = -Jinv_ac dJ_cdb Jinv_di (dJ_cdb = d2x_c/dxi_d dxi_b)
+   // and the dimensionless Gamma_adb = Jinv_ac dJ_cdb,
+   //   du_i/dxi_b = Jinv_di (dv_d/dxi_b - Gamma_adb v_a),
+   //   du_i/dx_k  = du_i/dxi_b Jinv_bk.
+   PiolaFactors pf;
+   pf.Init(dim, Trans);
+   const int D = dim;
+   real_t Gamma[3][3][3];
+   for (int a = 0; a < D; a++)
+      for (int d = 0; d < D; d++)
+         for (int b = 0; b < D; b++)
+         {
+            real_t g = 0.0;
+            for (int c = 0; c < D; c++) { g += pf.Jinv[a][c]*pf.dJ[c][d][b]; }
+            Gamma[a][d][b] = g;
+         }
+
+   real_t w[3][3], du[3][3];
+   for (int nd = 0; nd < dof; nd++)
+   {
+      // w_db = dv_d/dxi_b - Gamma_adb v_a
+      for (int d = 0; d < D; d++)
+         for (int b = 0; b < D; b++)
+         {
+            real_t s = tshape(nd,d,b);
+            for (int a = 0; a < D; a++) { s -= Gamma[a][d][b]*vshape(nd,a); }
+            w[d][b] = s;
+         }
+      // du_ib = Jinv_di w_db
+      for (int i = 0; i < D; i++)
+         for (int b = 0; b < D; b++)
+         {
+            real_t s = 0.0;
+            for (int d = 0; d < D; d++) { s += pf.Jinv[d][i]*w[d][b]; }
+            du[i][b] = s;
+         }
+      for (int i = 0; i < D; i++)
+         for (int k = 0; k < D; k++)
+         {
+            real_t s = 0.0;
+            for (int b = 0; b < D; b++) { s += du[i][b]*pf.Jinv[b][k]; }
+            dvshape(nd,i,k) = s;
+         }
+   }
+}
+
 void VectorFiniteElement::Project_RT(
    const real_t *nk, const Array<int> &d2n,
    VectorCoefficient &vc, ElementTransformation &Trans, Vector &dofs) const

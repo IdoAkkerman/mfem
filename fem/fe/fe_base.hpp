@@ -1007,6 +1007,16 @@ protected:
    void CalcVShape_ND(ElementTransformation &Trans,
                       DenseMatrix &shape) const;
 
+   /** @brief Physical gradients of the covariant Piola-mapped (H_CURL)
+       shape functions u = J^{-T} v, including the derivatives of J^{-1}, so
+       the result is exact on curved elements. */
+   /** Uses CalcVShape() and CalcDVShape() in reference space. The layout of
+       @a dvshape is as in CalcPhysDVShape(): (#dof x #dim x #dim), index 2
+       is the component and index 3 the derivative direction. Requires #dim
+       equal to the space dimension of @a Trans. */
+   void CalcPhysDVShape_ND(ElementTransformation &Trans,
+                           DenseTensor &dvshape) const;
+
    /** @brief Project a vector coefficient onto the RT basis functions
        @param nk    Face normal vectors for this element type
        @param d2n   Offset into nk for each degree of freedom
