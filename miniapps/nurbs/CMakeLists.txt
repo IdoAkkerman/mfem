@@ -41,6 +41,11 @@ add_mfem_miniapp(nurbs_ex24
   LIBRARIES mfem)
   add_dependencies(nurbs_ex24 copy_miniapps_nurbs_data)
 
+add_mfem_miniapp(nurbs_lagrange
+  MAIN nurbs_lagrange.cpp
+  LIBRARIES mfem)
+  add_dependencies(nurbs_lagrange copy_miniapps_nurbs_data)
+
 add_mfem_miniapp(nurbs_curveint
   MAIN nurbs_curveint.cpp
   LIBRARIES mfem)
@@ -151,6 +156,11 @@ if (MFEM_ENABLE_TESTING)
     -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/square-nurbs-distorted.mesh
     -o 2 -mo 3 -r 1 -no-ibp)
 
+  add_test(NAME nurbs_lagrange_ser
+    COMMAND $<TARGET_FILE:nurbs_lagrange> -no-vis -r 2)
+  add_test(NAME nurbs_lagrange_3d_ser
+    COMMAND $<TARGET_FILE:nurbs_lagrange> -no-vis
+    -m ${PROJECT_SOURCE_DIR}/data/beam-hex-nurbs.mesh -o 2 -r 1 -a 1)
   add_test(NAME nurbs_printfunc
     COMMAND $<TARGET_FILE:nurbs_printfunc>)
 

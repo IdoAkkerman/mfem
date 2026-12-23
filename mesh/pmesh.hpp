@@ -202,6 +202,9 @@ protected:
    void SetNURBSCoreMaps(const Mesh &gmesh, const int *part);
    /// Install the core of the serial new-core NURBS mesh @a mesh.
    void SetupNURBSCore(const Mesh &mesh, const int *part);
+   /** Take the local topology and the parallel (shared entity) data of
+       @a pm, a ParMesh of the global core topology. */
+   void TakeNURBSCoreTopology(ParMesh &pm);
    void NURBSCoreUniformRefinement(int rf) override;
    ///@}
 

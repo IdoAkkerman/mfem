@@ -44,6 +44,15 @@ ParSubMesh::ParSubMesh(const ParMesh &parent, SubMesh::From from,
    NRanks = parent.GetNRanks();
    MyRank = parent.GetMyRank();
 
+   // A parent on the new NURBS core gives a NURBS submesh of whole patches
+   // (or boundary patches), distributed like the parent; see
+   // submesh_nurbs_core.cpp.
+   if (parent.HasNURBSCore())
+   {
+      InitNURBSCore();
+      return;
+   }
+
    // This violation of const-ness may be justified in this instance because the
    // exchange of face neighbor information only establishes or updates derived
    // information without altering the primary mesh information, i.e., the

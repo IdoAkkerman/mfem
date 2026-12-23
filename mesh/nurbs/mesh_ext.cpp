@@ -30,8 +30,65 @@ namespace nurbs
 // ---------------------------------------------------------------------------
 // MeshExtension
 
+/** A copy of the patch topology @a t in which every boundary patch has the
+    vertex order of the local face (2D: edge) of its patch, as the mesh face
+    created from that patch has. The boundary elements, which follow the
+    boundary patch directions, then have the vertex order of their faces:
+    the face transformation (from the boundary element DOFs) agrees with the
+    local face transformation of the element (from the face orientation),
+    and the face normal points out of the patch. A boundary patch that
+    already has this order is unchanged. */
+static Mesh *FaceOrientedTopology(const Mesh &t)
+{
+   const int dim = t.Dimension();
+   bool oriented = true;
+   for (int b = 0; dim > 1 && b < t.GetNBE() && oriented; b++)
+   {
+      int el, info;
+      t.GetBdrElementAdjacentElement(b, el, info);
+      oriented = (info % 64 == 0);
+   }
+   Mesh *m = new Mesh(t);
+   if (oriented) { return m; }
+
+   // Reorder the vertices of the boundary elements in place and finalize the
+   // topology again: the edge and face numbering (which follows the edges of
+   // the mesh file) is kept, the boundary tables are updated.
+   Array<int> ev;
+   for (int b = 0; b < m->GetNBE(); b++)
+   {
+      int el, info;
+      t.GetBdrElementAdjacentElement(b, el, info);
+      const int lf = info/64;
+      t.GetElementVertices(el, ev);
+      int *bv = m->GetBdrElement(b)->GetVertices();
+      if (dim == 2)
+      {
+         for (int k = 0; k < 2; k++)
+         {
+            bv[k] = ev[Geometry::Constants<Geometry::SQUARE>::Edges[lf][k]];
+         }
+      }
+      else
+      {
+         for (int k = 0; k < 4; k++)
+         {
+            bv[k] = ev[Geometry::Constants<Geometry::CUBE>::FaceVert[lf][k]];
+         }
+      }
+   }
+   m->FinalizeTopology(false);
+   for (int b = 0; b < m->GetNBE(); b++)
+   {
+      int el, info;
+      m->GetBdrElementAdjacentElement(b, el, info);
+      MFEM_VERIFY(info % 64 == 0, "internal error: boundary orientation");
+   }
+   return m;
+}
+
 MeshExtension::MeshExtension(const Mesh &topology)
-   : topo(new Mesh(topology))
+   : topo(FaceOrientedTopology(topology))
 {
    const int dim = Dimension();
    MFEM_VERIFY(dim >= 1 && dim <= 3, "invalid patch topology dimension");

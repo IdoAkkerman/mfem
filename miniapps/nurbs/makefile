@@ -22,7 +22,8 @@ MFEM_LIB_FILE = mfem_is_not_built
 
 SEQ_MINIAPPS = nurbs_ex1 nurbs_patch_ex1 nurbs_ex3 nurbs_ex5 nurbs_ex10 \
    nurbs_ex24 nurbs_curveint nurbs_printfunc nurbs_solenoidal nurbs_naca_cmesh \
-   nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes
+   nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes \
+   nurbs_lagrange
 PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p
 
 ifeq ($(MFEM_USE_MPI),NO)
@@ -163,6 +164,13 @@ NCT_ARGS_1 := -no-visit -ntail 80 -nbnd 80 -ntip 20 -nwake 40 -sw 2.0 -sbnd 2.5 
 
 nurbs_naca_cmesh-test-seq: nurbs_naca_cmesh
 	@$(call mfem-test,$<,, NURBS miniapp,$(NCT_ARGS_1))
+
+LAG_ARGS_1 := -no-vis -r 2
+LAG_ARGS_2 := -no-vis -m $(MFEM_DIR)/data/beam-hex-nurbs.mesh -o 2 -r 1 -a 1
+
+nurbs_lagrange-test-seq: nurbs_lagrange
+	@$(call mfem-test,$<,, NURBS miniapp,$(LAG_ARGS_1))
+	@$(call mfem-test,$<,, NURBS miniapp,$(LAG_ARGS_2))
 
 nurbs_printfunc-test-seq: nurbs_printfunc
 	@$(call mfem-test,$<,, NURBS miniapp)

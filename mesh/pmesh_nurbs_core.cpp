@@ -114,6 +114,30 @@ void ParMesh::SetupNURBSCore(const Mesh &mesh, const int *part)
    SetNURBSCoreVertices();
 }
 
+void ParMesh::TakeNURBSCoreTopology(ParMesh &pm)
+{
+   // Take the local topology and the parallel data of pm; keep the names of
+   // the attribute sets.
+   DeleteFaceNbrData();
+   Mesh::Swap(pm, false);
+   mfem::Swap(attribute_sets.attr_sets, pm.attribute_sets.attr_sets);
+   mfem::Swap(bdr_attribute_sets.attr_sets, pm.bdr_attribute_sets.attr_sets);
+   glob_elem_offset = -1;
+   glob_offset_sequence = -1;
+   gtopo.Swap(pm.gtopo);
+   group_svert.Swap(pm.group_svert);
+   group_sedge.Swap(pm.group_sedge);
+   group_stria.Swap(pm.group_stria);
+   group_squad.Swap(pm.group_squad);
+   mfem::Swap(shared_edges, pm.shared_edges);
+   mfem::Swap(shared_trias, pm.shared_trias);
+   mfem::Swap(shared_quads, pm.shared_quads);
+   mfem::Swap(svert_lvert, pm.svert_lvert);
+   mfem::Swap(sedge_ledge, pm.sedge_ledge);
+   mfem::Swap(sface_lface, pm.sface_lface);
+   ResetLazyData();
+}
+
 void ParMesh::NURBSCoreUniformRefinement(int rf)
 {
    MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core NURBS space");
@@ -167,28 +191,8 @@ void ParMesh::NURBSCoreUniformRefinement(int rf)
    }
    {
       ParMesh pm(MyComm, gtopo_mesh, part.GetData());
-
-      // Take the local topology and the parallel data; keep the names of
-      // the attribute sets.
-      DeleteFaceNbrData();
-      Mesh::Swap(pm, false);
-      mfem::Swap(attribute_sets.attr_sets, pm.attribute_sets.attr_sets);
-      mfem::Swap(bdr_attribute_sets.attr_sets, pm.bdr_attribute_sets.attr_sets);
-      glob_elem_offset = -1;
-      glob_offset_sequence = -1;
-      gtopo.Swap(pm.gtopo);
-      group_svert.Swap(pm.group_svert);
-      group_sedge.Swap(pm.group_sedge);
-      group_stria.Swap(pm.group_stria);
-      group_squad.Swap(pm.group_squad);
-      mfem::Swap(shared_edges, pm.shared_edges);
-      mfem::Swap(shared_trias, pm.shared_trias);
-      mfem::Swap(shared_quads, pm.shared_quads);
-      mfem::Swap(svert_lvert, pm.svert_lvert);
-      mfem::Swap(sedge_ledge, pm.sedge_ledge);
-      mfem::Swap(sface_lface, pm.sface_lface);
+      TakeNURBSCoreTopology(pm);
    }
-   ResetLazyData();
 
    delete nurbs_core_prev;
    nurbs_core_prev = nurbs_core;

@@ -321,3 +321,124 @@ Each milestone is committed, tested and reported before the next.
     It would plug in below `ParMesh::SetupNURBSCore` and
     `FiniteElementSpace::UpdateNURBSCore`; nothing above them depends on the
     core being global.
+
+## 11. As built: milestone 7 (NURBS SubMesh)
+
+- **Interface: unchanged.**
+  - `SubMesh::CreateFromBoundary` and `CreateFromDomain` on a parent with the
+    new core return a NURBS mesh on the new core.
+  - `ParSubMesh::Create*` on a new-core `ParMesh` return a distributed one.
+- **Structure: a branch, not an internal extension class.** `SubMesh` and
+  `ParSubMesh` call `InitNURBSCore()` (`mesh/submesh/submesh_nurbs_core.cpp`).
+  - With the new core there is no `NURBSExtension` to derive from, so
+    DESIGN's "internal `NURBSSubMesh`, derived from `NURBSExtension`" (the
+    `NCSubMesh` pattern) does not apply.
+  - The sub core is an ordinary `nurbs::MeshExtension`, built by
+    `SubMeshUtils::BuildNURBSSubCore`, the same in serial and parallel.
+  - The map from sub patches to parent patches (or boundary patches) is
+    `NURBSSubCore::sel`.
+- **Construction** (DESIGN steps 1–4):
+  1. *Whole patches.* Every (boundary) element must have its patch's
+     attribute selected exactly when the patch's attribute is selected
+     (`MFEM_VERIFY`; in parallel each rank checks its own elements).
+  2. *Sub topology.* The selected patch (or boundary patch) elements keep
+     their vertex order. Topology vertices are numbered in increasing parent
+     order. The boundary of the sub topology gets SubMesh's attributes: the
+     parent boundary attribute where there is one, else max + 1.
+  3. *Knot classes.* Each sub class gets the breakpoints of the parent
+     class, and the geometry spec gets the parent's degree and
+     multiplicities. Both are reversed when the sub class runs against the
+     parent class. Several parent directions in one sub class must agree. A
+     KnotMatch check compares every sub patch direction with the parent.
+  4. *Elements.* Sub element (patch, span) is parent (boundary) element
+     (parent patch, same span); this fills `parent_element_ids_` and is
+     verified. Vertex, edge and face maps follow from the elements.
+     `parent_face_ori_` stays empty, since the orientations agree and NURBS
+     spaces have no DOF transformations.
+  5. *Nodes and weights.* The parent's DOFs are copied through the
+     element-local correspondence (`SubMeshUtils::BuildVdofToVdofMap`). The
+     geometry is the exact trace; no interpolation is involved.
+- **Transfer stays the existing signed DOF copy** (`TransferMap`,
+  `ParTransferMap`) with no NURBS code. Sub element j and parent boundary
+  element j list their DOFs in the same order with the same reference
+  directions, and the signs multiply. Trace spaces:
+
+  | Parent space | Trace on the surface |
+  |---|---|
+  | H1 | H1 |
+  | H(curl) | H(curl) (on a curve: L2 `INTEGRAL`, the tangential component) |
+  | H(div) | L2 `INTEGRAL` (the normal flux, along the outward normal) |
+
+  The tests check the trace values against the parent at points.
+- **New public helper: `TransferMap::GetCopyMatrix(SparseMatrix &S)`.** It
+  gives the signed copy S for B = M S, and verifies that no DOF
+  transformation is involved. Parallel has no equivalent yet; see the open
+  questions in the report.
+- **Bug found and fixed for the new core: boundary orientation.**
+  - Boundary patches in mesh files may be oriented against their patch's
+    face; for example, the first boundary of `cube-nurbs.mesh` is inward.
+  - The face transformation of a NURBS boundary face is built from the
+    boundary element DOFs, so it follows the boundary element's vertex
+    order. Loc1 follows the face, which is created from the element.
+  - `GetBdrFaceTransformations` therefore paired different points: 0.29 apart
+    on the unit cube. **The old core has the same bug.** It is reported, not
+    fixed, because the old classes stay unchanged.
+  - Fix: `nurbs::MeshExtension` gives every boundary patch of its topology
+    the vertex order of its patch's local face (`FaceOrientedTopology`). This
+    is done in place, so the file's edge numbering, and with it the vertex
+    numbering, are kept.
+  - Everything else is derived from the topology. Boundary elements now have
+    their face's vertex order, `Loc1` and the geometry agree, and the
+    boundary normal points out of the domain. The writer prints the
+    reoriented boundary.
+- **Parallel.** `ParSubMesh::InitNURBSCore` builds the global sub core on
+  every rank, like the parent.
+  - A sub element gets the rank of its parent element. For a boundary
+    submesh, that is the owner of the parent boundary element
+    (`ParMesh::NURBSCoreBdrOwner`).
+  - `ParMesh(comm, sub topology, part)` gives the local mesh and the shared
+    entities, through the new helper `ParMesh::TakeNURBSCoreTopology`, which
+    is shared with refinement.
+  - Every local sub element has its parent element on the same rank, so the
+    Nodes are copied from local parent DOFs.
+  - A rank can hold surface DOFs without a surface element. Copying back to
+    the parent uses the existing group communication of `ParTransferMap`.
+    That averages a shared DOF over its group (sum, then divide), so the
+    result is exact up to rounding (1e-16).
+- **Not done.**
+  - A submesh is a snapshot: it does not follow refinement of the parent
+    (DESIGN).
+  - A serial `SubMesh` of a distributed parent is refused; use `ParSubMesh`.
+  - Nested transfer from a submesh to its own sub-submesh through
+    `SubMesh::Transfer` goes through the root parent, which is the existing
+    `TransferMap` design and wrong for nested maps. Its Nodes are built from
+    the direct parent and are correct (tested).
+- **Example: `miniapps/nurbs/nurbs_lagrange.cpp`.** Poisson with u = g
+  imposed by a multiplier on boundary attributes, B = M S, and MINRES with an
+  ex5-style block-diagonal preconditioner.
+  - The multiplier space is NURBS L2 of degree p − 2: splines on each
+    boundary patch, discontinuous between patches.
+  - A continuous multiplier space (the natural H1 space of the submesh)
+    cannot jump at the corners of a square, so λ converges only like
+    h^(1/2).
+  - Degree > p − 2 without the cross-point modification makes B
+    rank-deficient at the cross points. MINRES then stalls; u is still
+    fine. The miniapp warns in that case.
+  - Rates on square-disc:
+    - p = 2, λ degree 0: u O(h²), λ O(h).
+    - p = 3, λ degree 1: u about O(h⁴), λ O(h²).
+  - ctest: `nurbs_lagrange_ser`, `nurbs_lagrange_3d_ser`; makefile:
+    `nurbs_lagrange-test-seq`.
+- **Tests** (`tests/unit/fem/test_nurbs_new_submesh.cpp`, `[NURBSNew][SubMesh]`;
+  the cases are those of the nurbs-proj-submesh branch, plus the ball and the
+  boundaries of the rotated meshes):
+  - Trace values equal the parent at the same physical points for H1 (order
+    2 and 3, vdim 1 and 2), H(curl) and H(div).
+  - Exact geometry.
+  - Round trips; the parent keeps its DOFs off the submesh.
+  - The trace of a linear field is exact.
+  - A submesh of a submesh.
+  - `GetCopyMatrix`.
+  - `[Parallel]`: `ParSubMesh` equals the serial `SubMesh` through the global
+    DOF numbers, for library partitions and a scattered element partition,
+    with np 1 to 5 and 8.

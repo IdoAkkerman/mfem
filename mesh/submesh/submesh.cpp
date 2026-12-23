@@ -34,7 +34,14 @@ SubMesh::SubMesh(const Mesh &parent, From from,
                  const Array<int> &attributes) : parent_(&parent), from_(from),
    attributes_(attributes)
 {
-   if (from == From::Domain)
+   // A parent on the new NURBS core gives a NURBS submesh of whole patches
+   // (or boundary patches), see submesh_nurbs_core.cpp.
+   const bool nurbs = parent.HasNURBSCore();
+   if (nurbs)
+   {
+      InitNURBSCore();
+   }
+   else if (from == From::Domain)
    {
       InitMesh(parent.Dimension(), parent.SpaceDimension(), 0, 0, 0);
 
@@ -66,7 +73,7 @@ SubMesh::SubMesh(const Mesh &parent, From from,
       parent_to_submesh_element_ids_[parent_element_ids_[i]] = i;
    }
 
-   FinalizeTopology(false);
+   if (!nurbs) { FinalizeTopology(false); }
 
    // A boundary submesh of a 2D nonconforming mesh is a conforming chain of
    // leaf segments. The mesh assembled above already represents that trace,
@@ -169,7 +176,8 @@ SubMesh::SubMesh(const Mesh &parent, From from,
          int max_bdr_attr = parent.bdr_attributes.Size() ?
                             parent.bdr_attributes.Max() : 1;
 
-         for (int i = 0; i < NumOfBdrElements; i++)
+         // NURBS: the boundary attributes belong to the sub patch topology
+         for (int i = 0; i < (nurbs ? 0 : NumOfBdrElements); i++)
          {
             int pbeid = parent_face_to_be[parent_edge_ids_[GetBdrElementFaceIndex(i)]];
             if (pbeid != -1)
@@ -225,6 +233,14 @@ SubMesh::SubMesh(const Mesh &parent, From from,
             parent_face_ori_[i] = GetQuadOrientation(par_vert, sub_par_vert);
          }
       }
+   }
+
+   if (nurbs)
+   {
+      // the boundary elements come from the sub patch topology
+      InitNURBSCoreNodes();
+      SetAttributes();
+      return;
    }
 
    SubMeshUtils::AddBoundaryElements(*this);

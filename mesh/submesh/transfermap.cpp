@@ -112,6 +112,7 @@ TransferMap::TransferMap(const FiniteElementSpace &src,
                                        src_sm->GetParentElementIDMap(),
                                        sub_to_parent_map_);
       sub_fes_ = &src;
+      parent_vsize_ = dst.GetVSize();
    }
    else if (SubMesh::IsSubMesh(dst.GetMesh()))
    {
@@ -123,6 +124,7 @@ TransferMap::TransferMap(const FiniteElementSpace &src,
                                        dst_sm->GetParentElementIDMap(),
                                        sub_to_parent_map_);
       sub_fes_ = &dst;
+      parent_vsize_ = src.GetVSize();
    }
    else
    {
@@ -180,6 +182,33 @@ void TransferMap::Transfer(const GridFunction &src, GridFunction &dst) const
    {
       MFEM_ABORT("unknown TransferCategory: " << category_);
    }
+}
+
+void TransferMap::GetCopyMatrix(SparseMatrix &S) const
+{
+   MFEM_VERIFY(category_ == TransferCategory::ParentToSubMesh ||
+               category_ == TransferCategory::SubMeshToParent,
+               "GetCopyMatrix: only between a SubMesh and its parent");
+   const SubMesh *mesh = static_cast<const SubMesh*>(sub_fes_->GetMesh());
+   const FiniteElementCollection *fec = sub_fes_->FEColl();
+   for (int i = 0; i < mesh->GetParentFaceOrientations().Size(); i++)
+   {
+      const bool face = (mesh->Dimension() == 3);
+      const Geometry::Type geom = face ? mesh->GetFaceGeometry(i) :
+                                  mesh->GetElementGeometry(i);
+      MFEM_VERIFY(mesh->GetParentFaceOrientations()[i] == 0 ||
+                  !fec->DofTransformationForGeometry(geom),
+                  "GetCopyMatrix: the transfer needs DOF transformations");
+   }
+   SparseMatrix tmp(sub_to_parent_map_.Size(), parent_vsize_);
+   S.Swap(tmp);
+   for (int i = 0; i < sub_to_parent_map_.Size(); i++)
+   {
+      real_t s = 1.0;
+      const int j = FiniteElementSpace::DecodeDof(sub_to_parent_map_[i], s);
+      S.Set(i, j, s);
+   }
+   S.Finalize();
 }
 
 void TransferMap::CorrectFaceOrientations(const FiniteElementSpace &fes,

@@ -43,6 +43,7 @@ set(SRCS
   vtkhdf.cpp
   wedge.cpp
   submesh/submesh.cpp
+  submesh/submesh_nurbs_core.cpp
   submesh/ncsubmesh.cpp
   submesh/submesh_utils.cpp
   submesh/transfermap.cpp

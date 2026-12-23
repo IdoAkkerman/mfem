@@ -63,6 +63,21 @@ public:
     */
    void Transfer(const GridFunction &src, GridFunction &dst) const;
 
+   /**
+    * @brief The signed DOF copy as a matrix S (submesh vsize x parent vsize):
+    * the transfer from the parent to the SubMesh is S, with S(i, j) = +-1
+    * when SubMesh vdof i is (+-) parent vdof j.
+    *
+    * Only for a map between a SubMesh and its parent whose transfer is a
+    * pure DOF copy, i.e. without DOF transformations for face orientations
+    * (e.g. NURBS spaces, H1 spaces); verified. Used for the coupling matrix
+    * B = M S of Lagrange multipliers on a NURBS SubMesh, see
+    * miniapps/nurbs/nurbs_lagrange.cpp.
+    *
+    * @param[out] S The copy matrix (finalized)
+    */
+   void GetCopyMatrix(SparseMatrix &S) const;
+
 private:
 
    static void CorrectFaceOrientations(const FiniteElementSpace &fes,
@@ -78,6 +93,9 @@ private:
 
    /// Pointer to the finite element space defined on the SubMesh.
    const FiniteElementSpace *sub_fes_ = nullptr;
+
+   /// VSize of the parent space (SubMesh to parent and back).
+   int parent_vsize_ = -1;
 
    /// @name Needed for SubMesh-to-SubMesh transfer
    ///@{

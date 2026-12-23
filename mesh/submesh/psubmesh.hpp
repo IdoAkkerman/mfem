@@ -419,6 +419,11 @@ private:
    /// The parent Mesh
    const ParMesh &parent_;
 
+   /** @brief The NURBS branch for a parent on the new NURBS core: the global
+       NURBS submesh (on every rank) distributed like the parent, its Nodes
+       and the parent maps (submesh_nurbs_core.cpp). */
+   void InitNURBSCore();
+
    /// Optional nonconformal submesh. Managed via pncmesh pointer in base class.
    ParNCSubMesh *pncsubmesh_;
 

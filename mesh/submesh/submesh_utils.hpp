@@ -22,8 +22,33 @@ namespace mfem
 class NCSubMesh;
 class ParNCSubMesh;
 
+namespace nurbs
+{
+class MeshExtension;
+struct SpaceSpec;
+}
+
 namespace SubMeshUtils
 {
+
+/** @brief The global NURBS core of a submesh of a parent on the new NURBS
+    core: whole patches (or boundary patches) of the parent. */
+struct NURBSSubCore
+{
+   nurbs::MeshExtension *core = nullptr; ///< the sub mesh extension (new)
+   nurbs::SpaceSpec *geom = nullptr;     ///< the sub geometry spec (new)
+   Array<int> sel;      ///< parent patch (boundary patch) of each sub patch
+   /// Parent core (boundary) element of each core element of the submesh.
+   Array<int> elem_map;
+};
+
+/** @brief Build the core of the NURBS submesh of @a parent (new NURBS core)
+    from the patches (From::Domain) or boundary patches (From::Boundary) with
+    the @a attributes, which must form whole patches. The caller owns
+    out.core and out.geom. Serial and parallel: the parent core is global;
+    each rank checks the attributes of its own elements. */
+void BuildNURBSSubCore(const Mesh &parent, SubMesh::From from,
+                       const Array<int> &attributes, NURBSSubCore &out);
 
 /**
  * @brief Convenience object to create unique indices.

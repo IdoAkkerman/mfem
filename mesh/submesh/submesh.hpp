@@ -41,6 +41,14 @@ class NCSubMesh;
  *
  * For more customized boundary attributes, the resulting SubMesh has to be
  * postprocessed.
+ *
+ * A parent on the new NURBS core (Mesh::HasNURBSCore()) gives a NURBS mesh
+ * on the new core: the attributes must select whole patches (or boundary
+ * patches), each element of the SubMesh is one parent (boundary) element
+ * (the same knot span), and the geometry is the exact trace of the parent's.
+ * Transfer() copies the DOFs of a NURBS space to its trace: H1 to H1, H(curl)
+ * to H(curl) and H(div) to L2 (INTEGRAL). A SubMesh is a snapshot of its
+ * parent: after refining the parent, create it again.
  */
 class SubMesh : public Mesh
 {
@@ -242,6 +250,13 @@ public:
 private:
    /// Private constructor
    SubMesh(const Mesh &parent, From from, const Array<int> &attributes);
+
+   /** @brief The NURBS branch for a parent on the new NURBS core: build the
+       NURBS mesh of the selected whole patches (or boundary patches) and the
+       element and vertex maps (submesh_nurbs_core.cpp). */
+   void InitNURBSCore();
+   /// Set the Nodes and weights of a NURBS submesh from the parent.
+   void InitNURBSCoreNodes();
 
    /// The parent Mesh. Not owned.
    const Mesh *parent_;
