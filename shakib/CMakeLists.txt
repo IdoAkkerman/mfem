@@ -19,3 +19,9 @@ add_mfem_miniapp(shakib_qf_test
   LIBRARIES mfem)
 
 add_test(NAME shakib_qf_test COMMAND $<TARGET_FILE:shakib_qf_test>)
+
+add_mfem_miniapp(shakib
+  MAIN shakib.cpp
+  EXTRA_SOURCES integrator.cpp
+  EXTRA_HEADERS qf_shakib.h integrator.hpp cases.hpp
+  LIBRARIES mfem)

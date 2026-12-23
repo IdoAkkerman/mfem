@@ -1,0 +1,203 @@
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files
+// LICENSE and NOTICE for details. LLNL-CODE-806117.
+//
+// This file is part of the MFEM library. For more information and source code
+// availability visit https://mfem.org.
+//
+// MFEM is free software; you can redistribute it and/or modify it under the
+// terms of the BSD-3 license. We welcome feedback and contributions, see file
+// CONTRIBUTING.md for details.
+
+/** @file cases.hpp
+    Test cases of [S] and [H] (PLAN.md section 7): meshes, initial data,
+    boundary conditions and gas parameters. Primitive data are given as
+    q = (rho, u1, u2, T, p). */
+
+#ifndef SHAKIB_CASES_HPP
+#define SHAKIB_CASES_HPP
+
+#include "mfem.hpp"
+#include "qf_shakib.h"
+#include "integrator.hpp"
+#include <functional>
+#include <string>
+#include <vector>
+#include <cmath>
+
+namespace shakib
+{
+
+using namespace mfem;
+
+typedef std::function<void(const Vector &x, double t, double q[5])> PrimFun;
+
+/// Boundary condition of one boundary attribute.
+struct BCSpec
+{
+   int attr;          ///< boundary attribute
+   int mask = 0;      ///< prescribed quantities (BC_* bits), essential
+   int prio = 0;      ///< priority at shared nodes (higher wins)
+   PrimFun g;         ///< prescribed values
+   ShkBdrData nat = {0, 0, 0, 0, 0.0}; ///< natural data of the boundary integral
+   bool wall = false; ///< reaction (consistent flux) wanted on this attribute
+};
+
+struct Case
+{
+   std::string name;
+   std::function<Mesh*()> mesh;
+   PrimFun ic;                    ///< initial data
+   PrimFun exact;                 ///< exact solution (if known) or empty
+   std::vector<BCSpec> bcs;
+   int all_mask = 0;              ///< constraint on all nodes (S2: u2 = 0)
+   PrimFun all_g;
+   // gas
+   double gamma = 1.4, cv = 716.5, Pr = 0.72;
+   int mu_law = SHK_MU_CONST;
+   double mu0 = 0.0, suth_S = 0.0;
+   bool steady = true;
+   double tfinal = 0.0;
+   // reference quantities for C_f etc.
+   double rho_inf = 1.0, u_inf = 1.0, p_inf = 0.0;
+};
+
+/// q from (rho, u1, u2, p) with the gas constant R
+inline void prim_rup(double R, double rho, double u1, double u2, double p,
+                     double q[5])
+{
+   q[0] = rho; q[1] = u1; q[2] = u2; q[3] = p/(rho*R); q[4] = p;
+}
+
+inline PrimFun const_state(double R, double rho, double u1, double u2, double p)
+{
+   return [ = ](const Vector &, double, double q[5]) { prim_rup(R, rho, u1, u2, p, q); };
+}
+
+inline Mesh *cartesian(int nx, int ny, double x0, double x1, double y0, double y1)
+{
+   Mesh *m = new Mesh(Mesh::MakeCartesian2D(nx, ny, Element::QUADRILATERAL,
+                                            false, x1 - x0, y1 - y0, false));
+   // attributes: 1 bottom, 2 right, 3 top, 4 left
+   for (int i = 0; i < m->GetNV(); i++)
+   {
+      double *v = m->GetVertex(i);
+      v[0] += x0; v[1] += y0;
+   }
+   return m;
+}
+
+inline Case make_case(const std::string &name)
+{
+   Case c;
+   c.name = name;
+   const double deg = M_PI/180.0;
+   if (name == "S2" || name == "H2")
+   {
+      // 1D steady shock M = 2, [S] 3.5.1 (3.76)-(3.77), [H] 5.2
+      const bool H = (name == "H2");
+      if (H) { c.cv = 0.17857/0.61941e-3/0.4; } // R from T = 0.61941e-3
+      const double R = (c.gamma - 1.0)*c.cv;
+      const double L = H ? 2.1 : 19.5, hh = H ? 0.1 : 0.5;
+      const int nx = H ? 21 : 39;
+      c.mesh = [ = ]() { return cartesian(nx, 1, -L, L, -hh, hh); };
+      PrimFun left = const_state(R, 1.0, 1.0, 0.0, 0.17857);
+      PrimFun right = const_state(R, 2.66667, 0.375, 0.0, 0.80357);
+      c.ic = [ = ](const Vector &x, double t, double q[5])
+      { if (x[0] < 0.0) { left(x, t, q); } else { right(x, t, q); } };
+      BCSpec in; in.attr = 4; in.prio = 2; in.g = left;
+      BCSpec out; out.attr = 2; out.prio = 2; out.g = right;
+      if (H)
+      {
+         in.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+         out.mask = BC_T;   // [H] 5.2: outflow T
+      }
+      else
+      {
+         in.mask = out.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+      }
+      c.bcs = { in, out };
+      c.all_mask = BC_U2;      // vertical velocity zero everywhere
+      c.all_g = left;
+      c.rho_inf = 1.0; c.u_inf = 1.0; c.p_inf = 0.17857;
+   }
+   else if (name == "S3" || name == "H3")
+   {
+      // Oblique shock M = 2, wedge 10 deg, [S] 3.5.2, [H] 5.3
+      if (name == "H3") { c.cv = 0.17857/6.194e-4/0.4; }
+      const double R = (c.gamma - 1.0)*c.cv;
+      c.mesh = [ = ]()
+      {
+         Mesh *m = cartesian(20, 20, 0.0, 1.0, 0.0, 1.0);
+         for (int i = 0; i < m->GetNV(); i++)
+         {
+            double *v = m->GetVertex(i);
+            if (fabs(v[0]) < 1e-12 && fabs(v[1]) < 1e-12) { v[1] = 0.025; }
+         }
+         return m;
+      };
+      PrimFun inflow = const_state(R, 1.0, cos(10*deg), -sin(10*deg), 0.17857);
+      c.ic = inflow;
+      BCSpec l; l.attr = 4; l.prio = 2; l.g = inflow;
+      l.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+      BCSpec t = l; t.attr = 3;
+      BCSpec w; w.attr = 1; w.prio = 1; w.mask = BC_U2; w.g = inflow;
+      BCSpec o; o.attr = 2;
+      c.bcs = { l, t, w, o };
+      c.p_inf = 0.17857;
+   }
+   else if (name == "S4")
+   {
+      // Shock reflection M = 2.9, [S] 3.5.3 (3.80)-(3.82)
+      const double R = (c.gamma - 1.0)*c.cv;
+      c.mesh = [ = ]() { return cartesian(60, 20, 0.0, 4.1, 0.0, 1.0); };
+      PrimFun r1 = const_state(R, 1.0, 2.9, 0.0, 0.71429);
+      PrimFun r2 = const_state(R, 1.7, 2.61934, -0.50632, 1.52819);
+      c.ic = r1;
+      BCSpec l; l.attr = 4; l.prio = 2; l.g = r1;
+      l.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+      BCSpec t = l; t.attr = 3; t.prio = 1; t.g = r2;
+      BCSpec w; w.attr = 1; w.prio = 1; w.mask = BC_U2; w.g = r1;
+      BCSpec o; o.attr = 2;
+      c.bcs = { l, t, w, o };
+      c.p_inf = 0.71429;
+   }
+   else if (name == "S6")
+   {
+      // 1D acoustic wave, [S] 4.3.2, IC (4.54)-(4.55) with Q6:
+      // p = rho0 c0^2 (1/gamma + S)
+      const double R = (c.gamma - 1.0)*c.cv, lam = 1.0;
+      const double g = c.gamma;
+      c.mesh = [ = ]() { return cartesian(400, 1, -lam, 3*lam, 0.0, 0.01); };
+      auto Sf = [ = ](double x)
+      { return (x >= 0.0 && x <= lam) ? 1e-3*(1.0 - cos(2*M_PI*x/lam)) : 0.0; };
+      c.ic = [ = ](const Vector &x, double, double q[5])
+      {
+         double s = Sf(x[0]);
+         prim_rup(R, 1.0 + s, s, 0.0, 1.0/g + s, q);
+      };
+      c.exact = [ = ](const Vector &x, double t, double q[5])
+      {
+         double s = Sf(x[0] - t);
+         prim_rup(R, 1.0 + s, s, 0.0, 1.0/g + s, q);
+      };
+      PrimFun rest = const_state(R, 1.0, 0.0, 0.0, 1.0/g);
+      BCSpec l; l.attr = 4; l.prio = 2; l.g = rest;
+      l.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+      BCSpec r = l; r.attr = 2;
+      c.bcs = { l, r };
+      c.all_mask = BC_U2; c.all_g = rest;
+      c.steady = false;
+      c.tfinal = lam;
+      c.p_inf = 1.0/g;
+   }
+   else
+   {
+      MFEM_ABORT("unknown case " << name);
+   }
+   return c;
+}
+
+} // namespace shakib
+
+#endif

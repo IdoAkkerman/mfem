@@ -1,0 +1,569 @@
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files
+// LICENSE and NOTICE for details. LLNL-CODE-806117.
+//
+// This file is part of the MFEM library. For more information and source code
+// availability visit https://mfem.org.
+//
+// MFEM is free software; you can redistribute it and/or modify it under the
+// terms of the BSD-3 license. We welcome feedback and contributions, see file
+// CONTRIBUTING.md for details.
+//
+//          shakib: space-time GLS for compressible flow in any variable set
+//
+// Reproduction of Shakib, Hughes & Johan, CMAME 89 (1991) and Hauke & Hughes,
+// CMAME 153 (1998); see PLAN.md. A constant-in-time slab is a conservative
+// backward-Euler step (ODE solver 21) of a BlockTimeDepNonlinearForm whose
+// integrator rebuilds the old state from (elfun, elrate, dt) (PLAN.md 4.2).
+//
+// Sample runs:
+//   mpirun -np 4 shakib -case S2 -dc quad -cfl 10 -ts 200
+//   mpirun -np 4 shakib -case S3 -vars p -dc hm -cfl 10 -ts 300
+//   mpirun -np 4 shakib -case S6 -dt 0.05 -tau none
+
+#include "mfem.hpp"
+#include "qf_shakib.h"
+#include "integrator.hpp"
+#include "cases.hpp"
+#include <fstream>
+#include <iostream>
+#include <iomanip>
+#include <memory>
+
+using namespace std;
+using namespace mfem;
+using namespace shakib;
+
+/// Monolithic preconditioner for the 3x3 block Jacobian: merges the blocks
+/// into one HypreParMatrix and applies HypreILU or BoomerAMG.
+class MonolithicPrec : public Solver
+{
+   int type;
+   int ilu_fill;
+   unique_ptr<HypreParMatrix> mono;
+   unique_ptr<Solver> inner;
+public:
+   MonolithicPrec(int type_, int fill) : type(type_), ilu_fill(fill) { }
+   void SetOperator(const Operator &op) override
+   {
+      height = op.Height(); width = op.Width();
+      const BlockOperator *bop = dynamic_cast<const BlockOperator*>(&op);
+      MFEM_VERIFY(bop, "MonolithicPrec: BlockOperator expected");
+      const int nb = bop->NumRowBlocks();
+      Array2D<const HypreParMatrix*> blocks(nb, nb);
+      for (int i = 0; i < nb; i++)
+      {
+         for (int j = 0; j < nb; j++)
+         {
+            blocks(i, j) = bop->IsZeroBlock(i, j) ? nullptr :
+                           dynamic_cast<const HypreParMatrix*>(&bop->GetBlock(i, j));
+         }
+      }
+      mono.reset(HypreParMatrixFromBlocks(blocks));
+      if (type == 0)
+      {
+         HypreILU *ilu = new HypreILU();
+         ilu->SetLevelOfFill(ilu_fill);
+         ilu->SetPrintLevel(0);
+         inner.reset(ilu);
+      }
+      else if (type == 1)
+      {
+         HypreBoomerAMG *amg = new HypreBoomerAMG();
+         amg->SetPrintLevel(0);
+         inner.reset(amg);
+      }
+      else
+      {
+         HypreSmoother *j = new HypreSmoother();
+         j->SetType(HypreSmoother::Jacobi);
+         inner.reset(j);
+      }
+      inner->SetOperator(*mono);
+   }
+   void Mult(const Vector &x, Vector &y) const override { inner->Mult(x, y); }
+};
+
+/// Newton solver that does not abort when the maximum number of iterations
+/// is reached (paper mode: fixed number of passes) and records statistics.
+class CountingNewton : public NewtonSolver
+{
+public:
+   mutable int total_lin = 0;
+   CountingNewton(MPI_Comm c) : NewtonSolver(c) { }
+};
+
+static int set_id(const string &s)
+{
+   if (s == "V") { return SHK_SET_V; }
+   if (s == "U") { return SHK_SET_U; }
+   if (s == "rho") { return SHK_SET_RHO; }
+   if (s == "p") { return SHK_SET_P; }
+   MFEM_ABORT("unknown variable set " << s);
+   return -1;
+}
+
+static int dc_id(const string &s)
+{
+   if (s == "none") { return SHK_DC_NONE; }
+   if (s == "lin") { return SHK_DC_LIN; }
+   if (s == "quad") { return SHK_DC_QUAD; }
+   if (s == "hm" || s == "mallet") { return SHK_DC_HM; }
+   if (s == "min") { return SHK_DC_MIN; }
+   MFEM_ABORT("unknown DC " << s);
+   return -1;
+}
+
+int main(int argc, char *argv[])
+{
+   Mpi::Init(argc, argv);
+   Hypre::Init();
+   const int myid = Mpi::WorldRank();
+
+   string case_name = "S2", vars = "V", dc = "quad", tau = "hm", nl = "newton";
+   string prefix = "";
+   int ser_ref = 0, par_ref = 0, max_steps = 100, ode_type = 21;
+   int dc_zeroth = 1, ls = 1, tau_time = -1, qorder = 3;
+   int nl_passes = 1, newton_maxit = 10, lin_maxit = 500, kdim = 100;
+   int prec_type = 0, ilu_fill = 1, vis_every = 0, print_every = 1;
+   int newton_pl = -1, lin_pl = -1;
+   double dt = 1.0, cfl = 0.0, tfinal = -1.0, steady_tol = 1e-8;
+   double newton_rtol = 1e-6, newton_atol = 1e-14, lin_rtol = 1e-4;
+   double dc_scale = 1.0, tau_reg = 1e-12;
+
+   OptionsParser args(argc, argv);
+   args.AddOption(&case_name, "-case", "--case", "Test case (S2, S3, S4, S6, H2, H3).");
+   args.AddOption(&vars, "-vars", "--variables", "Variable set: V, U, rho, p.");
+   args.AddOption(&dc, "-dc", "--dc", "DC operator: none, lin, quad, hm, min.");
+   args.AddOption(&dc_zeroth, "-dcz", "--dc-zeroth-order",
+                  "1: Shakib's zeroth-order DC term, 0: Hauke H(5).");
+   args.AddOption(&dc_scale, "-dcs", "--dc-scale", "Factor on nu.");
+   args.AddOption(&tau, "-tau", "--tau", "tau: hm (Hughes-Mallet), none.");
+   args.AddOption(&tau_time, "-tt", "--tau-time",
+                  "(2/dt)^2 in tau: 1 yes, 0 no, -1 default (no for steady).");
+   args.AddOption(&tau_reg, "-treg", "--tau-reg", "Relative eigenvalue floor in tau.");
+   args.AddOption(&ls, "-ls", "--least-squares", "Least-squares term on/off.");
+   args.AddOption(&ser_ref, "-rs", "--refine-serial", "Uniform serial refinements.");
+   args.AddOption(&par_ref, "-rp", "--refine-parallel", "Uniform parallel refinements.");
+   args.AddOption(&qorder, "-qo", "--quad-order", "Quadrature order (3: 2x2 Gauss, 1: 1 point).");
+   args.AddOption(&ode_type, "-s", "--ode-solver", "ODE solver: must be 21 (backward Euler).");
+   args.AddOption(&dt, "-dt", "--time-step", "Time step (nominal dt with -cfl).");
+   args.AddOption(&cfl, "-cfl", "--courant", "Local time stepping with this C_tau (<=0: global dt).");
+   args.AddOption(&max_steps, "-ts", "--max-steps", "Maximum number of time steps.");
+   args.AddOption(&tfinal, "-tf", "--final-time", "Final time (transient).");
+   args.AddOption(&steady_tol, "-stol", "--steady-tol", "Relative drop of the steady residual.");
+   args.AddOption(&nl, "-nl", "--nl", "newton (to convergence) or paper (fixed passes).");
+   args.AddOption(&nl_passes, "-nlp", "--nl-passes", "Passes in paper mode.");
+   args.AddOption(&newton_rtol, "-nrt", "--newton-rtol", "Newton relative tolerance.");
+   args.AddOption(&newton_atol, "-nat", "--newton-atol", "Newton absolute tolerance.");
+   args.AddOption(&newton_maxit, "-nit", "--newton-maxit", "Newton maximum iterations.");
+   args.AddOption(&lin_rtol, "-lrt", "--linear-rtol", "GMRES relative tolerance.");
+   args.AddOption(&lin_maxit, "-lit", "--linear-maxit", "GMRES maximum iterations.");
+   args.AddOption(&kdim, "-kdim", "--krylov-dim", "GMRES restart.");
+   args.AddOption(&prec_type, "-pc", "--prec", "0: ILU, 1: BoomerAMG, 2: Jacobi.");
+   args.AddOption(&ilu_fill, "-ilu", "--ilu-fill", "ILU level of fill.");
+   args.AddOption(&prefix, "-o", "--output", "Output prefix (default: case_vars).");
+   args.AddOption(&vis_every, "-vs", "--vis-steps", "ParaView output every n steps (0: end only, <0 never).");
+   args.AddOption(&print_every, "-pe", "--print-every", "Print every n steps.");
+   args.AddOption(&newton_pl, "-npl", "--newton-print", "Newton print level.");
+   args.AddOption(&lin_pl, "-lpl", "--linear-print", "GMRES print level.");
+   args.Parse();
+   if (!args.Good()) { if (myid == 0) { args.PrintUsage(cout); } return 1; }
+   if (myid == 0) { args.PrintOptions(cout); }
+   MFEM_VERIFY(ode_type == 21, "the constant-in-time slab is only valid with "
+               "backward Euler (ODE solver 21), PLAN.md 4.2");
+   if (prefix.empty()) { prefix = case_name + "_" + vars; }
+
+   Case cs = make_case(case_name);
+   if (tfinal < 0.0) { tfinal = cs.steady ? 1e300 : cs.tfinal; }
+   if (tau_time < 0) { tau_time = cs.steady ? 0 : 1; }
+
+   // Parameters
+   ShkParams P;
+   P.t = 0.0; P.dt = dt; P.gamma = cs.gamma; P.cv = cs.cv; P.Pr = cs.Pr;
+   P.mu0 = cs.mu0; P.suth_S = cs.suth_S; P.lambda_fac = -2.0/3.0;
+   P.rho_inc = 1.0; P.dt_tau = dt; P.cfl = cfl; P.dc_scale = dc_scale;
+   P.tau_reg = tau_reg; P.set = set_id(vars); P.eos = SHK_EOS_IDEAL;
+   P.mu_law = cs.mu_law; P.tau = (tau == "none") ? SHK_TAU_NONE : SHK_TAU_HM;
+   P.dc = dc_id(dc); P.dc_zeroth = dc_zeroth; P.tau_time = tau_time;
+   P.jump = 1; P.galerkin = 1; P.ls = ls;
+   if (P.tau == SHK_TAU_NONE) { P.ls = 0; P.dc = SHK_DC_NONE; }
+
+   // Mesh and spaces
+   Mesh *smesh = cs.mesh();
+   for (int l = 0; l < ser_ref; l++) { smesh->UniformRefinement(); }
+   ParMesh pmesh(MPI_COMM_WORLD, *smesh);
+   delete smesh;
+   for (int l = 0; l < par_ref; l++) { pmesh.UniformRefinement(); }
+   const int dim = pmesh.Dimension();
+   MFEM_VERIFY(dim == 2, "2D only");
+   H1_FECollection fec(1, dim);
+   ParFiniteElementSpace fes_s(&pmesh, &fec);
+   ParFiniteElementSpace fes_v(&pmesh, &fec, dim, Ordering::byVDIM);
+   Array<ParFiniteElementSpace*> pspaces({&fes_s, &fes_v, &fes_s});
+   Array<FiniteElementSpace*> spaces({&fes_s, &fes_v, &fes_s});
+   const HYPRE_BigInt gsize = 4*fes_s.GlobalTrueVSize();
+   const long long gne = pmesh.GetGlobalNE();
+   if (myid == 0)
+   {
+      cout << "Case " << case_name << ", set " << vars << ", elements "
+           << gne << ", unknowns " << gsize << endl;
+   }
+
+   // Node coordinates
+   ParGridFunction coords(&fes_v);
+   {
+      VectorFunctionCoefficient xc(dim, [](const Vector &x, Vector &y) { y = x; });
+      coords.ProjectCoefficient(xc);
+   }
+   const int nd = fes_s.GetNDofs();
+   auto node_x = [&](int i) { Vector x(2); x[0] = coords(fes_v.DofToVDof(i, 0)); x[1] = coords(fes_v.DofToVDof(i, 1)); return x; };
+
+   // Constraints from the boundary conditions
+   Constraints cons(P);
+   cons.SetSize(nd);
+   const int nattr = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
+   for (int be = 0; be < pmesh.GetNBE(); be++)
+   {
+      const int attr = pmesh.GetBdrAttribute(be);
+      for (const BCSpec &b : cs.bcs)
+      {
+         if (b.attr != attr || b.mask == 0) { continue; }
+         Array<int> bd;
+         fes_s.GetBdrElementDofs(be, bd);
+         for (int i : bd)
+         {
+            double q[5];
+            b.g(node_x(i), 0.0, q);
+            cons.Set(i, b.mask, b.prio, q);
+         }
+      }
+   }
+   if (cs.all_mask)
+   {
+      for (int i = 0; i < nd; i++)
+      {
+         double q[5];
+         cs.all_g(node_x(i), 0.0, q);
+         cons.Set(i, cs.all_mask, -1, q);
+      }
+   }
+   // all-node constraints combine with boundary ones (lower priority: merge)
+   if (cs.all_mask)
+   {
+      for (int i = 0; i < nd; i++)
+      {
+         if (!cons.Has(i)) { continue; }
+         Constraints::NodeBC b = cons.Get(i);
+         if (b.prio >= 0 && !(b.mask & cs.all_mask))
+         {
+            cons.Set(i, b.mask | cs.all_mask, b.prio, b.g);
+         }
+      }
+   }
+
+   // Block offsets and state
+   Array<int> toff(4);
+   toff[0] = 0;
+   for (int s = 0; s < 3; s++) { toff[s+1] = toff[s] + pspaces[s]->TrueVSize(); }
+   BlockVector x(toff);
+   ParGridFunction g0(&fes_s), g1(&fes_v), g2(&fes_s);
+
+   auto apply_constraints = [&]()
+   {
+      for (int i = 0; i < nd; i++)
+      {
+         if (!cons.Has(i)) { continue; }
+         double Y[4] = { g0(i), g1(fes_v.DofToVDof(i, 0)),
+                         g1(fes_v.DofToVDof(i, 1)), g2(i)
+                       };
+         double S[4][4];
+         MFEM_VERIFY(cons.Apply(i, Y, S), "constraint failed at node " << i);
+         g0(i) = Y[0]; g1(fes_v.DofToVDof(i, 0)) = Y[1];
+         g1(fes_v.DofToVDof(i, 1)) = Y[2]; g2(i) = Y[3];
+      }
+   };
+   auto to_true = [&]()
+   {
+      g0.GetTrueDofs(x.GetBlock(0));
+      g1.GetTrueDofs(x.GetBlock(1));
+      g2.GetTrueDofs(x.GetBlock(2));
+   };
+   auto from_true = [&]()
+   {
+      g0.SetFromTrueDofs(x.GetBlock(0));
+      g1.SetFromTrueDofs(x.GetBlock(1));
+      g2.SetFromTrueDofs(x.GetBlock(2));
+   };
+   auto prim_to_nodes = [&](const PrimFun &f, double t)
+   {
+      for (int i = 0; i < nd; i++)
+      {
+         double qv[5];
+         f(node_x(i), t, qv);
+         ShkPrim<double> q;
+         q.rho = qv[0]; q.u[0] = qv[1]; q.u[1] = qv[2]; q.T = qv[3]; q.p = qv[4];
+         double Y[4];
+         shk_Y_from_prim(&P, q, Y);
+         g0(i) = Y[0]; g1(fes_v.DofToVDof(i, 0)) = Y[1];
+         g1(fes_v.DofToVDof(i, 1)) = Y[2]; g2(i) = Y[3];
+      }
+   };
+   prim_to_nodes(cs.ic, 0.0);
+   apply_constraints();
+   to_true();
+
+   // Form and integrators
+   ParBlockTimeDepNonlinearForm form(pspaces);
+   SlabConstIntegrator *vol = new SlabConstIntegrator(P, &fes_s, qorder);
+   vol->SetConstraints(&cons);
+   form.AddTimeDepDomainIntegrator(vol);
+   Array<int> bmark_free(nattr), bmark_wall(nattr);
+   bmark_free = 0; bmark_wall = 0;
+   BoundaryIntegrator *bfree = new BoundaryIntegrator(P, &fes_s, nattr);
+   BoundaryIntegrator *bwall = new BoundaryIntegrator(P, &fes_s, nattr);
+   bfree->SetConstraints(&cons);
+   bwall->SetConstraints(&cons);
+   for (int a = 1; a <= nattr; a++)
+   {
+      ShkBdrData nat = {0, 0, 0, 0, 0.0};
+      bool wall = false;
+      for (const BCSpec &b : cs.bcs)
+      {
+         if (b.attr == a) { nat = b.nat; wall = b.wall; }
+      }
+      bfree->Data(a) = nat;
+      bwall->Data(a) = nat;
+      if (wall) { bmark_wall[a-1] = 2; } else { bmark_free[a-1] = 1; }
+   }
+   if (nattr > 0)
+   {
+      form.AddTimeDepBdrFaceIntegrator(bfree, bmark_free);
+      form.AddTimeDepBdrFaceIntegrator(bwall, bmark_wall);
+   }
+   // Essential dofs = dependent components
+   Array<int> m0, m1, m2, l0, l1, l2;
+   Array<Array<int>*> marks({&m0, &m1, &m2});
+   cons.MarkEssential(spaces, marks);
+   Array<Array<int>*> ess({&l0, &l1, &l2});
+   for (int s = 0; s < 3; s++)
+   {
+      pspaces[s]->Synchronize(*marks[s]);
+      Array<int> tmark(pspaces[s]->TrueVSize());
+      pspaces[s]->GetRestrictionMatrix()->BooleanMult(*marks[s], tmark);
+      FiniteElementSpace::MarkerToList(tmark, *ess[s]);
+   }
+   Array<Vector*> rhs({nullptr, nullptr, nullptr});
+   form.SetEssentialTrueDofs(ess, rhs);
+
+   // Solvers
+   MonolithicPrec prec(prec_type, ilu_fill);
+   GMRESSolver gmres(MPI_COMM_WORLD);
+   gmres.iterative_mode = false;
+   gmres.SetRelTol(lin_rtol);
+   gmres.SetAbsTol(0.0);
+   gmres.SetMaxIter(lin_maxit);
+   gmres.SetKDim(kdim);
+   gmres.SetPrintLevel(lin_pl);
+   gmres.SetPreconditioner(prec);
+   CountingNewton newton(MPI_COMM_WORLD);
+   newton.iterative_mode = true;
+   newton.SetSolver(gmres);
+   newton.SetPrintLevel(newton_pl);
+   const bool paper = (nl == "paper");
+   newton.SetRelTol(paper ? 0.0 : newton_rtol);
+   newton.SetAbsTol(paper ? 0.0 : newton_atol);
+   newton.SetMaxIter(paper ? nl_passes : newton_maxit);
+   BlockEvolution evo(form, newton);
+   evo.SetComputeBoundaryFlux(false);
+   BackwardEulerSolver ode;
+   ode.Init(evo);
+
+   // Steady residual: residual at k = 0 (the jump vanishes)
+   BlockVector zero(toff), res(toff);
+   zero = 0.0;
+   auto steady_residual = [&](double t)
+   {
+      form.SetTimeAndStep(t, dt);
+      form.SetInitialSolution(x);
+      form.Mult(zero, res);
+      return sqrt(InnerProduct(MPI_COMM_WORLD, res, res));
+   };
+
+   // Output helpers
+   auto write_nodes = [&](const string &fname, double t)
+   {
+      // owned nodes: x, y, rho, u1, u2, T, p, Mach (+ exact rho)
+      Array<int> own(nd);
+      own = 0;
+      for (int i = 0; i < nd; i++) { own[i] = fes_s.GetLocalTDofNumber(i) >= 0; }
+      vector<double> buf;
+      for (int i = 0; i < nd; i++)
+      {
+         if (!own[i]) { continue; }
+         double Y[4] = { g0(i), g1(fes_v.DofToVDof(i, 0)), g1(fes_v.DofToVDof(i, 1)), g2(i) };
+         ShkPrim<double> q;
+         shk_prim(&P, Y, q);
+         Vector xx = node_x(i);
+         double M = sqrt(q.u[0]*q.u[0] + q.u[1]*q.u[1])/shk_sound(&P, q);
+         double ex = 0.0;
+         if (cs.exact) { double qe[5]; cs.exact(xx, t, qe); ex = qe[0]; }
+         double v[9] = { xx[0], xx[1], q.rho, q.u[0], q.u[1], q.T, q.p, M, ex };
+         buf.insert(buf.end(), v, v + 9);
+      }
+      int n = (int) buf.size();
+      vector<int> cnt(Mpi::WorldSize()), disp(Mpi::WorldSize());
+      MPI_Gather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, MPI_COMM_WORLD);
+      vector<double> all;
+      if (myid == 0)
+      {
+         int tot = 0;
+         for (int r = 0; r < Mpi::WorldSize(); r++) { disp[r] = tot; tot += cnt[r]; }
+         all.resize(tot);
+      }
+      MPI_Gatherv(buf.data(), n, MPI_DOUBLE, all.data(), cnt.data(), disp.data(),
+                  MPI_DOUBLE, 0, MPI_COMM_WORLD);
+      if (myid == 0)
+      {
+         ofstream f(fname);
+         f << "# x y rho u1 u2 T p Mach rho_exact  (t = " << t << ")\n";
+         f << setprecision(12);
+         for (size_t k = 0; k < all.size(); k += 9)
+         {
+            for (int j = 0; j < 9; j++) { f << all[k+j] << (j < 8 ? " " : "\n"); }
+         }
+      }
+   };
+   ParGridFunction rho_gf(&fes_s), p_gf(&fes_s), T_gf(&fes_s), M_gf(&fes_s),
+                   u_gf(&fes_v);
+   ParaViewDataCollection pvdc(prefix, &pmesh);
+   pvdc.SetPrefixPath("ParaView");
+   pvdc.RegisterField("rho", &rho_gf);
+   pvdc.RegisterField("u", &u_gf);
+   pvdc.RegisterField("p", &p_gf);
+   pvdc.RegisterField("T", &T_gf);
+   pvdc.RegisterField("Mach", &M_gf);
+   auto vis = [&](int step, double t)
+   {
+      for (int i = 0; i < nd; i++)
+      {
+         double Y[4] = { g0(i), g1(fes_v.DofToVDof(i, 0)), g1(fes_v.DofToVDof(i, 1)), g2(i) };
+         ShkPrim<double> q;
+         shk_prim(&P, Y, q);
+         rho_gf(i) = q.rho; p_gf(i) = q.p; T_gf(i) = q.T;
+         u_gf(fes_v.DofToVDof(i, 0)) = q.u[0];
+         u_gf(fes_v.DofToVDof(i, 1)) = q.u[1];
+         M_gf(i) = sqrt(q.u[0]*q.u[0] + q.u[1]*q.u[1])/shk_sound(&P, q);
+      }
+      pvdc.SetCycle(step);
+      pvdc.SetTime(t);
+      pvdc.Save();
+   };
+
+   // Time loop
+   ofstream hist;
+   if (myid == 0)
+   {
+      hist.open(prefix + "_hist.txt");
+      hist << "# step t steady_res rel_res newton_its nu_max\n";
+   }
+   double t = 0.0;
+   double r0 = steady_residual(t);
+   if (myid == 0) { cout << "initial steady residual " << r0 << endl; }
+   int step = 0;
+   bool converged = false;
+   double rel = 1.0;
+   int total_newton = 0;
+   if (vis_every > 0) { vis(0, t); }
+   while (step < max_steps && t < tfinal - 1e-12*fabs(tfinal))
+   {
+      double dts = dt;
+      if (!cs.steady && t + dts > tfinal) { dts = tfinal - t; }
+      P.dt_tau = dts;
+      vol->ResetStats();
+      ode.Step(x, t, dts);
+      step++;
+      const int nits = newton.GetNumIterations();
+      total_newton += nits;
+      // write phi into the constrained dofs
+      from_true();
+      apply_constraints();
+      to_true();
+      double nu = vol->NuMax(), nug;
+      MPI_Allreduce(&nu, &nug, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+      double r = steady_residual(t);
+      rel = r/r0;
+      if (myid == 0)
+      {
+         hist << step << " " << t << " " << r << " " << rel << " " << nits
+              << " " << nug << "\n";
+         hist.flush();
+         if (print_every > 0 && step % print_every == 0)
+         {
+            cout << "step " << setw(5) << step << " t " << setw(10) << t
+                 << " res " << setw(12) << r << " rel " << setw(12) << rel
+                 << " newton " << nits << (newton.GetConverged() ? "" : "*")
+                 << " nu_max " << nug << endl;
+         }
+      }
+      if (!IsFinite(r)) { if (myid == 0) { cout << "residual not finite, stop" << endl; } break; }
+      if (vis_every > 0 && step % vis_every == 0) { vis(step, t); }
+      if (cs.steady && rel < steady_tol) { converged = true; break; }
+   }
+   if (myid == 0)
+   {
+      cout << "finished: steps " << step << " t " << t << " rel_res " << rel
+           << " newton_total " << total_newton
+           << (cs.steady ? (converged ? " (steady converged)" : " (steady NOT converged)") : "")
+           << endl;
+   }
+   from_true();
+   write_nodes(prefix + "_nodes.txt", t);
+   if (vis_every >= 0) { vis(step, t); }
+
+   // Error against the exact solution (rho), normalized by the perturbation
+   if (cs.exact)
+   {
+      double e2 = 0.0, n2 = 0.0;
+      for (int e = 0; e < pmesh.GetNE(); e++)
+      {
+         const FiniteElement *fe = fes_s.GetFE(e);
+         ElementTransformation *T = pmesh.GetElementTransformation(e);
+         const IntegrationRule &ir = IntRules.Get(fe->GetGeomType(), 7);
+         Array<int> dofs;
+         fes_s.GetElementDofs(e, dofs);
+         Vector sh(fe->GetDof());
+         for (int qi = 0; qi < ir.GetNPoints(); qi++)
+         {
+            const IntegrationPoint &ip = ir.IntPoint(qi);
+            T->SetIntPoint(&ip);
+            fe->CalcShape(ip, sh);
+            double Y[4] = {0, 0, 0, 0};
+            for (int a = 0; a < sh.Size(); a++)
+            {
+               int i = dofs[a];
+               Y[0] += sh[a]*g0(i); Y[1] += sh[a]*g1(fes_v.DofToVDof(i, 0));
+               Y[2] += sh[a]*g1(fes_v.DofToVDof(i, 1)); Y[3] += sh[a]*g2(i);
+            }
+            ShkPrim<double> q;
+            shk_prim(&P, Y, q);
+            Vector xx(2);
+            T->Transform(ip, xx);
+            double qe[5], q0[5];
+            cs.exact(xx, t, qe);
+            cs.exact(xx, -1e9, q0); // rest state
+            const double w = ip.weight*T->Weight();
+            e2 += w*(q.rho - qe[0])*(q.rho - qe[0]);
+            n2 += w*(qe[0] - q0[0])*(qe[0] - q0[0]);
+         }
+      }
+      double loc[2] = { e2, n2 }, glob[2];
+      MPI_Allreduce(loc, glob, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      if (myid == 0)
+      {
+         cout << "normalized L2 error of rho: " << setprecision(8)
+              << sqrt(glob[0]/glob[1]) << endl;
+      }
+   }
+   return 0;
+}
