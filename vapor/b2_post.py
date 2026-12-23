@@ -35,7 +35,7 @@ PAPER2 = {5e-2: (8.40e-5, 2.69e-4, 2.70e-5), 1e-2: (4.02e-6, 6.57e-6, 1.50e-6),
 
 def table2():
     rows = []
-    for f in glob.glob('b2_t1_dt*_refdiff.dat'):
+    for f in glob.glob('b2_cmp_dt*_refdiff.dat'):
         v = [float(x) for x in open(f).read().split()]
         rows.append(v)
     rows.sort(key=lambda r: -r[0])

@@ -50,5 +50,13 @@ if (MFEM_USE_MPI)
       ${MPIEXEC_POSTFLAGS})
     set_tests_properties(vapor-smoke_np${MFEM_MPI_NP} PROPERTIES
       PASS_REGULAR_EXPRESSION "monotone entropy decay")
+    # Closed 2D box (no-slip, adiabatic walls): the entropy must decrease
+    add_test(NAME vapor-walls-2d_np2
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:vapor> -p tgrad -n 16 -We 500 -Re 100 -adiab -dt 1e-2
+      -ms 5 -out vapor_walls
+      ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(vapor-walls-2d_np2 PROPERTIES
+      PASS_REGULAR_EXPRESSION "monotone entropy decay")
   endif()
 endif()

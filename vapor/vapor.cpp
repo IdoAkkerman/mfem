@@ -171,7 +171,9 @@ struct Problem
    int wall = 0;                  ///< 0 none (periodic), 1 no-slip, 2 slip
    VaporParams prm;
    real_t dt = 1e-3, tf = 1.0;
-   function<real_t(const Vector &)> rho0, theta0;
+   /// Initial density; the interface width scales with the active We.
+   function<real_t(const Vector &, real_t We)> rho0;
+   function<real_t(const Vector &)> theta0;
    function<void(const Vector &, Vector &)> u0;
    /// Dirichlet data of Y5 = -1/theta per boundary attribute.
    vector<pair<int, function<real_t(const Vector &)>>> y5_bc;
@@ -198,7 +200,7 @@ static Problem SetupProblem(const string &name, int seed)
       InitParams(pb.prm, 1);
       pb.prm.mu0 = 1.0; pb.prm.We = 1.0; pb.prm.k0 = 1.0;
       pb.dt = 1e-2; pb.tf = 0.5;
-      pb.rho0 = [](const Vector &x) { return mms_rho(x(0), 0.0); };
+      pb.rho0 = [](const Vector &x, real_t) { return mms_rho(x(0), 0.0); };
       pb.theta0 = [](const Vector &x) { return mms_theta(x(0), 0.0); };
       pb.u0 = [](const Vector &x, Vector &u) { u(0) = mms_u(x(0), 0.0); };
    }
@@ -208,9 +210,9 @@ static Problem SetupProblem(const string &name, int seed)
       InitParams(pb.prm, 1);
       pb.prm.mu0 = 1.0/400.0; pb.prm.We = 1.6e5; pb.prm.k0 = 1.0;
       pb.dt = 1e-3; pb.tf = 10.0;
-      const real_t sw = sqrt(pb.prm.We);
-      pb.rho0 = [sw](const Vector &x)
+      pb.rho0 = [](const Vector &x, real_t We)
       {
+         const real_t sw = sqrt(We);
          const real_t d1 = fabs(x(0) - 0.39), d2 = fabs(x(0) - 0.61);
          return 0.1 + 0.25*(tanh((d1 - 0.1)/2*sw) + tanh((d2 - 0.1)/2*sw));
       };
@@ -224,9 +226,9 @@ static Problem SetupProblem(const string &name, int seed)
       InitParams(pb.prm, 2);
       pb.prm.mu0 = 1.0/1.451e3; pb.prm.We = 5.263e5; pb.prm.k0 = 1.378e-3;
       pb.dt = 1e-3; pb.tf = 200.0;
-      const real_t sw = sqrt(pb.prm.We);
-      pb.rho0 = [sw](const Vector &x)
+      pb.rho0 = [](const Vector &x, real_t We)
       {
+         const real_t sw = sqrt(We);
          const real_t d = hypot(x(0) - 0.5, x(1) - 0.5);
          return 0.3545 + 0.2479*tanh((d - 0.25)/2*sw);
       };
@@ -242,9 +244,9 @@ static Problem SetupProblem(const string &name, int seed)
       InitParams(pb.prm, 2);
       pb.prm.mu0 = 1.0/1.738e4; pb.prm.We = 3.277e6; pb.prm.k0 = 3.453e-3;
       pb.dt = 5e-4; pb.tf = 500.0;
-      const real_t sw = sqrt(pb.prm.We);
-      pb.rho0 = [sw](const Vector &x)
+      pb.rho0 = [](const Vector &x, real_t We)
       {
+         const real_t sw = sqrt(We);
          const real_t d = hypot(x(0) - 0.5, x(1) - 0.5);
          return 0.35 + 0.25*tanh((d - 0.2)/2*sw);
       };
@@ -273,9 +275,8 @@ static Problem SetupProblem(const string &name, int seed)
          pb.prm.k1 = 1.725e-5;
          pb.dt = 5e-4; pb.tf = (name == "film") ? 500.0 : 100.0;
       }
-      const real_t sw = sqrt(pb.prm.We);
-      pb.rho0 = [sw](const Vector &x)
-      { return 0.3660 - 0.2971*tanh((x(1) - 0.35)/2*sw); };
+      pb.rho0 = [](const Vector &x, real_t We)
+      { return 0.3660 - 0.2971*tanh((x(1) - 0.35)/2*sqrt(We)); };
       pb.theta0 = [](const Vector &) { return 0.775; };
       if (name == "boil")
       {
@@ -384,17 +385,19 @@ public:
    }
 };
 
-/// GMRES that accumulates its iteration count.
-class CountingGMRES : public GMRESSolver
+/** FGMRES (right preconditioning: the stopping test uses the true residual,
+    so a poor preconditioner cannot give a false convergence) that
+    accumulates its iteration count. */
+class CountingGMRES : public FGMRESSolver
 {
 public:
    mutable int its = 0, fails = 0;
    mutable StopWatch sw;
-   CountingGMRES(MPI_Comm comm) : GMRESSolver(comm) {}
+   CountingGMRES(MPI_Comm comm) : FGMRESSolver(comm) {}
    void Mult(const Vector &b, Vector &x) const override
    {
       sw.Start();
-      GMRESSolver::Mult(b, x);
+      FGMRESSolver::Mult(b, x);
       sw.Stop();
       its += GetNumIterations();
       if (!GetConverged()) { fails++; }
@@ -565,13 +568,14 @@ int main(int argc, char *argv[])
    int ode_type = 32;
    int seed = 1;
    int src_quad = 0;
+   bool adiabatic = false;
    real_t Re = -1, We = -1, kappa = -1, Cmu = -1, Ck = -1, gamma = -1;
    // Solvers
    real_t newton_rtol = 1e-6, newton_atol = 1e-12;
    int newton_maxit = 20;
    real_t lin_rtol = 1e-10, lin_atol = 0.0;
    int lin_maxit = 1000, kdim = 200;
-   int prec = 2, ilu_k = 0;
+   int prec = 2, ilu_k = 1;
    int print_level = 0;
    bool stop_on_fail = true;
    // Output
@@ -608,6 +612,10 @@ int main(int argc, char *argv[])
    args.AddOption(&src_quad, "-srcq", "--source-quadrature",
                   "Manufactured forcing: 0 at t_{n+1/2}, 1 average of t_n and "
                   "t_{n+1} (diagnostic).");
+   args.AddOption(&adiabatic, "-adiab", "--adiabatic", "-no-adiab",
+                  "--no-adiabatic",
+                  "Drop the temperature Dirichlet data (all walls adiabatic): "
+                  "a closed system whose entropy must decrease (check).");
    args.AddOption(&Re, "-Re", "--reynolds", "Override Re (constant viscosity).");
    args.AddOption(&We, "-We", "--weber", "Override We.");
    args.AddOption(&kappa, "-kappa", "--kappa", "Override kappa (constant).");
@@ -667,6 +675,7 @@ int main(int argc, char *argv[])
    if (kappa >= 0) { pb.prm.k0 = kappa; pb.prm.k1 = 0.0; }
    if (Ck >= 0) { pb.prm.k1 = Ck; pb.prm.k0 = 0.0; }
    if (We > 0) { pb.prm.We = We; }
+   if (adiabatic) { pb.y5_bc.clear(); }
    if (gamma > 0) { pb.prm.gamma = gamma; }
    int N[3] = {pb.N[0], pb.N[1], pb.N[2]};
    if (n > 0)
@@ -756,7 +765,7 @@ int main(int argc, char *argv[])
    X = 0.0;
    {
       Vector tmp;
-      FunctionCoefficient rc([&](const Vector &x) { return pb.rho0(x); });
+      FunctionCoefficient rc([&](const Vector &x) { return pb.rho0(x, pb.prm.We); });
       proj.Project(rc, tmp);
       X.GetBlock(0) = tmp;
       for (int i = 0; i < dim; i++)
@@ -970,7 +979,31 @@ int main(int argc, char *argv[])
          f << out_prefix << "_knots_" << setfill('0') << setw(4) << cycle << ".dat";
          WriteKnotValues(Y, N, pb.L, f.str(), t);
       }
-      if (dim == 1 && root) { }
+      if (dim == 2)
+      {
+         // Line sample through the centre, y = 0.5 L1 (Fig. 12)
+         const int np = 4001;
+         DenseMatrix pts(2, np), vals;
+         for (int i = 0; i < np; i++)
+         {
+            pts(0, i) = std::min(i*pb.L[0]/(np - 1), pb.L[0]*(1 - 1e-12));
+            pts(1, i) = 0.5*pb.L[1];
+         }
+         SampleLine(pmesh, Y, pts, vals);
+         if (root)
+         {
+            ostringstream f;
+            f << out_prefix << "_line_" << setfill('0') << setw(4) << cycle << ".dat";
+            ofstream o(f.str());
+            o << setprecision(12) << "# t = " << t << ", y = " << 0.5*pb.L[1]
+              << "\n# x rho theta\n";
+            for (int i = 0; i < np; i++)
+            {
+               o << pts(0, i) << " " << vals(0, i) << " " << -1.0/vals(dim + 1, i)
+                 << "\n";
+            }
+         }
+      }
       if (dim == 1)
       {
          // 1D profiles at the knots
@@ -1094,29 +1127,6 @@ int main(int argc, char *argv[])
    }
    const long steps_done = std::min(step, nsteps);
    save(t);
-
-   // 8. Line sample through the centre (y = 0.5 L1) for 2D problems
-   if (dim == 2)
-   {
-      const int np = 4001;
-      DenseMatrix pts(2, np), vals;
-      for (int i = 0; i < np; i++)
-      {
-         pts(0, i) = std::min(i*pb.L[0]/(np - 1), pb.L[0]*(1 - 1e-12));
-         pts(1, i) = 0.5*pb.L[1];
-      }
-      SampleLine(pmesh, Y, pts, vals);
-      if (root)
-      {
-         ofstream o(string(out_prefix) + "_line.dat");
-         o << setprecision(12) << "# t = " << t << ", y = " << 0.5*pb.L[1]
-           << "\n# x rho theta\n";
-         for (int i = 0; i < np; i++)
-         {
-            o << pts(0, i) << " " << vals(0, i) << " " << -1.0/vals(dim + 1, i) << "\n";
-         }
-      }
-   }
 
    // 9. Errors
    if (pb.name == "mms")
