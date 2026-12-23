@@ -366,4 +366,39 @@ FiniteElementCollection *Mesh::NewNaturalFECollection(int order,
    return new H1_FECollection(order, Dim, btype);
 }
 
+FiniteElementCollection *Mesh::NewNaturalNDFECollection(int order,
+                                                        int cb_type,
+                                                        int ob_type) const
+{
+   if (HasNURBSCore())
+   {
+      MFEM_VERIFY(order >= 1, "NewNaturalNDFECollection: order >= 1");
+      return new NURBS_HCurlFECollection(order - 1, Dim);
+   }
+   return new ND_FECollection(order, Dim, cb_type, ob_type);
+}
+
+FiniteElementCollection *Mesh::NewNaturalRTFECollection(int order,
+                                                        int cb_type,
+                                                        int ob_type) const
+{
+   if (HasNURBSCore())
+   {
+      MFEM_VERIFY(order >= 0, "NewNaturalRTFECollection: order >= 0");
+      return new NURBS_HDivFECollection(order, Dim);
+   }
+   return new RT_FECollection(order, Dim, cb_type, ob_type);
+}
+
+FiniteElementCollection *Mesh::NewNaturalL2FECollection(int order,
+                                                        int btype,
+                                                        int map_type) const
+{
+   if (HasNURBSCore())
+   {
+      return new NURBS_L2FECollection(order, map_type);
+   }
+   return new L2_FECollection(order, Dim, btype, map_type);
+}
+
 } // namespace mfem

@@ -211,3 +211,72 @@ Each milestone is committed, tested and reported before the next.
   the spaces transfer patch by patch (each rank owns whole patches, so the transfer is local).
 - Memory: replicating the global core costs O(global elements) integers per rank (as the old
   core). A distributed core is the natural next step (milestone 6 territory).
+
+## 9. As built: milestone 5 (H(curl), H(div), L2)
+
+- **Spaces.** `nurbs::SpaceExtension(mext, spec, SpaceType, l2_map)` with
+  `SpaceType {H1, L2, HDiv, HCurl}` (code in `fem/nurbs/space_ext_derham.cpp`).
+  The base spec is `DeRhamSpec(p)`: the multiplicities of the geometry-respecting
+  spec of degree p + 1, at degree p. H(div) component c has degree p + 1 in
+  direction c, H(curl) component c has degree p + 1 in the other directions; the
+  interior multiplicities are the same. Not rational: L2, H(div) and H(curl) see
+  the geometry only through their maps.
+- **Stitching and signs.** These follow the DESIGN table, with no assumption on
+  normal directions:
+  - H(div): the normal component on the face grid. The DOF is the flux out of
+    the face's first element.
+  - H(curl): the tangential components. In 3D these are the face families per
+    face axis plus the edges along the component. A sign is -1 where the patch
+    direction runs against the entity axis (axes from vertex numbers).
+  - L2: no stitching.
+  - Signed DOFs are encoded as -1-k, as in MFEM. The FES restricted view and
+    `ParFiniteElementSpace` decode them.
+- **Derivative-scaled basis (not in DESIGN.md).** The elements are built from
+  normalized knot windows, so they do not know the span size, while the Piola
+  maps act in the patch parameter. In the reduced directions the spaces
+  therefore use the Curry-Schoenberg scaled B-splines
+  D_i = (p+1)/(t_{i+p+1}-t_i) N_i:
+  - H(div): the directions other than the component.
+  - H(curl): the component's own direction.
+  - L2 with map INTEGRAL: all directions.
+
+  In the span coordinate the scaling factors depend only on the normalized
+  knots t_{s-p}..t_{s+p+1}, so `Group1D` gains an optional scale vector and the
+  elements stay shared by relative knot pattern. The transfer applies
+  S_to^-1 T S_from. With this basis the discrete gradient, curl and divergence
+  are incidence matrices; nothing uses that yet.
+  Without the scaling, uniform spans hide the error (a constant per patch) and
+  refinement exposes it (factors 2^k), as do non-uniform knots, where the space
+  is not conforming.
+- **Transfer1D across discontinuities.** At an interior knot of multiplicity
+  p + 1, two Greville points coincide. The collocation now evaluates one-sided
+  limits there, so it is block diagonal over the C^-1 pieces. The de Rham
+  spaces need this for the L2-like directions at coarse geometry knots.
+- **FE collections and generic calls.**
+  - `NURBS_HCurlFECollection(p)` and `NURBS_HDivFECollection(p)` select the
+    new-core spaces of base degree p.
+  - New `NURBS_L2FECollection(p, map)`, with names `NURBS_L2_p` and
+    `NURBS_L2I_p`. Its `GetContType()` is CONTINUOUS: inside a patch the DOFs
+    are shared, so MFEM's DG paths must not be used.
+  - `Mesh::NewNaturalNDFECollection(k)` returns NURBS_HCurl(k-1), as
+    ND_FECollection(k).
+  - `NewNaturalRTFECollection(k)` returns NURBS_HDiv(k).
+  - `NewNaturalL2FECollection(k, btype, map)` returns NURBS_L2.
+  - On the old core and on non-NURBS meshes these calls return
+    ND/RT/L2_FECollection. The old NURBS vector collections need an explicit
+    NURBSExtension, so the generic call cannot hand them out.
+- **The H1 space of the sequence** is the non-rational pushforward
+  `SpaceExtension(mext, GeometryRespectingSpec(p+1), false)`. The natural
+  (rational) H1 space of a NURBS mesh is not part of the exact sequence on a
+  rational geometry: its gradient is not in the H(curl) space. There is no
+  FE-collection name for the non-rational H1 space yet.
+- **Examples.**
+  - ex3, ex4, ex5 and ex5p use the generic calls.
+  - ex3p and ex4p keep ND/RT_FECollection. AMS/ADS need a discrete gradient
+    and curl and a Nedelec/RT interpolation (`HypreAMS::MakeGradientAndInterpolation`,
+    `HypreADS`), and these do not exist for the NURBS spaces.
+  - Plug-in point: the gradient and curl are Kronecker products of 1D
+    difference matrices in the scaled basis. Pi needs a design that is
+    consistent across rotated patches.
+  - Static condensation, hybridization and -pa are not available for the
+    NURBS vector spaces (decision 6).

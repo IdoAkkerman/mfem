@@ -420,6 +420,14 @@ FiniteElementCollection *FiniteElementCollection::New(const char *name)
    {
       fec = new Local_FECollection(name + 6);
    }
+   else if (!strncmp(name, "NURBS_L2I_", 10))
+   {
+      fec = new NURBS_L2FECollection(atoi(name + 10), FiniteElement::INTEGRAL);
+   }
+   else if (!strncmp(name, "NURBS_L2_", 9))
+   {
+      fec = new NURBS_L2FECollection(atoi(name + 9), FiniteElement::VALUE);
+   }
    else if (!strncmp(name, "NURBS_HDiv", 10))
    {
       if (name[10] != '\0')
@@ -3756,6 +3764,24 @@ FiniteElementCollection *NURBSFECollection::GetTraceCollection() const
    return NULL;
 }
 
+
+NURBS_L2FECollection::NURBS_L2FECollection(int Order, int map_type_)
+   : NURBSFECollection(Order), map_type(map_type_)
+{
+   MFEM_VERIFY(Order >= 0, "NURBS_L2FECollection: a fixed order >= 0 is "
+               "required");
+   MFEM_VERIFY(map_type == FiniteElement::VALUE ||
+               map_type == FiniteElement::INTEGRAL,
+               "NURBS_L2FECollection: map type VALUE or INTEGRAL");
+   SetOrder(Order);
+}
+
+void NURBS_L2FECollection::SetOrder(int Order) const
+{
+   mOrder = Order;
+   snprintf(name, 16, (map_type == FiniteElement::INTEGRAL) ?
+            "NURBS_L2I_%i" : "NURBS_L2_%i", Order);
+}
 
 NURBS_HDivFECollection::NURBS_HDivFECollection(int Order, const int dim)
    : NURBSFECollection((Order == VariableOrder) ? 1 : Order)

@@ -43,7 +43,17 @@ enum class RationalDofs
 /// The default DOFs of the new core.
 constexpr RationalDofs default_rational_dofs = RationalDofs::Homogeneous;
 
-/** @brief The space extension of the new NURBS core (H1 in this version).
+/** @brief The four spaces of DESIGN.md ("Four spaces, one mechanism"): a
+    local space per patch and a stitching rule across patch interfaces.
+
+    H1: all face DOFs; L2: none; H(div): the normal component; H(curl): the
+    tangential components. For L2, H(div) and H(curl) the spec is the base
+    (L2) space of degree p; H(div) component c has degree p + 1 in direction
+    c, H(curl) component c degree p + 1 in the other directions, both with
+    the same interior multiplicities (one more continuity). */
+enum class SpaceType { H1, L2, HDiv, HCurl };
+
+/** @brief The space extension of the new NURBS core.
 
     Owns the facts of a NURBS space: the degree and the multiplicity of every
     breakpoint per knot class (SpaceSpec), and whether the space is rational
@@ -65,6 +75,22 @@ public:
    SpaceExtension(const MeshExtension &mext, const SpaceSpec &spec,
                   bool rational);
 
+   /** @brief A space of type @a type with the base spec @a spec (degree p
+       per class, see SpaceType). @a l2_map_type is the map type of an L2
+       space: FiniteElement::VALUE or INTEGRAL. Not rational: L2, H(div) and
+       H(curl) see the geometry through their maps (DESIGN.md, "Map
+       types"). */
+   SpaceExtension(const MeshExtension &mext, const SpaceSpec &spec,
+                  SpaceType type, int l2_map_type);
+
+   /** @brief The base spec of degree @a p of the de Rham spaces L2, H(div)
+       and H(curl) (base degree p) on the geometry @a geometry: the
+       multiplicities of the geometry-respecting spec of degree p + 1, so
+       that the H1 space of the sequence (degree p + 1) contains the
+       geometry, and the others follow by one less continuity. */
+   static SpaceSpec DeRhamSpec(const MeshExtension &mext,
+                               const SpaceSpec &geometry, int p);
+
    /** @brief The geometry-respecting spec of degree @a p (DESIGN.md table):
        end knots p + 1, coarse interior knots m + (p - q) with m and q from
        @a geometry, inserted knots 1. For p < q the coarse multiplicity is
@@ -84,6 +110,14 @@ public:
        multiplicity 1 at new breakpoints. */
    SpaceSpec RefinedSpec(const MeshExtension &mext) const;
 
+   /** @brief A new space of the same type (and rationality, map type) as
+       this one with the spec @a s on the mesh extension @a m. */
+   SpaceExtension *NewLike(const MeshExtension &m, const SpaceSpec &s) const
+   {
+      return (type == SpaceType::H1) ? new SpaceExtension(m, s, rational) :
+             new SpaceExtension(m, s, type, l2_map_type);
+   }
+
    const MeshExtension &GetMeshExtension() const { return mext; }
    const SpaceSpec &Spec() const { return spec; }
    bool IsRational() const { return rational; }
@@ -96,7 +130,33 @@ public:
    { return patches[p]->GetKnots(d); }
    const Patch &GetPatch(int p) const { return *patches[p]; }
 
-   int GetNDofs() const { return dof_numbering->Size(); }
+   SpaceType Type() const { return type; }
+   /// Number of components: dim for H(div) and H(curl), 1 otherwise.
+   int NumComponents() const { return ncomp; }
+   /** @brief Knot vector of component @a c of patch @a p in direction @a d
+       (for H1 and L2 the patch knot vectors). */
+   const Knots &ComponentKnots(int c, int p, int d) const;
+   /** @brief True if component @a c uses the derivative scaled basis
+       (Group1D::SpanScale()) in direction @a d: the reduced directions of
+       the de Rham spaces (H(div): d != c, H(curl): d == c, L2 with map
+       INTEGRAL: all). The DOFs of these spaces are the coefficients of the
+       scaled basis, also in the transfer. */
+   bool IsDerivativeScaled(int c, int d) const
+   {
+      switch (type)
+      {
+         case SpaceType::HDiv: return d != c;
+         case SpaceType::HCurl: return d == c;
+         case SpaceType::L2: return l2_map_type == FiniteElement::INTEGRAL;
+         default: return false;
+      }
+   }
+   /** @brief Patch-local tensor index of component @a c -> signed global
+       DOF (-1-k: DOF k with a sign flip). For H1 the PatchDofMap(). */
+   const Array<int> &ComponentDofMap(int c, int p) const;
+
+   int GetNDofs() const
+   { return (type == SpaceType::H1) ? dof_numbering->Size() : ndofs; }
    /// Patch-local tensor index (first direction fastest) -> global DOF.
    const Array<int> &PatchDofMap(int p) const
    { return dof_numbering->PatchMap(p); }
@@ -128,6 +188,20 @@ private:
    const MeshExtension &mext;
    SpaceSpec spec;
    bool rational;
+   SpaceType type = SpaceType::H1;
+   int l2_map_type = 0;
+   int ncomp = 1;
+
+   // L2, H(div), H(curl): per component and patch, the knot vectors in the
+   // patch directions and the signed DOF map of the tensor grid
+   struct ComponentPatch
+   {
+      std::vector<Knots> kv;
+      Array<int> map;
+   };
+   std::vector<std::vector<ComponentPatch>> comp; // [component][patch]
+   std::vector<Knots> class_knots_up;  // class knots one degree higher
+   int ndofs = 0;
 
    std::vector<Knots> class_knots;
    std::vector<std::unique_ptr<Patch>> patches;
@@ -141,6 +215,13 @@ private:
    void BuildPatches();
    void BuildElementTables();
    void BuildBdrElementTables();
+
+   // L2, H(div), H(curl) (space_ext_derham.cpp)
+   bool Elevated(int c, int d) const;
+   bool Stitched(int c, int d) const;
+   void BuildComponents();
+   void BuildComponentElementTables();
+   void BuildComponentBdrElementTables();
 };
 
 /** @brief The transfer between two NURBS spaces on the same patch topology
@@ -177,6 +258,7 @@ private:
    struct PatchData
    {
       Array<int> from_map, to_map;   // patch tensor index -> global DOF
+      Array<int> from_sign, to_sign; // +1 or -1 per tensor index
       Array<int> from_n, to_n;       // tensor sizes
       std::vector<std::unique_ptr<SparseMatrix>> T; // one per direction
       Array<bool> owner;             // to DOF written by this patch

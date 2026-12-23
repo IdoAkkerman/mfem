@@ -10,6 +10,7 @@
 //               mpirun -np 4 ex5p -m ../data/beam-hex.mesh -pa
 //               mpirun -np 4 ex5p -m ../data/escher.mesh
 //               mpirun -np 4 ex5p -m ../data/fichera.mesh
+//               mpirun -np 4 ex5p -m ../data/square-disc-nurbs.mesh
 //
 // Device sample runs:
 //               mpirun -np 4 ex5p -m ../data/star.mesh -r 2 -pa -d cuda
@@ -27,7 +28,10 @@
 //               Here, we use a given exact solution (u,p) and compute the
 //               corresponding r.h.s. (f,g).  We discretize with Raviart-Thomas
 //               finite elements (velocity u) and piecewise discontinuous
-//               polynomials (pressure p).
+//               polynomials (pressure p). On a NURBS mesh we use the NURBS
+//               H(div) and L2 spaces of the same order instead (the pressure
+//               space is the divergence of the velocity space: one continuity
+//               less than H1 inside a patch, discontinuous between patches).
 //
 //               The example demonstrates the use of the BlockOperator class, as
 //               well as the collective saving of several grid functions in
@@ -148,8 +152,11 @@ int main(int argc, char *argv[])
 
    // 7. Define a parallel finite element space on the parallel mesh. Here we
    //    use the Raviart-Thomas finite elements of the specified order.
-   FiniteElementCollection *hdiv_coll(new RT_FECollection(order, dim));
-   FiniteElementCollection *l2_coll(new L2_FECollection(order, dim));
+   //    On a NURBS mesh these are the NURBS H(div) and L2 spaces of the
+   //    NURBS de Rham sequence (the divergence of the velocity space is in
+   //    the pressure space).
+   FiniteElementCollection *hdiv_coll(pmesh->NewNaturalRTFECollection(order));
+   FiniteElementCollection *l2_coll(pmesh->NewNaturalL2FECollection(order));
 
    ParFiniteElementSpace *R_space = new ParFiniteElementSpace(pmesh, hdiv_coll);
    ParFiniteElementSpace *W_space = new ParFiniteElementSpace(pmesh, l2_coll);

@@ -52,9 +52,8 @@ FiniteElementSpace::FiniteElementSpace(const FiniteElementSpace &orig,
    if (orig.nurbs_sext)
    {
       MFEM_VERIFY(mesh_->HasNURBSCore(), "the mesh has no NURBS core");
-      nurbs_sext = new nurbs::SpaceExtension(*mesh_->GetNURBSCore(),
-                                             orig.nurbs_sext->Spec(),
-                                             orig.nurbs_sext->IsRational());
+      nurbs_sext = orig.nurbs_sext->NewLike(*mesh_->GetNURBSCore(),
+                                            orig.nurbs_sext->Spec());
    }
 
    NURBSExtension *nurbs_ext = NULL;
@@ -2739,10 +2738,28 @@ nurbs::SpaceExtension *FiniteElementSpace::NewDefaultNURBSCore() const
    const nurbs::SpaceSpec &geom = mesh->GetNURBSGeometrySpec();
    // NURBSFECollection::GetOrder() hides the base class method
    const int p = static_cast<const NURBSFECollection*>(fec)->GetOrder();
-   MFEM_VERIFY(dynamic_cast<const NURBS_HDivFECollection*>(fec) == nullptr &&
-               dynamic_cast<const NURBS_HCurlFECollection*>(fec) == nullptr,
-               "H(div) and H(curl) NURBS spaces are not yet implemented on "
-               "the new NURBS core; load the mesh with NURBSCoreType::Old");
+   // The de Rham spaces of base degree p (DESIGN.md, "De Rham spaces"):
+   // H(curl) and H(div) as the old collections NURBS_HCurl(p) and
+   // NURBS_HDiv(p), L2 of degree p.
+   nurbs::SpaceType type = nurbs::SpaceType::H1;
+   int l2_map = FiniteElement::VALUE;
+   if (dynamic_cast<const NURBS_HDivFECollection*>(fec))
+   { type = nurbs::SpaceType::HDiv; }
+   else if (dynamic_cast<const NURBS_HCurlFECollection*>(fec))
+   { type = nurbs::SpaceType::HCurl; }
+   else if (auto *l2 = dynamic_cast<const NURBS_L2FECollection*>(fec))
+   {
+      type = nurbs::SpaceType::L2;
+      l2_map = l2->GetMapType();
+   }
+   if (type != nurbs::SpaceType::H1)
+   {
+      MFEM_VERIFY(p >= 0, "a fixed order is required for the NURBS de Rham "
+                  "spaces");
+      return new nurbs::SpaceExtension(
+                mext, nurbs::SpaceExtension::DeRhamSpec(mext, geom, p), type,
+                l2_map);
+   }
    const nurbs::SpaceSpec spec =
       (p == NURBSFECollection::VariableOrder) ? geom :
       nurbs::SpaceExtension::GeometryRespectingSpec(mext, geom, p);
@@ -2784,7 +2801,7 @@ void FiniteElementSpace::UpdateNURBSCore()
          const int *row = gel.GetRow(emap[e]);
          for (int j = 0; j < gel.RowSize(emap[e]); j++)
          {
-            nurbs_gdof_ldof[row[j]] = 0;
+            nurbs_gdof_ldof[DecodeDof(row[j])] = 0;
          }
       }
       nurbs_ldof_gdof.SetSize(0);
@@ -2811,9 +2828,9 @@ void FiniteElementSpace::UpdateNURBSCore()
             const int *row = G.GetRow(map[i]);
             for (int j = 0; j < G.RowSize(map[i]); j++)
             {
-               const int l = nurbs_gdof_ldof[row[j]];
+               const int l = nurbs_gdof_ldof[DecodeDof(row[j])];
                MFEM_VERIFY(l >= 0, "a boundary DOF is not local");
-               T->AddConnection(i, l);
+               T->AddConnection(i, (row[j] >= 0) ? l : -1 - l);
             }
          }
          T->ShiftUpI();
@@ -4495,8 +4512,7 @@ void FiniteElementSpace::Update(bool want_transform)
                   "the NURBS space must be updated after each refinement");
       nurbs::SpaceExtension *old_sext = nurbs_sext;
       const nurbs::MeshExtension &mext = *mesh->GetNURBSCore();
-      nurbs_sext = new nurbs::SpaceExtension(mext, old_sext->RefinedSpec(mext),
-                                             old_sext->IsRational());
+      nurbs_sext = old_sext->NewLike(mext, old_sext->RefinedSpec(mext));
       Array<int> old_g2l;
       nurbs_gdof_ldof.Copy(old_g2l);
       const int old_ndofs = ndofs;

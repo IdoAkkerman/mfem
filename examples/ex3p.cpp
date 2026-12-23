@@ -162,6 +162,10 @@ int main(int argc, char *argv[])
 
    // 7. Define a parallel finite element space on the parallel mesh. Here we
    //    use the Nedelec finite elements of the specified order.
+   //    (Not the generic Mesh::NewNaturalNDFECollection(): the AMS
+   //    preconditioner below needs the discrete gradient and the Nedelec
+   //    interpolation, which do not exist yet for the NURBS H(curl) spaces.
+   //    On a NURBS mesh this is the Nedelec space on the NURBS geometry.)
    FiniteElementCollection *fec = new ND_FECollection(order, dim);
    ParFiniteElementSpace *fespace = new ParFiniteElementSpace(pmesh, fec);
    HYPRE_BigInt size = fespace->GlobalTrueVSize();

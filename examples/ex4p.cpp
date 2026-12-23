@@ -145,6 +145,10 @@ int main(int argc, char *argv[])
 
    // 7. Define a parallel finite element space on the parallel mesh. Here we
    //    use the Raviart-Thomas finite elements of the specified order.
+   //    (Not the generic Mesh::NewNaturalRTFECollection(): the ADS/AMS
+   //    preconditioners below need discrete curl/gradient and interpolation
+   //    operators, which do not exist yet for the NURBS H(div) spaces. On a
+   //    NURBS mesh this is the Raviart-Thomas space on the NURBS geometry.)
    FiniteElementCollection *fec = new RT_FECollection(order-1, dim);
    ParFiniteElementSpace *fespace = new ParFiniteElementSpace(pmesh, fec);
    HYPRE_BigInt size = fespace->GlobalTrueVSize();

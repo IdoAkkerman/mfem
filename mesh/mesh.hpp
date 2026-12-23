@@ -1513,6 +1513,36 @@ public:
        continuity where possible. Caller owns the result. */
    FiniteElementCollection *NewNaturalFECollection(
       int order, int btype = BasisType::GaussLobatto) const;
+
+   /** @brief The natural H(curl) collection of order @a order (as
+       ND_FECollection(order, dim)): on a NURBS mesh the NURBS H(curl) space
+       of base degree @a order - 1 (component c has degree order - 1 in
+       direction c and @a order in the others), the second space of the
+       NURBS de Rham sequence with H1 degree @a order. Otherwise, and on
+       the old core (whose H(curl) space needs an explicit NURBSExtension),
+       ND_FECollection. Caller owns the result. */
+   FiniteElementCollection *NewNaturalNDFECollection(
+      int order, int cb_type = BasisType::GaussLobatto,
+      int ob_type = BasisType::GaussLegendre) const;
+
+   /** @brief The natural H(div) collection of order @a order (as
+       RT_FECollection(order, dim)): on a NURBS mesh the NURBS H(div) space
+       of base degree @a order (component c has degree order + 1 in
+       direction c and @a order in the others). Otherwise, and on the old
+       core, RT_FECollection. Caller owns the result. */
+   FiniteElementCollection *NewNaturalRTFECollection(
+      int order, int cb_type = BasisType::GaussLobatto,
+      int ob_type = BasisType::GaussLegendre) const;
+
+   /** @brief The natural L2 collection of order @a order (as
+       L2_FECollection(order, dim, btype, map_type)): on a new-core NURBS
+       mesh the discontinuous NURBS space of degree @a order (the last
+       space of the de Rham sequence of NewNaturalRTFECollection(order)).
+       Otherwise, and on the old core (which has no NURBS L2 space),
+       L2_FECollection. Caller owns the result. */
+   FiniteElementCollection *NewNaturalL2FECollection(
+      int order, int btype = BasisType::GaussLegendre,
+      int map_type = FiniteElement::VALUE) const;
    ///@}
 
 

@@ -76,6 +76,7 @@ set(SRCS
   fe/fe_base.cpp
   nurbs/elements.cpp
   nurbs/space_ext.cpp
+  nurbs/space_ext_derham.cpp
   fe/fe_fixed_order.cpp
   fe/fe_h1.cpp
   fe/fe_l2.cpp

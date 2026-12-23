@@ -36,15 +36,19 @@ namespace nurbs
 ///@{
 
 /** @brief Collocation matrix B(i, j) = N_j(x_i) of the knot vector @a k at
-    the points @a x (banded, stored sparse). */
-void CollocationMatrix(const Knots &k, const Vector &x, SparseMatrix &B);
+    the points @a x (banded, stored sparse). With @a side, point i with
+    side -1 (+1) evaluates the limit from the left (right), for points on a
+    discontinuity. */
+void CollocationMatrix(const Knots &k, const Vector &x, SparseMatrix &B,
+                       const Array<int> *side = nullptr);
 
 /** @brief Gram (mass) matrix M(i, j) = int N_i N_j du over the domain of
     @a k, with Gauss quadrature of p + 1 points per span (exact). */
 void MassMatrix1D(const Knots &k, SparseMatrix &M);
 
 /** @brief The transfer T_{A->B} from space @a from to space @a to, by
-    interpolation at the Greville points of @a to. Size n_to x n_from.
+    interpolation at the Greville points of @a to (one-sided where two of
+    them meet at an interior discontinuity). Size n_to x n_from.
 
     Exact (to round-off) when the space @a from is contained in @a to, as for
     knot insertion, degree elevation and the geometry-respecting space

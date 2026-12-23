@@ -195,6 +195,21 @@ if (MFEM_ENABLE_TESTING)
       $<TARGET_FILE:ex1p> -no-vis -m ../data/pipe-nurbs.mesh -o 2
       ${MPIEXEC_POSTFLAGS})
   endif()
+  # Additional runs: the NURBS de Rham spaces (new NURBS core) in ex3, ex4,
+  # ex5, on meshes with rotated patches (u on one side is v on the other).
+  add_test(NAME ex3_nurbs_rot_ser
+    COMMAND ex3 -no-vis -m ../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh)
+  add_test(NAME ex4_nurbs_rot_ser
+    COMMAND ex4 -no-vis -m ../miniapps/nurbs/meshes/two-squares-nurbs-rot.mesh)
+  add_test(NAME ex5_nurbs_ser
+    COMMAND ex5 -no-vis -m ../data/square-disc-nurbs.mesh)
+  if (MFEM_USE_MPI)
+    add_test(NAME ex5p_nurbs_np=${MFEM_MPI_NP}
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS}
+      $<TARGET_FILE:ex5p> -no-vis -m ../data/square-disc-nurbs.mesh
+      ${MPIEXEC_POSTFLAGS})
+  endif()
   # Additional runs: adaptive time stepping in ex50 and ex51.
   foreach(TEST_NAME ex50 ex51)
     add_test(NAME ${TEST_NAME}_adt_ser

@@ -14,6 +14,7 @@
 //               ex4 -m ../data/fichera-q3.mesh -o 2 -sc
 //               ex4 -m ../data/square-disc-nurbs.mesh
 //               ex4 -m ../data/beam-hex-nurbs.mesh
+//               ex4 -m ../miniapps/nurbs/meshes/two-squares-nurbs-rot.mesh
 //               ex4 -m ../data/periodic-square.mesh -no-bc
 //               ex4 -m ../data/periodic-cube.mesh -no-bc
 //               ex4 -m ../data/amr-quad.mesh
@@ -38,7 +39,10 @@
 //               -grad(alpha div F) + beta F = f with boundary condition F dot n
 //               = <given normal field>. Here, we use a given exact solution F
 //               and compute the corresponding r.h.s. f.  We discretize with
-//               Raviart-Thomas finite elements.
+//               Raviart-Thomas finite elements, or, on a NURBS mesh, with the
+//               NURBS H(div) space of the same order (before, Raviart-Thomas
+//               elements on the NURBS geometry; hybridization, static
+//               condensation and partial assembly are not available for it).
 //
 //               The example demonstrates the use of H(div) finite element
 //               spaces with the grad-div and H(div) vector finite element mass
@@ -125,7 +129,9 @@ int main(int argc, char *argv[])
 
    // 5. Define a finite element space on the mesh. Here we use the
    //    Raviart-Thomas finite elements of the specified order.
-   FiniteElementCollection *fec = new RT_FECollection(order-1, dim);
+   //    On a NURBS mesh these are the NURBS H(div) elements of the same
+   //    order (the H(div) space of the NURBS de Rham sequence).
+   FiniteElementCollection *fec = mesh->NewNaturalRTFECollection(order-1);
    FiniteElementSpace *fespace = new FiniteElementSpace(mesh, fec);
    cout << "Number of finite element unknowns: "
         << fespace->GetTrueVSize() << endl;

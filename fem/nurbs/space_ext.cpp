@@ -37,6 +37,69 @@ SpaceExtension::SpaceExtension(const MeshExtension &mext_,
    BuildBdrElementTables();
 }
 
+SpaceExtension::SpaceExtension(const MeshExtension &mext_,
+                               const SpaceSpec &spec_, SpaceType type_,
+                               int l2_map_type_)
+   : mext(mext_), spec(spec_), rational(false), type(type_),
+     l2_map_type(l2_map_type_)
+{
+   MFEM_VERIFY(static_cast<int>(spec.cls.size()) == mext.NumClasses(),
+               "SpaceExtension: one class spec per knot class is needed");
+   if (type == SpaceType::H1)
+   {
+      BuildPatches();
+      BuildElementTables();
+      BuildBdrElementTables();
+      return;
+   }
+   MFEM_VERIFY(type == SpaceType::L2 || mext.Dimension() >= 2,
+               "SpaceExtension: H(div) and H(curl) need dimension 2 or 3");
+   MFEM_VERIFY(type != SpaceType::L2 || l2_map_type == FiniteElement::VALUE ||
+               l2_map_type == FiniteElement::INTEGRAL,
+               "SpaceExtension: L2 map type VALUE or INTEGRAL");
+   BuildComponents();
+   BuildComponentElementTables();
+   BuildComponentBdrElementTables();
+}
+
+SpaceSpec SpaceExtension::DeRhamSpec(const MeshExtension &mext,
+                                     const SpaceSpec &geometry, int p)
+{
+   MFEM_VERIFY(p >= 0, "DeRhamSpec: negative degree");
+   SpaceSpec s = GeometryRespectingSpec(mext, geometry, p + 1);
+   for (ClassSpace &cs : s.cls)
+   {
+      cs.degree = p;
+      const int nb = cs.mult.Size();
+      cs.mult[0] = cs.mult[nb - 1] = p + 1;
+      for (int i = 1; i < nb - 1; i++)
+      {
+         MFEM_VERIFY(cs.mult[i] <= p + 1, "DeRhamSpec: internal error");
+      }
+   }
+   return s;
+}
+
+const Knots &SpaceExtension::ComponentKnots(int c, int p, int d) const
+{
+   if (type == SpaceType::H1)
+   {
+      MFEM_ASSERT(c == 0, "invalid component");
+      return patches[p]->GetKnots(d);
+   }
+   return comp[c][p].kv[d];
+}
+
+const Array<int> &SpaceExtension::ComponentDofMap(int c, int p) const
+{
+   if (type == SpaceType::H1)
+   {
+      MFEM_ASSERT(c == 0, "invalid component");
+      return PatchDofMap(p);
+   }
+   return comp[c][p].map;
+}
+
 SpaceSpec SpaceExtension::GeometryRespectingSpec(const MeshExtension &mext,
                                                  const SpaceSpec &geometry,
                                                  int p)
@@ -343,6 +406,15 @@ std::size_t SpaceExtension::ElementViewMemory() const
 // ---------------------------------------------------------------------------
 // TransferOperator
 
+/// The factors (p + 1)/(t_{i+p+1} - t_i) of the derivative scaled B-splines
+/// of @a k (Group1D::SpanScale()).
+static void DerivativeScales(const Knots &k, Vector &s)
+{
+   const int p = k.Degree();
+   s.SetSize(k.NumBasis());
+   for (int i = 0; i < s.Size(); i++) { s(i) = (p + 1)/(k[i + p + 1] - k[i]); }
+}
+
 TransferOperator::TransferOperator(const SpaceExtension &from,
                                    const SpaceExtension &to, int vdim_,
                                    int ordering_)
@@ -404,26 +476,62 @@ void TransferOperator::Init(const SpaceExtension &from,
                      "is not local");
       }
    };
+   // signed map -> DOFs and signs
+   auto Split = [](const Array<int> &smap, Array<int> &map, Array<int> &sign)
+   {
+      map.SetSize(smap.Size());
+      sign.SetSize(smap.Size());
+      for (int i = 0; i < smap.Size(); i++)
+      {
+         map[i] = (smap[i] >= 0) ? smap[i] : -1 - smap[i];
+         sign[i] = (smap[i] >= 0) ? 1 : -1;
+      }
+   };
+   MFEM_VERIFY(from.Type() == to.Type() &&
+               from.NumComponents() == to.NumComponents(),
+               "TransferOperator: different space types");
+   const int nc = to.NumComponents();
+   pd = std::vector<PatchData>(np*nc); // no relocation (Array is copy-only)
    for (int q = 0; q < np; q++)
    {
       const int p = patches[q];
-      PatchData &d = pd[q];
-      from.PatchDofMap(p).Copy(d.from_map);
-      to.PatchDofMap(p).Copy(d.to_map);
-      Local(from_g2l, d.from_map);
-      Local(to_g2l, d.to_map);
-      from.GetPatch(p).GetSizes(d.from_n);
-      to.GetPatch(p).GetSizes(d.to_n);
-      for (int k = 0; k < dim; k++)
+      for (int c = 0; c < nc; c++)
       {
-         d.T.emplace_back(new SparseMatrix);
-         Transfer1D(from.PatchKnots(p, k), to.PatchKnots(p, k), *d.T.back());
-      }
-      d.owner.SetSize(d.to_map.Size());
-      for (int i = 0; i < d.to_map.Size(); i++)
-      {
-         d.owner[i] = !written[d.to_map[i]];
-         written[d.to_map[i]] = true;
+         PatchData &d = pd[q*nc + c];
+         Split(from.ComponentDofMap(c, p), d.from_map, d.from_sign);
+         Split(to.ComponentDofMap(c, p), d.to_map, d.to_sign);
+         Local(from_g2l, d.from_map);
+         Local(to_g2l, d.to_map);
+         d.from_n.SetSize(dim);
+         d.to_n.SetSize(dim);
+         for (int k = 0; k < dim; k++)
+         {
+            const Knots &kf = from.ComponentKnots(c, p, k);
+            const Knots &kt = to.ComponentKnots(c, p, k);
+            d.from_n[k] = kf.NumBasis();
+            d.to_n[k] = kt.NumBasis();
+            d.T.emplace_back(new SparseMatrix);
+            Transfer1D(kf, kt, *d.T.back());
+            MFEM_VERIFY(from.IsDerivativeScaled(c, k) ==
+                        to.IsDerivativeScaled(c, k), "different spaces");
+            if (from.IsDerivativeScaled(c, k))
+            {
+               // coefficients of the scaled bases: b = S_to^-1 T S_from a
+               SparseMatrix &T = *d.T.back();
+               Vector sf, st;
+               DerivativeScales(kf, sf);
+               DerivativeScales(kt, st);
+               st.Reciprocal();
+               T.ScaleColumns(sf);
+               T.ScaleRows(st);
+            }
+         }
+         d.owner.SetSize(d.to_map.Size());
+         for (int i = 0; i < d.to_map.Size(); i++)
+         {
+            d.owner[i] = !written[d.to_map[i]];
+            written[d.to_map[i]] = true;
+         }
       }
    }
 }
@@ -446,7 +554,7 @@ void TransferOperator::Mult(const Vector &x, Vector &y) const
       {
          for (int i = 0; i < Nf; i++)
          {
-            xp(i + Nf*c) = x(VIndex(d.from_map[i], c, nfrom));
+            xp(i + Nf*c) = d.from_sign[i]*x(VIndex(d.from_map[i], c, nfrom));
          }
       }
       Array<const SparseMatrix*> A(static_cast<int>(d.T.size()));
@@ -456,7 +564,10 @@ void TransferOperator::Mult(const Vector &x, Vector &y) const
       {
          for (int i = 0; i < Nt; i++)
          {
-            if (d.owner[i]) { y(VIndex(d.to_map[i], c, nto)) = yp(i + Nt*c); }
+            if (d.owner[i])
+            {
+               y(VIndex(d.to_map[i], c, nto)) = d.to_sign[i]*yp(i + Nt*c);
+            }
          }
       }
    }
@@ -475,7 +586,8 @@ void TransferOperator::MultTranspose(const Vector &x, Vector &y) const
       {
          for (int i = 0; i < Nt; i++)
          {
-            xp(i + Nt*c) = d.owner[i] ? x(VIndex(d.to_map[i], c, nto)) : 0.0;
+            xp(i + Nt*c) = d.owner[i] ?
+                           d.to_sign[i]*x(VIndex(d.to_map[i], c, nto)) : 0.0;
          }
       }
       std::vector<std::unique_ptr<SparseMatrix>> Tt;
@@ -490,7 +602,7 @@ void TransferOperator::MultTranspose(const Vector &x, Vector &y) const
       {
          for (int i = 0; i < Nf; i++)
          {
-            y(VIndex(d.from_map[i], c, nfrom)) += yp(i + Nf*c);
+            y(VIndex(d.from_map[i], c, nfrom)) += d.from_sign[i]*yp(i + Nf*c);
          }
       }
    }

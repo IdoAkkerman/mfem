@@ -38,18 +38,26 @@ class Group1D
    int p;
    Vector window; // 2p normalized knots
    Knots local;   // the window padded to a knot vector with one span
+   Vector scale;  // empty, or p + 1 factors of the derivative scaled basis
 
 public:
    /// Largest degree supported by the allocation-free evaluation.
    static constexpr int max_degree = 24;
 
-   Group1D(int degree, const Vector &normalized_window);
+   /** @brief The group of degree @a degree with the normalized window
+       @a normalized_window. With a non-empty @a scale (p + 1 factors) the
+       group evaluates the derivative scaled B-splines scale_j N_j (see
+       SpanScale()). */
+   Group1D(int degree, const Vector &normalized_window,
+           const Vector &scale = Vector());
 
    int Degree() const { return p; }
    const Vector &Window() const { return window; }
+   bool IsScaled() const { return scale.Size() > 0; }
 
-   /// True if this group has degree @a degree and the window @a w.
-   bool Matches(int degree, const Vector &w) const;
+   /// True if this group has degree @a degree, the window @a w and the
+   /// scale @a sc (empty: not scaled).
+   bool Matches(int degree, const Vector &w, const Vector &sc) const;
 
    /** @brief Values (row 0) and derivatives up to order @a nd (rows 1..nd)
        of the p + 1 basis functions at @a xi. */
@@ -66,6 +74,22 @@ public:
    /** @brief The normalized window of span @a s of the knot vector @a k
        (the key of its group). */
    static void SpanWindow(const Knots &k, int s, Vector &w);
+
+   /** @brief The factors of the derivative scaled B-splines (Curry-Schoenberg
+       normalization) of span @a s of @a k, in the span's reference
+       coordinate: D_i = (p + 1)/(t_{i+p+1} - t_i) N_i in the parameter of
+       @a k becomes scale_j N_j with scale_j = (p + 1) h/(t_{i+p+1} - t_i),
+       h the span length and i = s - p + j. The factors depend only on the
+       normalized knots t_{s-p} .. t_{s+p+1}, so elements stay shared between
+       spans with the same relative knot pattern.
+
+       The de Rham spaces use this basis in their reduced directions (H(div):
+       the directions other than the component, H(curl): the component's
+       direction, L2 with map INTEGRAL: all): then the reference shapes on a
+       span are exactly the Piola transforms of the patch parameter basis,
+       whatever the span size, and the discrete derivatives are incidence
+       matrices (d/du sum c_i N_i^{p+1} = sum (c_i - c_{i-1}) D_i^p). */
+   static void SpanScale(const Knots &k, int s, Vector &scale);
 };
 
 /// The groups of a space: a list of unique Group1D objects.
@@ -74,8 +98,9 @@ class GroupTable
    std::vector<std::unique_ptr<Group1D>> groups;
 
 public:
-   /// Index of the group of span @a s of @a k, created if new.
-   int FindOrAdd(const Knots &k, int s);
+   /** @brief Index of the group of span @a s of @a k, created if new. With
+       @a scaled the derivative scaled basis (Group1D::SpanScale()). */
+   int FindOrAdd(const Knots &k, int s, bool scaled = false);
    const Group1D &Get(int g) const { return *groups[g]; }
    int Size() const { return static_cast<int>(groups.size()); }
 };
@@ -121,6 +146,48 @@ public:
                 Vector &dofs) const override;
    void Project(VectorCoefficient &vc, ElementTransformation &Trans,
                 Vector &dofs) const override;
+};
+
+/** @brief Thin, immutable H(div) or H(curl) tensor element of the new NURBS
+    core (DESIGN.md, "Four spaces, one mechanism").
+
+    Component c is the vector e_c times a tensor product of B-splines with
+    the groups g[c][0..dim-1]; for H(div) the degree is one higher in
+    direction c, for H(curl) one higher in the other directions (the space
+    decides; the element only holds the groups). The DOFs are ordered by
+    component, each a tensor grid with the first direction fastest. The
+    reference functions are B-splines (no weights): the Piola maps H_DIV and
+    H_CURL bring in the rational geometry through J (DESIGN.md, "Map
+    types"). */
+class VectorTensorElement : public VectorFiniteElement
+{
+   const Group1D *g[3][3];
+   int n[3][3];     // number of 1D functions per component and direction
+   int offset[4];   // first DOF of each component
+
+   static constexpr int max_n = Group1D::max_degree + 1;
+   static int VectorDofs(int dim, const Group1D *const groups[3][3]);
+   static int VectorMaxDegree(int dim, const Group1D *const groups[3][3]);
+   /// 1D values and first derivatives of component @a c: B[d][k*n + i].
+   void Eval1D(const IntegrationPoint &ip, int c, real_t B[3][2*max_n]) const;
+
+public:
+   /** @brief An element of dimension @a dim (2 or 3), map type H_DIV or
+       H_CURL, with the groups @a groups[c][d] of component c, direction d. */
+   VectorTensorElement(int dim, int map_type,
+                       const Group1D *const groups[3][3]);
+
+   const Group1D &GetGroup(int c, int d) const { return *g[c][d]; }
+
+   using FiniteElement::CalcVShape;
+   void CalcVShape(const IntegrationPoint &ip,
+                   DenseMatrix &shape) const override;
+   void CalcVShape(ElementTransformation &Trans,
+                   DenseMatrix &shape) const override;
+   void CalcDivShape(const IntegrationPoint &ip,
+                     Vector &divshape) const override;
+   void CalcCurlShape(const IntegrationPoint &ip,
+                      DenseMatrix &curl_shape) const override;
 };
 
 } // namespace nurbs

@@ -155,14 +155,19 @@ void MergedBreakpoints(const Knots &k, const Vector &inserted, Vector &bp,
 
 } // namespace
 
-void CollocationMatrix(const Knots &k, const Vector &x, SparseMatrix &B)
+void CollocationMatrix(const Knots &k, const Vector &x, SparseMatrix &B,
+                       const Array<int> *side)
 {
    const int p = k.Degree();
+   const real_t tol = knot_tol*(k.Hi() - k.Lo());
    SparseMatrix Bs(x.Size(), k.NumBasis());
    Vector N;
    for (int i = 0; i < x.Size(); i++)
    {
-      const int s = k.FindSpan(x(i));
+      // a one-sided limit: the span on that side of x (the polynomial of
+      // that span evaluated at x)
+      const int sd = side ? (*side)[i] : 0;
+      const int s = k.FindSpan(x(i) + sd*tol);
       k.EvalBasis(s, x(i), N);
       for (int j = 0; j <= p; j++)
       {
@@ -201,6 +206,28 @@ void MassMatrix1D(const Knots &k, SparseMatrix &M)
    M.Swap(Ms);
 }
 
+/** The sides of the evaluation at the Greville points @a x of @a k: where
+    a Greville point lies on an interior discontinuity (a knot of
+    multiplicity p + 1) at the end (start) of its function's support, two
+    functions share the point and the basis is evaluated as the limit from
+    the left (right): side -1 (+1). Otherwise 0. With these sides the
+    collocation matrix is block diagonal over the C^-1 pieces, each block a
+    clamped Greville collocation (Schoenberg-Whitney holds). */
+static void GrevilleSides(const Knots &k, const Vector &x, Array<int> &side)
+{
+   const int p = k.Degree();
+   const real_t tol = knot_tol*(k.Hi() - k.Lo());
+   side.SetSize(x.Size());
+   side = 0;
+   if (p == 0) { return; } // span midpoints
+   for (int i = 0; i < x.Size(); i++)
+   {
+      const real_t a = k[i], b = k[i + p + 1];
+      if (std::abs(x(i) - b) <= tol && b < k.Hi() - tol) { side[i] = -1; }
+      else if (std::abs(x(i) - a) <= tol && a > k.Lo() + tol) { side[i] = 1; }
+   }
+}
+
 void Transfer1D(const Knots &from, const Knots &to, SparseMatrix &T)
 {
    MFEM_VERIFY(to.ClampedLo() && to.ClampedHi(), "Transfer1D: the target "
@@ -211,10 +238,12 @@ void Transfer1D(const Knots &from, const Knots &to, SparseMatrix &T)
                std::abs(from.Hi() - to.Hi()) <= tol,
                "Transfer1D: the two spaces have different domains");
    Vector x;
+   Array<int> side;
    to.Greville(x);
+   GrevilleSides(to, x, side);
    SparseMatrix C, E;
-   CollocationMatrix(to, x, C);
-   CollocationMatrix(from, x, E);
+   CollocationMatrix(to, x, C, &side);
+   CollocationMatrix(from, x, E, &side);
    SolveColumns(C, E, T);
 }
 

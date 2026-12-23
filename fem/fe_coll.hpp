@@ -936,6 +936,34 @@ public:
       : NURBS_HCurlFECollection(Order, vdim) {};
 };
 
+/** @brief L2 NURBS finite elements of degree p, for the new NURBS core only
+    (fem/nurbs): the last space of the NURBS de Rham sequence H1 (degree
+    p + 1), H(curl), H(div), L2 (degree p). The space has one continuity less
+    than the H1 space inside a patch and is discontinuous between patches.
+    The map type is FiniteElement::VALUE or FiniteElement::INTEGRAL. The
+    name is
+    "NURBS_L2_" + "number" (VALUE) or "NURBS_L2I_" + "number" (INTEGRAL). */
+class NURBS_L2FECollection : public NURBSFECollection
+{
+private:
+   const int map_type;
+
+public:
+   explicit NURBS_L2FECollection(int Order,
+                                 int map_type = FiniteElement::VALUE);
+
+   /// FiniteElement::VALUE or FiniteElement::INTEGRAL.
+   int GetMapType() const { return map_type; }
+
+   void SetOrder(int Order) const override;
+
+   const char *Name() const override { return name; }
+
+   /** Inside a patch the space is C^(p-1) (DOFs are shared between
+       elements), so it is not a DG space for MFEM: CONTINUOUS. */
+   int GetContType() const override { return CONTINUOUS; }
+};
+
 /// Piecewise-(bi/tri)linear continuous finite elements.
 class LinearFECollection : public FiniteElementCollection
 {

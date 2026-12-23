@@ -37,20 +37,24 @@ static Knots PaddedWindow(int p, const Vector &w)
    return Knots(p, t);
 }
 
-Group1D::Group1D(int degree, const Vector &normalized_window)
-   : p(degree), window(normalized_window), local(PaddedWindow(p, window))
+Group1D::Group1D(int degree, const Vector &normalized_window,
+                 const Vector &scale_)
+   : p(degree), window(normalized_window), local(PaddedWindow(p, window)),
+     scale(scale_)
 {
    MFEM_VERIFY(window.Size() == 2*p, "Group1D: window of 2p knots expected");
+   MFEM_VERIFY(scale.Size() == 0 || scale.Size() == p + 1,
+               "Group1D: p + 1 scale factors expected");
    MFEM_VERIFY(p <= max_degree, "Group1D: degree " << p << " > "
                << max_degree);
 }
 
-bool Group1D::Matches(int degree, const Vector &w) const
+static bool SameValues(const Vector &a, const Vector &b)
 {
-   if (degree != p || w.Size() != window.Size()) { return false; }
-   for (int k = 0; k < w.Size(); k++)
+   if (a.Size() != b.Size()) { return false; }
+   for (int k = 0; k < a.Size(); k++)
    {
-      if (std::abs(w(k) - window(k)) > 1e-12*std::max(real_t(1), std::abs(w(k))))
+      if (std::abs(a(k) - b(k)) > 1e-12*std::max(real_t(1), std::abs(a(k))))
       {
          return false;
       }
@@ -58,9 +62,21 @@ bool Group1D::Matches(int degree, const Vector &w) const
    return true;
 }
 
+bool Group1D::Matches(int degree, const Vector &w, const Vector &sc) const
+{
+   return degree == p && SameValues(w, window) && SameValues(sc, scale);
+}
+
 void Group1D::Eval(real_t xi, int nd, DenseMatrix &ders) const
 {
    local.EvalDerivs(p, xi, nd, ders);
+   if (IsScaled())
+   {
+      for (int k = 0; k < ders.Height(); k++)
+      {
+         for (int j = 0; j <= p; j++) { ders(k, j) *= scale(j); }
+      }
+   }
 }
 
 void Group1D::Eval(real_t xi, int nd, real_t *ders) const
@@ -129,6 +145,13 @@ void Group1D::Eval(real_t xi, int nd, real_t *ders) const
       for (int j = 0; j <= p; j++) { ders[k*n1 + j] *= r; }
       r *= (p - k);
    }
+   if (IsScaled())
+   {
+      for (int k = 0; k <= nd; k++)
+      {
+         for (int j = 0; j <= p; j++) { ders[k*n1 + j] *= scale(j); }
+      }
+   }
 }
 
 real_t Group1D::Greville(int j) const
@@ -147,15 +170,28 @@ void Group1D::SpanWindow(const Knots &k, int s, Vector &w)
    for (int j = 0; j < 2*p; j++) { w(j) = (k[s - p + 1 + j] - a)/h; }
 }
 
-int GroupTable::FindOrAdd(const Knots &k, int s)
+void Group1D::SpanScale(const Knots &k, int s, Vector &scale)
 {
-   Vector w;
+   const int p = k.Degree();
+   const real_t h = k[s + 1] - k[s];
+   scale.SetSize(p + 1);
+   for (int j = 0; j <= p; j++)
+   {
+      const int i = s - p + j;
+      scale(j) = (p + 1)*h/(k[i + p + 1] - k[i]);
+   }
+}
+
+int GroupTable::FindOrAdd(const Knots &k, int s, bool scaled)
+{
+   Vector w, sc;
    Group1D::SpanWindow(k, s, w);
+   if (scaled) { Group1D::SpanScale(k, s, sc); }
    for (int g = 0; g < Size(); g++)
    {
-      if (groups[g]->Matches(k.Degree(), w)) { return g; }
+      if (groups[g]->Matches(k.Degree(), w, sc)) { return g; }
    }
-   groups.emplace_back(new Group1D(k.Degree(), w));
+   groups.emplace_back(new Group1D(k.Degree(), w, sc));
    return Size() - 1;
 }
 
@@ -190,8 +226,8 @@ H1TensorElement::H1TensorElement(int dim, const Group1D *const *groups,
    : ScalarFiniteElement(dim, TensorGeometry(dim), TensorDofs(dim, groups),
                          MaxDegree(dim, groups), FunctionSpace::Qk)
 {
-   MFEM_VERIFY(map_type_ == VALUE || map_type_ == RATIONAL_VALUE,
-               "H1TensorElement: invalid map type");
+   MFEM_VERIFY(map_type_ == VALUE || map_type_ == RATIONAL_VALUE ||
+               map_type_ == INTEGRAL, "H1TensorElement: invalid map type");
    map_type = map_type_;
    g[0] = g[1] = g[2] = nullptr;
    for (int d = 0; d < dim; d++)
@@ -422,6 +458,7 @@ void H1TensorElement::Project(Coefficient &coeff, ElementTransformation &Trans,
             Trans.SetIntPoint(&ip);
             real_t v = coeff.Eval(Trans, ip);
             if (map_type == RATIONAL_VALUE) { v *= Trans.RationalWeight(); }
+            if (map_type == INTEGRAL) { v *= Trans.Weight(); }
             dofs(i + n0*(j + n1*k)) = v;
          }
       }
@@ -453,8 +490,207 @@ void H1TensorElement::Project(VectorCoefficient &vc,
             Trans.SetIntPoint(&ip);
             vc.Eval(val, Trans, ip);
             if (map_type == RATIONAL_VALUE) { val *= Trans.RationalWeight(); }
+            if (map_type == INTEGRAL) { val *= Trans.Weight(); }
             const int o = i + n0*(j + n1*k);
             for (int l = 0; l < val.Size(); l++) { dofs(dof*l + o) = val(l); }
+         }
+      }
+   }
+}
+
+VectorTensorElement::VectorTensorElement(int dim_, int map_type_,
+                                         const Group1D *const groups[3][3])
+   : VectorFiniteElement(dim_, TensorGeometry(dim_),
+                         VectorDofs(dim_, groups),
+                         VectorMaxDegree(dim_, groups), map_type_,
+                         FunctionSpace::Qk)
+{
+   MFEM_VERIFY(dim_ >= 2, "VectorTensorElement: dimension 2 or 3");
+   MFEM_VERIFY(map_type_ == H_DIV || map_type_ == H_CURL,
+               "VectorTensorElement: map type H_DIV or H_CURL");
+   int off = 0;
+   for (int c = 0; c < 3; c++)
+   {
+      for (int d = 0; d < 3; d++)
+      {
+         g[c][d] = (c < dim && d < dim) ? groups[c][d] : nullptr;
+         n[c][d] = (c < dim && d < dim) ? groups[c][d]->Degree() + 1 : 1;
+      }
+      offset[c] = off;
+      if (c < dim) { off += n[c][0]*n[c][1]*n[c][2]; }
+   }
+   offset[3] = off;
+   for (int d = 0; d < dim; d++) { orders[d] = order; }
+}
+
+int VectorTensorElement::VectorDofs(int dim, const Group1D *const groups[3][3])
+{
+   int total = 0;
+   for (int c = 0; c < dim; c++)
+   {
+      int m = 1;
+      for (int d = 0; d < dim; d++) { m *= groups[c][d]->Degree() + 1; }
+      total += m;
+   }
+   return total;
+}
+
+int VectorTensorElement::VectorMaxDegree(int dim,
+                                         const Group1D *const groups[3][3])
+{
+   int p = 0;
+   for (int c = 0; c < dim; c++)
+   {
+      for (int d = 0; d < dim; d++) { p = std::max(p, groups[c][d]->Degree()); }
+   }
+   return p;
+}
+
+void VectorTensorElement::Eval1D(const IntegrationPoint &ip, int c,
+                                 real_t B[3][2*max_n]) const
+{
+   const real_t x[3] = {ip.x, ip.y, ip.z};
+   for (int d = 0; d < dim; d++) { g[c][d]->Eval(x[d], 1, B[d]); }
+}
+
+void VectorTensorElement::CalcVShape(const IntegrationPoint &ip,
+                                     DenseMatrix &shape) const
+{
+   MFEM_ASSERT(shape.Height() == dof && shape.Width() >= dim, "");
+   shape = 0.0;
+   real_t B[3][2*max_n];
+   for (int c = 0; c < dim; c++)
+   {
+      Eval1D(ip, c, B);
+      const int n0 = n[c][0], n1 = n[c][1], n2 = n[c][2];
+      int o = offset[c];
+      if (dim == 2)
+      {
+         for (int j = 0; j < n1; j++)
+         {
+            for (int i = 0; i < n0; i++, o++)
+            {
+               shape(o, c) = B[0][i]*B[1][j];
+            }
+         }
+      }
+      else
+      {
+         for (int k = 0; k < n2; k++)
+         {
+            for (int j = 0; j < n1; j++)
+            {
+               for (int i = 0; i < n0; i++, o++)
+               {
+                  shape(o, c) = B[0][i]*B[1][j]*B[2][k];
+               }
+            }
+         }
+      }
+   }
+}
+
+void VectorTensorElement::CalcVShape(ElementTransformation &Trans,
+                                     DenseMatrix &shape) const
+{
+   if (map_type == H_DIV) { CalcVShape_RT(Trans, shape); }
+   else { CalcVShape_ND(Trans, shape); }
+}
+
+void VectorTensorElement::CalcDivShape(const IntegrationPoint &ip,
+                                       Vector &divshape) const
+{
+   MFEM_VERIFY(map_type == H_DIV, "CalcDivShape: not an H(div) element");
+   real_t B[3][2*max_n];
+   for (int c = 0; c < dim; c++)
+   {
+      Eval1D(ip, c, B);
+      // derivative in direction c: row 1 of the 1D table of direction c
+      const real_t *v[3], *dv = B[c] + n[c][c];
+      for (int d = 0; d < dim; d++) { v[d] = B[d]; }
+      const int n0 = n[c][0], n1 = n[c][1], n2 = n[c][2];
+      int o = offset[c];
+      if (dim == 2)
+      {
+         for (int j = 0; j < n1; j++)
+         {
+            for (int i = 0; i < n0; i++, o++)
+            {
+               divshape(o) = (c == 0) ? dv[i]*v[1][j] : v[0][i]*dv[j];
+            }
+         }
+      }
+      else
+      {
+         for (int k = 0; k < n2; k++)
+         {
+            for (int j = 0; j < n1; j++)
+            {
+               for (int i = 0; i < n0; i++, o++)
+               {
+                  const real_t a = (c == 0) ? dv[i] : v[0][i];
+                  const real_t b = (c == 1) ? dv[j] : v[1][j];
+                  const real_t e = (c == 2) ? dv[k] : v[2][k];
+                  divshape(o) = a*b*e;
+               }
+            }
+         }
+      }
+   }
+}
+
+void VectorTensorElement::CalcCurlShape(const IntegrationPoint &ip,
+                                        DenseMatrix &curl_shape) const
+{
+   MFEM_VERIFY(map_type == H_CURL, "CalcCurlShape: not an H(curl) element");
+   real_t B[3][2*max_n];
+   curl_shape = 0.0;
+   for (int c = 0; c < dim; c++)
+   {
+      Eval1D(ip, c, B);
+      const int n0 = n[c][0], n1 = n[c][1], n2 = n[c][2];
+      const real_t *v0 = B[0], *v1 = B[1], *v2 = B[2];
+      const real_t *d0 = B[0] + n0, *d1 = B[1] + n1, *d2 = B[2] + n2;
+      int o = offset[c];
+      if (dim == 2)
+      {
+         // curl (F_x, F_y) = d_x F_y - d_y F_x
+         for (int j = 0; j < n1; j++)
+         {
+            for (int i = 0; i < n0; i++, o++)
+            {
+               curl_shape(o, 0) = (c == 0) ? -v0[i]*d1[j] : d0[i]*v1[j];
+            }
+         }
+         continue;
+      }
+      for (int k = 0; k < n2; k++)
+      {
+         for (int j = 0; j < n1; j++)
+         {
+            for (int i = 0; i < n0; i++, o++)
+            {
+               // gradient of the scalar factor N
+               const real_t gx = d0[i]*v1[j]*v2[k];
+               const real_t gy = v0[i]*d1[j]*v2[k];
+               const real_t gz = v0[i]*v1[j]*d2[k];
+               // curl(e_c N) = grad N x e_c
+               if (c == 0)
+               {
+                  curl_shape(o, 1) = gz;
+                  curl_shape(o, 2) = -gy;
+               }
+               else if (c == 1)
+               {
+                  curl_shape(o, 0) = -gz;
+                  curl_shape(o, 2) = gx;
+               }
+               else
+               {
+                  curl_shape(o, 0) = gy;
+                  curl_shape(o, 1) = -gx;
+               }
+            }
          }
       }
    }

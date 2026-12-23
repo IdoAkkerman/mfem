@@ -14,6 +14,7 @@
 //               ex3 -m ../data/fichera-q3.mesh
 //               ex3 -m ../data/square-disc-nurbs.mesh
 //               ex3 -m ../data/beam-hex-nurbs.mesh
+//               ex3 -m ../miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh
 //               ex3 -m ../data/amr-hex.mesh
 //               ex3 -m ../data/fichera-amr.mesh
 //               ex3 -m ../data/ref-prism.mesh -o 1
@@ -33,7 +34,10 @@
 //               equation curl curl E + E = f with boundary condition
 //               E x n = <given tangential field>. Here, we use a given exact
 //               solution E and compute the corresponding r.h.s. f.
-//               We discretize with Nedelec finite elements in 2D or 3D.
+//               We discretize with Nedelec finite elements in 2D or 3D, or,
+//               on a NURBS mesh, with the NURBS H(curl) space of the same
+//               order (before, Nedelec elements on the NURBS geometry; static
+//               condensation and partial assembly are not available for it).
 //
 //               The example demonstrates the use of H(curl) finite element
 //               spaces with the curl-curl and the (vector finite element) mass
@@ -127,7 +131,10 @@ int main(int argc, char *argv[])
 
    // 5. Define a finite element space on the mesh. Here we use the Nedelec
    //    finite elements of the specified order.
-   FiniteElementCollection *fec = new ND_FECollection(order, dim);
+   //    On a NURBS mesh these are the NURBS H(curl) elements of the same
+   //    order (the H(curl) space of the NURBS de Rham sequence with H1 degree
+   //    order).
+   FiniteElementCollection *fec = mesh->NewNaturalNDFECollection(order);
    FiniteElementSpace *fespace = new FiniteElementSpace(mesh, fec);
    cout << "Number of finite element unknowns: "
         << fespace->GetTrueVSize() << endl;

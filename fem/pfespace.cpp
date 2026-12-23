@@ -2693,7 +2693,15 @@ void ParFiniteElementSpace::ConstructTrueNURBSCoreDofs()
    groups.Insert(group);
 
    Table dof_rank;
-   Transpose(nurbs_sext->GetElementDofTable(), dof_rank); // dof -> element
+   {
+      // unsigned element -> DOF table (H(div), H(curl): -1-k is DOF k)
+      Table el_dof(nurbs_sext->GetElementDofTable());
+      for (int i = 0; i < el_dof.Size_of_connections(); i++)
+      {
+         el_dof.GetJ()[i] = DecodeDof(el_dof.GetJ()[i]);
+      }
+      Transpose(el_dof, dof_rank, nurbs_sext->GetNDofs()); // dof -> element
+   }
    for (int i = 0; i < dof_rank.Size_of_connections(); i++)
    {
       int ijk[3];

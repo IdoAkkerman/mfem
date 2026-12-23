@@ -94,6 +94,7 @@ set(UNIT_TESTS_SRCS
   mesh/test_nurbs.cpp
   mesh/test_nurbs_new.cpp
   fem/test_nurbs_new_h1.cpp
+  fem/test_nurbs_new_derham.cpp
   mesh/test_periodic_mesh.cpp
   mesh/test_pmesh.cpp
   mesh/test_psubmesh.cpp
