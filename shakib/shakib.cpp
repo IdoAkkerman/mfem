@@ -547,6 +547,7 @@ int main(int argc, char *argv[])
    double cfl_cur = (cfl0 > 0.0) ? cfl0 : cfl;
    int retries = 0;
    BlockVector xsave(toff);
+   double r_prev = r0;
    while (step < max_steps && t < tfinal - 1e-12*fabs(tfinal))
    {
       double dts = dt;
@@ -557,7 +558,16 @@ int main(int argc, char *argv[])
       xsave = x;
       const double tsave = t;
       ode.Step(x, t, dts);
-      if (newton.failed)
+      bool blowup = false;
+      if (!newton.failed && cs.steady && cfl_target > 0.0)
+      {
+         // guard against spurious Newton roots in the impulsive start: a
+         // pseudo-step that increases the steady residual by more than
+         // a factor 100 is repeated with a smaller C_tau
+         const double rnew = steady_residual(t);
+         blowup = !(rnew < 100.0*r_prev);
+      }
+      if (newton.failed || blowup)
       {
          x = xsave; t = tsave;
          if (!cs.steady || cfl_target <= 0.0 || ++retries > 20)
@@ -566,7 +576,11 @@ int main(int argc, char *argv[])
             break;
          }
          cfl_cur *= 0.25;
-         if (myid == 0) { cout << "Newton failed: retry with C_tau = " << cfl_cur << endl; }
+         if (myid == 0)
+         {
+            cout << (blowup ? "residual increased" : "Newton failed")
+                 << ": retry with C_tau = " << cfl_cur << endl;
+         }
          continue;
       }
       if (cfl_target > 0.0) { cfl_cur = std::min(cfl_target, cfl_cur*cfl_growth); }
@@ -581,6 +595,7 @@ int main(int argc, char *argv[])
       MPI_Allreduce(&nu, &nug, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
       double r = steady_residual(t);
       rel = r/r0;
+      r_prev = r;
       if (myid == 0)
       {
          hist << step << " " << t << " " << r << " " << rel << " " << nits
