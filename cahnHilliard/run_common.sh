@@ -1,14 +1,14 @@
 # Shared settings of the run scripts (sourced). Override with environment
 # variables: BIN (cahn-hilliard binary), OUT (output root), NPMAX (max ranks),
 # WALL (wall-time limit per run in s, 0 = none), TF (final time; the paper
-# went to 1e100, 1e6 is far past the last change in all our runs, see the
+# went to 1e100, 1e3 is far past the last change in all our runs, see the
 # report), EXTRA (extra options). Stop a run cleanly with: touch <out>_STOP
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BIN=${BIN:-$HERE/cahn-hilliard}
 OUT=${OUT:-$PWD}
 NPMAX=${NPMAX:-16}
 WALL=${WALL:-7000}
-TF=${TF:-1e6}
+TF=${TF:-1e3}
 EXTRA=${EXTRA:-}
 # run NAME NP options...: one run, log in $OUT/NAME.log, outputs $OUT/NAME_*
 run()
