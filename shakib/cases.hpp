@@ -230,6 +230,70 @@ inline Case make_case(const std::string &name)
       c.bcs = { in, top, plate, sym, out };
       c.rho_inf = 1.0; c.u_inf = 1.0; c.p_inf = pinf;
    }
+   else if (name == "S7" || name == "H5")
+   {
+      // Compression corner M = 3, 10 deg, Re = 16800, [S] 6.1, [H] 5.5.
+      // Sutherland coefficient 0.00539 (Q1). Mesh 104 x 39 rebuilt (R3):
+      // x uniform on [x0, 1.8] (S: x0 = -0.2, H: -0.1), y geometric from the
+      // wall with dy_min = 6.47e-4 over the height 0.575; past the corner
+      // x = 1 the columns are sheared with the wall y_w = tan(10)(x - 1).
+      // -rs k refines this mesh uniformly (no regrading).
+      // attributes: 1 wall (x > 0), 5 symmetry (x < 0), 2 outflow, 3 top,
+      // 4 inflow
+      const bool H = (name == "H5");
+      const double R = (c.gamma - 1.0)*c.cv;
+      c.mu_law = SHK_MU_SUTHERLAND; c.mu0 = 0.00539; c.suth_S = 0.0001406;
+      const double Tinf = 2.769e-4, Tw = 7.754e-4, pinf = R*Tinf;
+      const double x0 = H ? -0.1 : -0.2, x1 = 1.8, Hy = 0.575, dy0 = 6.47e-4;
+      const int nx = 104, ny = 39;
+      // ratio r of the geometric y grading: dy0 (r^ny - 1)/(r - 1) = Hy
+      double r = 1.1;
+      for (int it = 0; it < 200; it++)
+      {
+         double f = dy0*(pow(r, ny) - 1.0)/(r - 1.0) - Hy;
+         double df = dy0*(ny*pow(r, ny - 1)*(r - 1.0) - (pow(r, ny) - 1.0))
+                     /((r - 1.0)*(r - 1.0));
+         r -= f/df;
+      }
+      const double tn = tan(10.0*deg);
+      c.mesh = [ = ]()
+      {
+         Mesh *m = cartesian(nx, ny, 0.0, 1.0, 0.0, 1.0);
+         for (int i = 0; i < m->GetNV(); i++)
+         {
+            double *v = m->GetVertex(i);
+            const int jx = (int) std::lround(v[0]*nx), jy = (int) std::lround(v[1]*ny);
+            const double x = x0 + (x1 - x0)*jx/nx;
+            const double eta = dy0*(pow(r, jy) - 1.0)/(r - 1.0);
+            const double yw = (x > 1.0) ? tn*(x - 1.0) : 0.0;
+            v[0] = x; v[1] = yw + eta;
+         }
+         for (int be = 0; be < m->GetNBE(); be++)
+         {
+            if (m->GetBdrAttribute(be) != 1) { continue; }
+            Array<int> v;
+            m->GetBdrElementVertices(be, v);
+            double xc = 0.5*(m->GetVertex(v[0])[0] + m->GetVertex(v[1])[0]);
+            if (xc < 0.0) { m->SetBdrAttribute(be, 5); }
+         }
+         m->SetAttributes();
+         return m;
+      };
+      PrimFun inf = const_state(R, 1.0, 1.0, 0.0, pinf);
+      c.ic = inf;
+      BCSpec in; in.attr = 4; in.prio = 3; in.g = inf;
+      in.mask = BC_RHO | BC_U1 | BC_U2 | BC_T;
+      BCSpec top = in; top.attr = 3;
+      BCSpec wall; wall.attr = 1; wall.prio = 2; wall.wall = true;
+      wall.mask = BC_U1 | BC_U2 | BC_T;
+      wall.g = [ = ](const Vector &, double, double q[5])
+      { q[0] = 1.0; q[1] = 0.0; q[2] = 0.0; q[3] = Tw; q[4] = R*Tw; };
+      BCSpec sym; sym.attr = 5; sym.prio = 1; sym.mask = BC_U2; sym.g = inf;
+      sym.nat.no_shear = 1; sym.nat.no_heat = 1;
+      BCSpec out; out.attr = 2;
+      c.bcs = { in, top, wall, sym, out };
+      c.rho_inf = 1.0; c.u_inf = 1.0; c.p_inf = pinf;
+   }
    else if (name == "H1" || name == "H1b")
    {
       // Poiseuille, [H] 5.1, Fig. 2-3; reconstruction Q7 (see REPORT):

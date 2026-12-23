@@ -175,7 +175,7 @@ int main(int argc, char *argv[])
 
    double check_tol = 0.0;
    OptionsParser args(argc, argv);
-   args.AddOption(&case_name, "-case", "--case", "Test case (S2-S6, H1, H1b, H2-H4).");
+   args.AddOption(&case_name, "-case", "--case", "Test case (S2-S7, H1, H1b, H2-H5).");
    args.AddOption(&vars, "-vars", "--variables", "Variable set: V, U, rho, p.");
    args.AddOption(&dc, "-dc", "--dc", "DC operator: none, lin, quad, hm, min.");
    args.AddOption(&dc_zeroth, "-dcz", "--dc-zeroth-order",
