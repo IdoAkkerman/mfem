@@ -240,7 +240,7 @@ void IntegratorBase::ScatterVec(DenseMatrix &Re, const Array<Vector *> &elvec)
 {
    for (int a = 0; a < nd; a++)
    {
-      if (!hasS[a]) { continue; }
+      if (!hasS[a] || cons->rows) { continue; }
       const double *S = &Sn[16*a];
       // free rows: S^T R; dependent rows (zero column of S) keep their own
       // residual: they are essential in the solve, and their value is the
@@ -288,8 +288,9 @@ void IntegratorBase::ScatterMat(DenseMatrix &Ke,
    {
       if (!hasS[a]) { continue; }
       const double *S = &Sn[16*a];
-      // rows of node a: K(4a+d, :) = sum_c S[c][d] K(4a+c, :)
-      for (int col = 0; col < n; col++)
+      // rows of node a: K(4a+d, :) = sum_c S[c][d] K(4a+c, :) (rows = 0),
+      // or the raw free rows (rows = 1; dependent rows are essential)
+      for (int col = 0; col < n && !cons->rows; col++)
       {
          double r[4];
          for (int d = 0; d < 4; d++)

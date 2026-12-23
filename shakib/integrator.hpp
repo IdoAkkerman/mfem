@@ -42,6 +42,14 @@ public:
 
    Constraints(const ShkParams &P_) : P(P_) { }
 
+   /// Equations kept at constrained nodes. 1 (default): the raw equations
+   /// of the free slots (slot 1 = mass, 2-3 = momentum, 4 = energy), so the
+   /// reactions of the dependent rows are the physical boundary fluxes;
+   /// J_red = J(free rows) S. 0: S^T R, S^T J S (test functions in the
+   /// constrained variation space). Both agree when the free columns of S
+   /// are unit vectors (all V and primitive-set masks with u, T prescribed).
+   int rows = 1;
+
    void SetSize(int n) { idx.assign(n, -1); bc.clear(); }
    int Size() const { return (int) idx.size(); }
 

@@ -174,6 +174,7 @@ int main(int argc, char *argv[])
    double dc_scale = 1.0, tau_reg = 1e-12, cfl0 = -1.0, cfl_growth = 1.2;
 
    double check_tol = 0.0;
+   int cons_rows = 1;
    OptionsParser args(argc, argv);
    args.AddOption(&case_name, "-case", "--case", "Test case (S2-S7, H1, H1b, H2-H5).");
    args.AddOption(&vars, "-vars", "--variables", "Variable set: V, U, rho, p.");
@@ -216,6 +217,8 @@ int main(int argc, char *argv[])
                   "Outflow (attribute 2): drop viscous and heat terms ([S] Fig. 5.2.1).");
    args.AddOption(&newton_pl, "-npl", "--newton-print", "Newton print level.");
    args.AddOption(&lin_pl, "-lpl", "--linear-print", "GMRES print level.");
+   args.AddOption(&cons_rows, "-crows", "--constraint-rows",
+                  "Equations at constrained nodes: 1 raw free rows, 0 S^T R.");
    args.AddOption(&check_tol, "-check", "--check",
                   "Smoke test: exit code 1 unless the final relative residual is finite and below this (>0).");
    args.Parse();
@@ -273,6 +276,7 @@ int main(int argc, char *argv[])
    // Constraints from the boundary conditions
    Constraints cons(P);
    cons.SetSize(nd);
+   cons.rows = cons_rows;
    const int nattr = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
    for (int be = 0; be < pmesh.GetNBE(); be++)
    {
