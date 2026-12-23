@@ -24,8 +24,8 @@ if (MFEM_USE_MPI)
     EXTRA_HEADERS integrator.hpp monitor.hpp qf_cahn_hilliard.h
     LIBRARIES mfem)
 
-  set(CH_SCRIPTS run_ch1.sh run_ch2.sh run_ch3.sh run_ch45.sh run_ch8.sh
-      run_ch67.sh)
+  set(CH_SCRIPTS run_common.sh run_ch1.sh run_ch2.sh run_ch3.sh run_ch45.sh run_ch8.sh
+      run_ch67.sh ch_post.py)
   foreach(FILE_ ${CH_SCRIPTS})
     if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${FILE_})
       configure_file(${FILE_} ${FILE_} COPYONLY)

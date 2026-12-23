@@ -121,7 +121,7 @@ public:
 /** Write c at all knots (corner vertices of the elements) on rank 0:
     "i j [k] x y [z] c". Used for cutlines (Fig. 8, 9) and the topology. */
 static void WriteKnotValues(const ParGridFunction &c, int N, real_t L,
-                            const string &file)
+                            const string &file, real_t time)
 {
    ParFiniteElementSpace *fes = c.ParFESpace();
    ParMesh *pmesh = fes->GetParMesh();
@@ -165,7 +165,8 @@ static void WriteKnotValues(const ParGridFunction &c, int N, real_t L,
    for (int i = 0; i < tot; i += 2) { val[long(all[i])] = all[i + 1]; }
    ofstream out(file);
    out << setprecision(12);
-   out << "# knot values, N = " << N << ", L = " << L << "\n";
+   out << "# knot values, N = " << N << ", L = " << L << ", t = " << time
+       << "\n";
    for (long i = 0; i < nk; i++)
    {
       long r = i;
@@ -450,8 +451,15 @@ int main(int argc, char *argv[])
    int cycle = 0;
    auto save = [&](real_t t)
    {
+      if (dim == 2)   // knot values for snapshot images (cheap in 2D)
+      {
+         ostringstream f;
+         f << prefix << "_knots_" << setfill('0') << setw(4) << cycle << ".dat";
+         WriteKnotValues(c, N, L, f.str(), t);
+      }
+      cycle++;
       if (!pv) { return; }
-      pv->SetCycle(cycle++);
+      pv->SetCycle(cycle - 1);
       pv->SetTime(t);
       pv->Save();
    };
@@ -480,10 +488,22 @@ int main(int argc, char *argv[])
    bool energy_increase = false;
    real_t E_prev = st.E;
    int n_increase = 0;
+   real_t max_rel_increase = 0.0, t_max_increase = 0.0;
+   bool t_stalled = false;
    while (t < tf && step < max_steps)
    {
       real_t dt_in = dt;
+      const real_t t_old = t;
       ode->Step(X, t, dt);
+      if (t == t_old && !t_stalled && root)
+      {
+         mfem::out << "Warning: at step " << step + 1 << " the time step "
+                   << (adaptive ? aode->GetLastStepSize() : dt_in)
+                   << " is below the resolution of t = " << t
+                   << "; t no longer advances (the solution still does)."
+                   << endl;
+      }
+      if (t == t_old) { t_stalled = true; }
       step++;
       const real_t dt_taken = adaptive ? aode->GetLastStepSize() : dt_in;
       c.SetFromTrueDofs(X);
@@ -494,6 +514,8 @@ int main(int argc, char *argv[])
       {
          n_increase++;
          energy_increase = true;
+         const real_t inc = (st.E - E_prev)/fabs(E_prev);
+         if (inc > max_rel_increase) { max_rel_increase = inc; t_max_increase = t; }
       }
       E_prev = st.E;
       if (root && (step % 100 == 0 || print_level > 0))
@@ -517,7 +539,7 @@ int main(int argc, char *argv[])
       }
    }
    save(t);
-   WriteKnotValues(c, N, L, prefix + "_knots_final.dat");
+   WriteKnotValues(c, N, L, prefix + "_knots_final.dat", t);
 
    if (root)
    {
@@ -536,7 +558,13 @@ int main(int argc, char *argv[])
                 << st.M[1] << ", M10 " << st.M[4] << ", mass " << st.mass
                 << ", c in [" << st.cmin << ", " << st.cmax << "]\n"
                 << "  energy increased in " << n_increase << " steps"
-                << (energy_increase ? "" : " (monotone decay)") << endl;
+                << (energy_increase ? "" : " (monotone decay)");
+      if (energy_increase)
+      {
+         mfem::out << ", max relative increase " << max_rel_increase
+                   << " at t = " << t_max_increase;
+      }
+      mfem::out << endl;
    }
    return 0;
 }
