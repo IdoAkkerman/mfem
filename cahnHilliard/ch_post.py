@@ -3,12 +3,13 @@
 
   ch_post.py stats OUT.png LABEL1=run1_stats.dat LABEL2=run2_stats.dat ...
       M2, M3, M10, E vs t (as Figs. 2-5) and dt vs t (Fig. 16), one panel each.
-      Use 'M4,M5' etc. with --moments to choose panels.
+      Use 'M4,M5' etc. with --moments to choose panels. LABEL=file@A divides
+      the integrals (M_k, E, mass) by the domain size A (CH8 on (0,2)^2: @4).
   ch_post.py topo run_knots_final.dat [--cut n1,n2,...] [--png cut.png]
       Topology of the final state from the knot values (threshold 0.5,
       periodic connected components), interface width along cutlines through
       knots (as Figs. 8, 9) and monotonicity of the cutlines.
-  ch_post.py snaps OUT.png run_knots_0001.dat run_knots_0005.dat ...  (3D: mid-plane slices x,y,z = 1/2 per file)
+  ch_post.py snaps OUT.png run_knots_0001.dat run_knots_0005.dat ... [--ncol=n]  (3D: mid-plane slices x,y,z = 1/2 per file)
       2D snapshot panels (as Figs. 6, 10, 11, 21) from knot-value files.
   ch_post.py table run_stats.dat t1 t2 ...
       Moments and energy at given times (interpolated in log t).
@@ -47,7 +48,14 @@ def cmd_stats(args):
             title = a.split('=', 1)[1]
             continue
         lab, f = a.split('=', 1)
-        runs.append((lab, load(f)))
+        area = 1.0
+        if '@' in f:   # LABEL=file@A: divide the integrals by the area A
+            f, area = f.rsplit('@', 1)
+            area = float(area)
+        d = load(f)
+        for c in ('M2', 'M3', 'M4', 'M5', 'M10', 'E', 'mass'):
+            d[:, COLS[c]] /= area
+        runs.append((lab, d))
     fig, axs = plt.subplots(1, len(panels), figsize=(4.2*len(panels), 3.4))
     styles = ['-', ':', '--', '-.']
     for ax, p in zip(axs, panels):
@@ -269,7 +277,8 @@ def cmd_snaps(args):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     out = args[0]
-    files = args[1:]
+    files = [a for a in args[1:] if not a.startswith('--')]
+    ncol_opt = [int(a.split('=')[1]) for a in args[1:] if a.startswith('--ncol=')]
     data = []
     for f in files:
         with open(f) as fh:
@@ -282,7 +291,7 @@ def cmd_snaps(args):
         nrow, ncol = len(data), 3
     else:
         n = len(data)
-        ncol = min(n, 3)
+        ncol = ncol_opt[0] if ncol_opt else min(n, 3)
         nrow = (n + ncol - 1)//ncol
     fig, axs = plt.subplots(nrow, ncol, figsize=(3.2*ncol, 3.4*nrow), squeeze=False)
     for ax in axs.flat:
