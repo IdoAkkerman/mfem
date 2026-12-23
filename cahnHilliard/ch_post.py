@@ -146,19 +146,27 @@ def classify(c, thr=0.5):
 
 
 def shape_name(res, dim):
+    """Steady topology from the periodic components of both phases. A phase
+    that is one region without self-wrap is a disc/sphere of that phase; if
+    the phases are single regions that both wrap, the state is a strip (2D)
+    or a cylinder/slab (3D, by the number of wrapping directions of the
+    phase that wraps least)."""
     low = [k for k in res if k.startswith('low')][0]
     high = [k for k in res if k.startswith('high')][0]
     lo, hi = res[low], res[high]
-    minority = lo if sum(s for s, _ in lo) < sum(s for s, _ in hi) else hi
-    if len(minority) != 1:
-        return '%d separate minority-phase regions' % len(minority)
-    nw = sum(minority[0][1])
+    if len(lo) > 1 or len(hi) > 1:
+        return '%d + %d separate regions (low + high phase)' % (len(lo), len(hi))
+    wl, wh = sum(lo[0][1]), sum(hi[0][1])
+    if wl == 0 or wh == 0:
+        ph = 'low' if wl == 0 else 'high'
+        return ('circle (disc of the %s phase)' if dim == 2 else
+                'sphere (blob of the %s phase)') % ph
     if dim == 2:
-        return {0: 'circle (one disc, no wrap)', 1: 'strip (wraps in 1 direction)',
-                2: 'complement of a disc (wraps in 2 directions)'}[nw]
-    return {0: 'sphere (one blob, no wrap)', 1: 'cylinder (wraps in 1 direction)',
-            2: 'slab / two planes (wraps in 2 directions)',
-            3: 'wraps in 3 directions'}[nw]
+        return 'strip (both phases wrap)'
+    w = min(wl, wh)
+    return {1: 'cylinder (one phase wraps in 1 direction)',
+            2: 'slab / two planes (both phases wrap in 2 directions)',
+            3: 'interconnected (both phases wrap in 3 directions)'}[w]
 
 
 def cmd_topo(args):
