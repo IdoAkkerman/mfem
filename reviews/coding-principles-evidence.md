@@ -228,8 +228,8 @@ and curvature nodes. `GridFunction` projects, interpolates, computes 12
 
 ### LSP
 
-- `Operator` has 30 virtual defaults that abort (pattern
-  `virtual … { MFEM_ABORT(…) }` in headers), e.g. `MultTranspose`,
+- 30 virtual defaults in library headers just abort (pattern
+  `virtual … { MFEM_ABORT(…) }`; `Operator`, `DenseMatrix`-family, solvers), e.g. `MultTranspose`,
   `AbsMult`, `AbsMultTranspose` (`linalg/operator.hpp:97-107`). 36 inline
   overrides do nothing but abort (e.g. `linalg/hypre.hpp:1301`,
   `linalg/blockmatrix.hpp:108`, `linalg/operator.hpp:1240`). ≈ 100
