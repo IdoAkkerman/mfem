@@ -248,10 +248,37 @@ int main(int argc, char *argv[])
                   "Relative tolerance for the GMRES solver.");
    args.AddOption(&GMRES_MaxIter, "-li", "--linear-itermax",
                   "Maximum iteration count for the GMRES solver.");
+   int GMRES_KDim = 50;
+   args.AddOption(&GMRES_KDim, "-kd", "--krylov-dim",
+                  "Krylov dimension (restart length) of the FGMRES solver.");
    args.AddOption(&Newton_RelTol, "-nt", "--newton-tolerance",
                   "Relative tolerance for the Newton solver.");
    args.AddOption(&Newton_MaxIter, "-ni", "--newton-itermax",
                   "Maximum iteration count for the Newton solver.");
+
+   // Device, libCEED and Jacobian options (the defaults keep the original
+   // behaviour)
+   const char *device_config = "cpu";
+   bool use_ceed = false;
+   int jacobian = 0;
+   int precond = 1;
+   args.AddOption(&device_config, "-d", "--device",
+                  "Device configuration string, e.g. cpu, ceed-cpu or "
+                  "ceed-cuda (see Device::Configure()).");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed",
+                  "--no-libceed",
+                  "Evaluate the interior RBVMS integrator with libCEED (needs "
+                  "a ceed device, -jac 1 or 2 and -pc 0). The weak boundary "
+                  "condition and the redistancing stay on the CPU.");
+   args.AddOption(&jacobian, "-jac", "--jacobian",
+                  "Jacobian of the flow + level-set integrators:\n\t"
+                  "0: original (approximate tangent, force taken from the "
+                  "last residual evaluation),\n\t"
+                  "1: approximate tangent with the force evaluated,\n\t"
+                  "2: exact tangent.");
+   args.AddOption(&precond, "-pc", "--preconditioner",
+                  "Preconditioner of FGMRES: 1 block diagonal ILU "
+                  "(default), 0 none.");
 
    // Redistancing formulation parameters
    real_t Redist_Lambda = 1.0;
@@ -328,6 +355,16 @@ int main(int argc, char *argv[])
       return 1;
    }
    if (Mpi::Root()) { args.PrintOptions(cout); }
+   if (use_ceed && (jacobian == 0 || precond != 0))
+   {
+      if (Mpi::Root())
+      {
+         cout << "-ceed needs -jac 1 or -jac 2, and -pc 0\n";
+      }
+      return 1;
+   }
+   Device device(device_config);
+   if (Mpi::Root() && strcmp(device_config, "cpu") != 0) { device.Print(); }
 
    // Read the mesh from the given mesh file.
    Mesh mesh(mesh_file);//, 1, 1);
@@ -536,6 +573,7 @@ int main(int argc, char *argv[])
       x_u.GetTrueDofs(xp.GetBlock(0));
       x_p.GetTrueDofs(xp.GetBlock(1));
       x_phi.GetTrueDofs(xp.GetBlock(2));
+      xp.SyncFromBlocks();
 
       if (nstate == 1 && rdc.GetField("du") &&
           rdc.GetField("dp") && rdc.GetField("dphi"))
@@ -547,6 +585,7 @@ int main(int argc, char *argv[])
          dx_u[0]->GetTrueDofs(dxp.GetBlock(0));
          dx_p[0]->GetTrueDofs(dxp.GetBlock(1));
          dx_phi[2]->GetTrueDofs(dxp.GetBlock(2));
+         dxp.SyncFromBlocks();
 
          ode_solver_ws->GetState().Append(dxp);
       }
@@ -568,6 +607,7 @@ int main(int argc, char *argv[])
       x_u.GetTrueDofs(xp.GetBlock(0));
       x_p.GetTrueDofs(xp.GetBlock(1));
       x_phi.GetTrueDofs(xp.GetBlock(2));
+      xp.SyncFromBlocks();
 
       // Visualize initial condition
       vdc.SetCycle(0);
@@ -624,9 +664,10 @@ int main(int argc, char *argv[])
    gmres.iterative_mode = false;
    gmres.SetRelTol(GMRES_RelTol);
    gmres.SetMaxIter(GMRES_MaxIter);
+   gmres.SetKDim(GMRES_KDim);
    gmres.SetPrintLevel(-1);
    gmres.SetMonitor(j_monitor);
-   gmres.SetPreconditioner(jac_prec);
+   if (precond) { gmres.SetPreconditioner(jac_prec); }
 
    // Set up the Newton solver
    NewtonSystemSolver newton_solver(MPI_COMM_WORLD,bOffsets);
@@ -685,6 +726,13 @@ int main(int argc, char *argv[])
    RBVMS::WeakBCIntegrator *normal_int = new RBVMS::WeakBCIntegrator(sol_u, sol_phi);
    normal_int->SetWBCParams(0.0, 10000.0);
 
+   if (jacobian >= 1) { interior_int->SetLegacyForce(false); }
+   if (jacobian == 2)
+   {
+      interior_int->SetJacobianType(1);
+      normal_int->SetJacobianType(1);
+   }
+
    form.AddTimeDepDomainIntegrator(interior_int);
    // form.AddTimeDepBdrFaceIntegrator(outflow_int, outflow_marker);
    // form.AddTimeDepBdrFaceIntegrator(weak_int, weak_marker);
@@ -703,6 +751,7 @@ int main(int argc, char *argv[])
 
    form.SetEssentialBC(marker,rhs);
    //}
+   if (use_ceed) { form.UseCeed(); }
 
    BlockEvolution evo(form, newton_solver);
    ode_solver->Init(evo);
@@ -758,6 +807,8 @@ int main(int argc, char *argv[])
       /// evo2.SetTime(t);
       ode_solver->Step(xp, t, dt);
       //form2.maxGradCalls = 6;
+      xp.SyncToBlocks();
+      xp0.SyncToBlocks();
 
       x_ref.Distribute(xp.GetBlock(2));
       const real_t vol_flow = dist_solver.ComputeVolume(x_ref);
@@ -772,6 +823,7 @@ int main(int argc, char *argv[])
       }
       const real_t vol_corr = dist_solver.ComputeVolume(x_phi);
       x_phi.GetTrueDofs(xp.GetBlock(2));
+      xp.SyncFromBlocks();
 
       // Divergence of the velocity
       x_u.Distribute(xp.GetBlock(0));
@@ -849,6 +901,7 @@ int main(int argc, char *argv[])
          if (nstate == 1)
          {
             ode_solver_ws->GetState().Get(0,dxp);
+            dxp.SyncToBlocks();
             dx_u[0]->Distribute(dxp.GetBlock(0));
             dx_p[0]->Distribute(dxp.GetBlock(1));
             dx_phi[0]->Distribute(dxp.GetBlock(2));
