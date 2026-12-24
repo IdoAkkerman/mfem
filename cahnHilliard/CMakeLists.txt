@@ -26,7 +26,7 @@ if (MFEM_USE_MPI)
     LIBRARIES mfem)
 
   set(CH_SCRIPTS run_common.sh run_ch1.sh run_ch2.sh run_ch3.sh run_ch45.sh run_ch8.sh
-      run_ch67.sh ch_post.py)
+      run_ch67.sh ch_post.py ceed_cmp.sh ceed_cmp.py)
   foreach(FILE_ ${CH_SCRIPTS})
     if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${FILE_})
       configure_file(${FILE_} ${FILE_} COPYONLY)
