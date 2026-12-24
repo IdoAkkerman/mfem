@@ -134,7 +134,8 @@ struct TimeDepOperator::Group
    int Q = 0;
    // Per field and for the residual (0) and Jacobian (1) stacked vectors:
    // value/grad basis, Hessian bases, restriction. R: output restriction.
-   std::vector<CeedBasis> B[2], HA[2], HB[2], BO;
+   // BOA, BOB: output Hessian bases (fields tested with Hessians).
+   std::vector<CeedBasis> B[2], HA[2], HB[2], BO, BOA, BOB;
    std::vector<CeedElemRestriction> RZ[2], R;
    CeedElemRestriction geo_r = nullptr, qc_r = nullptr;
    CeedVector geo = nullptr, qc = nullptr;
@@ -152,7 +153,10 @@ struct TimeDepOperator::Group
          for (CeedElemRestriction &r : RZ[j]) { if (r) { CeedElemRestrictionDestroy(&r); } }
          if (op[j]) { CeedOperatorDestroy(&op[j]); }
       }
-      for (CeedBasis &b : BO) { if (b) { CeedBasisDestroy(&b); } }
+      for (auto v : {&BO, &BOA, &BOB})
+      {
+         for (CeedBasis &b : *v) { if (b) { CeedBasisDestroy(&b); } }
+      }
       for (CeedElemRestriction &r : R) { if (r) { CeedElemRestrictionDestroy(&r); } }
       if (geo_r) { CeedElemRestrictionDestroy(&geo_r); }
       if (qc_r) { CeedElemRestrictionDestroy(&qc_r); }
@@ -220,18 +224,27 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
                (int) info.test_value.size() == nf &&
                (int) info.test_grad.size() == nf,
                "TimeDepIntegratorInfo: wrong number of fields");
+   MFEM_VERIFY(info.test_hess.empty() || (int) info.test_hess.size() == nf,
+               "TimeDepIntegratorInfo: wrong number of fields in test_hess");
    MFEM_VERIFY(info.ctx_size >= sizeof(CeedTDHeader),
                "the context must start with a CeedTDHeader");
    MFEM_VERIFY(info.rule, "TimeDepIntegratorInfo: no integration rule");
 
-   // Which fields need Hessians, which are rational
-   std::vector<bool> fhess(nf), frat(nf);
+   // Which fields need Hessians (input: fhess, test: thess, either: tabh),
+   // which are rational
+   std::vector<bool> fhess(nf), thess(nf), tabh(nf), frat(nf);
    for (int s = 0; s < nf; s++)
    {
       fhess[s] = info.state[s].hess || info.rate[s].hess || info.dir[s].hess;
-      hess_geo = hess_geo || fhess[s];
+      thess[s] = !info.test_hess.empty() && info.test_hess[s];
+      tabh[s] = fhess[s] || thess[s];
+      hess_geo = hess_geo || tabh[s];
       frat[s] = (fes[s]->GetNURBSext() != nullptr);
       if (frat[s]) { rational = true; rational_mask |= (1 << s); }
+      // The Hessian test of a rational field needs the Hessian of W, which
+      // comes with the Hessian inputs of the field
+      MFEM_VERIFY(!(frat[s] && thess[s]) || fhess[s], "a rational field "
+                  "tested with Hessians must also read a Hessian");
       MFEM_VERIFY(fes[s]->GetVDim() <= CEEDTD_MAX_COMP,
                   "too many vector components");
    }
@@ -277,7 +290,7 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
                wts(offsets[s] + i) = nfe->Weights()(p);
             }
          }
-         Tabulate(*f, ir, fhess[s], Bt, Gt, Ht);
+         Tabulate(*f, ir, tabh[s], Bt, Gt, Ht);
          AppendKey(key, Bt); AppendKey(key, Gt); AppendKey(key, Ht);
       }
       auto it = keys.find(key);
@@ -382,10 +395,16 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
       for (int s = 0; s < nf; s++)
       {
          const int vdim = fes[s]->GetVDim();
-         const bool tg = info.test_grad[s];
+         const bool th = thess[s];
+         const bool tg = info.test_grad[s] || th;
          const bool tv = info.test_value[s] || (frat[s] && tg);
          if (tv) { PCeedChk(CeedQFunctionAddOutput(qf, ("v" + Num(s)).c_str(), vdim, CEED_EVAL_INTERP)); }
          if (tg) { PCeedChk(CeedQFunctionAddOutput(qf, ("gv" + Num(s)).c_str(), vdim*dim, CEED_EVAL_GRAD)); }
+         if (th)
+         {
+            PCeedChk(CeedQFunctionAddOutput(qf, ("hav" + Num(s)).c_str(), vdim*dim, CEED_EVAL_GRAD));
+            PCeedChk(CeedQFunctionAddOutput(qf, ("hbv" + Num(s)).c_str(), vdim*dim, CEED_EVAL_GRAD));
+         }
       }
       PCeedChk(CeedQFunctionSetContext(qf, ctx));
    }
@@ -408,14 +427,15 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          g.HB[j].assign(nf, nullptr); g.RZ[j].assign(nf, nullptr);
       }
       g.BO.assign(nf, nullptr); g.R.assign(nf, nullptr);
+      g.BOA.assign(nf, nullptr); g.BOB.assign(nf, nullptr);
       const int e0 = g.elems[0];
       for (int s = 0; s < nf; s++)
       {
          const FiniteElement &f = *fes[s]->GetFE(e0);
          const int P = f.GetDof(), vdim = fes[s]->GetVDim();
-         Tabulate(f, ir, fhess[s], Bt, Gt, Ht);
+         Tabulate(f, ir, tabh[s], Bt, Gt, Ht);
          std::vector<double> HAg(dim*Q*P, 0.0), HBg(dim*Q*P, 0.0), zero(Q*P, 0.0);
-         if (fhess[s])
+         if (tabh[s])
          {
             for (int h = 0; h < nh; h++)
             {
@@ -434,6 +454,11 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
             }
          }
          g.BO[s] = CreateBasis(topo, vdim, P, Q, dim, Bt.data(), Gt.data(), ir);
+         if (thess[s])
+         {
+            g.BOA[s] = CreateBasis(topo, vdim, P, Q, dim, zero.data(), HAg.data(), ir);
+            g.BOB[s] = CreateBasis(topo, vdim, P, Q, dim, zero.data(), HBg.data(), ir);
+         }
          // Restrictions: output (block L-vector) and stacked vectors
          const int nd = fes[s]->GetNDofs();
          const bool bynodes = fes[s]->GetOrdering() == Ordering::byNODES;
@@ -574,7 +599,8 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          }
          for (int s = 0; s < nf; s++)
          {
-            const bool tg = info.test_grad[s];
+            const bool th = thess[s];
+            const bool tg = info.test_grad[s] || th;
             const bool tv = info.test_value[s] || (frat[s] && tg);
             if (tv)
             {
@@ -585,6 +611,13 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
             {
                PCeedChk(CeedOperatorSetField(op, ("gv" + Num(s)).c_str(), g.R[s],
                                              g.BO[s], CEED_VECTOR_ACTIVE));
+            }
+            if (th)
+            {
+               PCeedChk(CeedOperatorSetField(op, ("hav" + Num(s)).c_str(), g.R[s],
+                                             g.BOA[s], CEED_VECTOR_ACTIVE));
+               PCeedChk(CeedOperatorSetField(op, ("hbv" + Num(s)).c_str(), g.R[s],
+                                             g.BOB[s], CEED_VECTOR_ACTIVE));
             }
          }
       }

@@ -17,6 +17,9 @@
 #include <cstring>
 #include "unit_tests.hpp"
 #include "timedep_test_integrator.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_timedep_hess_test.h"
+#endif
 
 using namespace mfem;
 using namespace timedep_test;
@@ -198,6 +201,191 @@ void Curve(Mesh &mesh)
    }
 }
 
+#ifdef MFEM_USE_CEED
+/** Scalar integrator tested with the Hessian of the test functions
+    (TimeDepIntegratorInfo::test_hess), see qf_timedep_hess_test.h. The CPU
+    path tests with CalcPhysShape, CalcPhysDShape and CalcPhysHessian. */
+class TDHessIntegrator : public TimeDepNonlinearFormIntegrator
+{
+   TDHessContext ctx;
+   Vector sh;
+   DenseMatrix dsh, hsh;
+
+   static const IntegrationRule &Rule(const FiniteElement &fe)
+   {
+      return IntRules.Get(fe.GetGeomType(), 2*fe.GetOrder() + 1);
+   }
+
+   void Shapes(const FiniteElement &el, ElementTransformation &T)
+   {
+      const int dim = T.GetSpaceDim(), nd = el.GetDof();
+      sh.SetSize(nd); dsh.SetSize(nd, dim); hsh.SetSize(nd, (dim*(dim+1))/2);
+      el.CalcPhysShape(T, sh);
+      el.CalcPhysDShape(T, dsh);
+      el.CalcPhysHessian(T, hsh);
+   }
+
+   // Point quantities of the dof vectors x (value, gradient, Hessian) and k
+   void Eval(int dim, const Vector &x, const Vector &k, TDHessPoint &s)
+   {
+      const int nh = (dim*(dim+1))/2;
+      s.u = sh*x;
+      s.k = sh*k;
+      for (int j = 0; j < dim; j++)
+      {
+         s.g[j] = 0.0;
+         for (int a = 0; a < sh.Size(); a++) { s.g[j] += dsh(a,j)*x(a); }
+      }
+      for (int h = 0; h < nh; h++)
+      {
+         s.h[h] = 0.0;
+         for (int a = 0; a < sh.Size(); a++) { s.h[h] += hsh(a,h)*x(a); }
+      }
+   }
+
+   real_t Test(int dim, int a, const TDHessResidual &r)
+   {
+      real_t v = sh(a)*r.rv;
+      for (int j = 0; j < dim; j++) { v += dsh(a,j)*r.rg[j]; }
+      for (int h = 0; h < (dim*(dim+1))/2; h++) { v += hsh(a,h)*r.rh[h]; }
+      return v;
+   }
+
+public:
+   TDHessIntegrator()
+   {
+      std::memset(&ctx, 0, sizeof(ctx));
+      ctx.a = 0.7; ctx.b = 0.4; ctx.c = 0.3; ctx.e = 0.2;
+   }
+
+   void AssembleElementVector(const FiniteElement &el,
+                              ElementTransformation &T, const Vector &x,
+                              const Vector &k, Vector &y) override
+   {
+      const int dim = T.GetSpaceDim(), nd = el.GetDof();
+      y.SetSize(nd); y = 0.0;
+      const IntegrationRule &ir = Rule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         T.SetIntPoint(&ip);
+         Shapes(el, T);
+         TDHessPoint s;
+         Eval(dim, x, k, s);
+         TDHessResidual r;
+         tdhess_residual(&ctx, dim, &s, &r);
+         const real_t w = ip.weight*T.Weight();
+         for (int a = 0; a < nd; a++) { y(a) += w*Test(dim, a, r); }
+      }
+   }
+
+   void AssembleElementGrad(const FiniteElement &el,
+                            ElementTransformation &T, const Vector &x,
+                            const Vector &k, DenseMatrix &elmat) override
+   {
+      const int dim = T.GetSpaceDim(), nd = el.GetDof();
+      const int nh = (dim*(dim+1))/2;
+      elmat.SetSize(nd); elmat = 0.0;
+      ctx.hdr.dt = dt;
+      const IntegrationRule &ir = Rule(el);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         T.SetIntPoint(&ip);
+         Shapes(el, T);
+         TDHessPoint s;
+         Eval(dim, x, k, s);
+         const real_t w = ip.weight*T.Weight();
+         for (int b = 0; b < nd; b++)
+         {
+            TDHessPoint d;
+            d.u = sh(b); d.k = 0.0;
+            for (int j = 0; j < dim; j++) { d.g[j] = dsh(b,j); }
+            for (int h = 0; h < nh; h++) { d.h[h] = hsh(b,h); }
+            TDHessResidual r;
+            tdhess_jvp(&ctx, dim, &s, &d, &r);
+            for (int a = 0; a < nd; a++) { elmat(a,b) += w*Test(dim, a, r); }
+         }
+      }
+   }
+
+   bool GetCeedInfo(const FiniteElementSpace &,
+                    ceed::TimeDepIntegratorInfo &info) override
+   {
+      info.residual_loc = tdhess_res_qf_loc;
+      info.jacobian_loc = tdhess_jac_qf_loc;
+      info.residual_qf = tdhess_res_qf;
+      info.jacobian_qf = tdhess_jac_qf;
+      info.state.resize(1); info.rate.resize(1); info.dir.resize(1);
+      info.state[0].value = info.state[0].grad = info.state[0].hess = true;
+      info.rate[0].value = true;
+      info.dir[0] = info.state[0];
+      info.test_value.assign(1, true);
+      info.test_grad.assign(1, false);   // implied by test_hess
+      info.test_hess.assign(1, true);
+      info.ctx = &ctx;
+      info.ctx_size = sizeof(ctx);
+      info.rule = [](const Array<const FiniteElement *> &fe,
+                     ElementTransformation &)
+                  -> const IntegrationRule & { return Rule(*fe[0]); };
+      return true;
+   }
+};
+
+// CPU vs libCEED for TDHessIntegrator (Hessian test functions).
+void CompareHessForms(Mesh &mesh, int order, bool ess)
+{
+   const int dim = mesh.Dimension();
+   if (SkipOnGen(dim, order)) { return; }
+   FiniteElementCollection *fec;
+   if (mesh.IsNURBS()) { fec = new NURBSFECollection(order); }
+   else { fec = new H1_FECollection(order, dim); }
+   FiniteElementSpace fes(&mesh, fec);
+   const int n = fes.GetTrueVSize();
+
+   TimeDepNonlinearForm cpu(&fes), gpu(&fes);
+   cpu.AddTimeDepDomainIntegrator(new TDHessIntegrator);
+   gpu.AddTimeDepDomainIntegrator(new TDHessIntegrator);
+   gpu.UseCeed();
+   if (ess)
+   {
+      Array<int> marker(mesh.bdr_attributes.Max());
+      marker = 0; marker[0] = 1;
+      Array<int> ess_tdofs;
+      fes.GetEssentialTrueDofs(marker, ess_tdofs);
+      cpu.SetEssentialTrueDofs(ess_tdofs);
+      gpu.SetEssentialTrueDofs(ess_tdofs);
+   }
+
+   const real_t t = 0.3, dt = 0.1;
+   Vector x0(n), k(n), d(n);
+   x0.Randomize(1); k.Randomize(2); d.Randomize(3);
+   x0 -= 0.5; k -= 0.5; d -= 0.5;
+   for (TimeDepNonlinearForm *f : {&cpu, &gpu})
+   {
+      f->SetTimeAndStep(t, dt);
+      f->SetInitialSolution(x0);
+   }
+   Vector y_cpu(n), y_gpu(n);
+   cpu.Mult(k, y_cpu);
+   gpu.Mult(k, y_gpu);
+   const real_t res_err = RelDiff(y_cpu, y_gpu);
+   Operator &J_cpu = cpu.GetGradient(k);
+   Operator &J_gpu = gpu.GetGradient(k);
+   J_cpu.Mult(d, y_cpu);
+   J_gpu.Mult(d, y_gpu);
+   const real_t jac_err = RelDiff(y_cpu, y_gpu);
+   REQUIRE(gpu.GetCeedOperator(0) != nullptr);
+   mfem::out << "  Hessian test: NE = " << mesh.GetNE() << ", order = "
+             << order << ", groups = " << gpu.GetCeedOperator(0)->GetNumGroups()
+             << ", residual diff = " << res_err
+             << ", Jacobian diff = " << jac_err << '\n';
+   REQUIRE(res_err < 1e-11);
+   REQUIRE(jac_err < 1e-11);
+   delete fec;
+}
+#endif
+
 } // anonymous namespace
 
 TEST_CASE("CEED time-dependent block form, H1", "[CEED][CeedTimeDep]")
@@ -308,3 +496,54 @@ TEST_CASE("CEED time-dependent form, single field", "[CEED][CeedTimeDep]")
       CompareScalarForms(mesh, 2, hess, true, mixed);
    }
 }
+
+#ifdef MFEM_USE_CEED
+TEST_CASE("CEED time-dependent form, Hessian test functions",
+          "[CEED][CeedTimeDep]")
+{
+   SECTION("quads")
+   {
+      const int order = GENERATE(2, 3);
+      Mesh mesh = Mesh::MakeCartesian2D(3, 2, Element::QUADRILATERAL, true,
+                                        1.0, 0.8);
+      CompareHessForms(mesh, order, false);
+   }
+   SECTION("curved quads, essential bc")
+   {
+      const int order = GENERATE(2, 3);
+      Mesh mesh = Mesh::MakeCartesian2D(3, 3, Element::QUADRILATERAL, true);
+      Curve(mesh);
+      CompareHessForms(mesh, order, true);
+   }
+   SECTION("triangles")
+   {
+      Mesh mesh = Mesh::MakeCartesian2D(2, 2, Element::TRIANGLE, true);
+      CompareHessForms(mesh, 2, false);
+   }
+   SECTION("curved hexes")
+   {
+      Mesh mesh = Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON);
+      Curve(mesh);
+      CompareHessForms(mesh, 2, true);
+   }
+   SECTION("square-nurbs")
+   {
+      Mesh mesh("../../data/square-nurbs.mesh", 1, 1);
+      mesh.DegreeElevate(1);
+      mesh.UniformRefinement();
+      CompareHessForms(mesh, 2, false);
+   }
+   SECTION("disc-nurbs (rational, curved)")
+   {
+      Mesh mesh("../../data/disc-nurbs.mesh", 1, 1);
+      mesh.UniformRefinement();
+      CompareHessForms(mesh, 2, true);
+   }
+   SECTION("cube-nurbs (3D)")
+   {
+      Mesh mesh("../../data/cube-nurbs.mesh", 1, 1);
+      mesh.DegreeElevate(1);
+      CompareHessForms(mesh, 2, false);
+   }
+}
+#endif

@@ -32,7 +32,8 @@
       (EVAL_GRAD, layout [direction][component][point]) and, if the field uses
       Hessians, the two Hessian parts hessA and hessB (see below).
     Outputs: for every field, the test value and/or test gradient (see
-    ceedtd_take_test()).
+    ceedtd_take_test()); for a field tested with Hessians also the two
+    Hessian parts (see ceedtd_take_test_hess() and ceedtd_write_test_hess()).
 
     The reference Hessian is delivered through two "Hessian bases" in
     EVAL_GRAD mode: hessA holds the symmetric components 0..dim-1, hessB the
@@ -316,6 +317,102 @@ CEED_QFUNCTION_HELPER void ceedtd_write_test(int dim, int nc, int Q, int q,
       if (og)
       {
          for (int r = 0; r < dim; r++) { og[(r*nc + c)*Q + q] = G->wdetJ*gr[r]; }
+      }
+   }
+}
+
+/** Take the next test outputs of a field that may be tested with Hessians
+    (TimeDepIntegratorInfo::test_hess): value (if @a value, or if the field is
+    @a rational and has a gradient output), gradient (if @a grad or @a hess),
+    and the Hessian parts A and B (if @a hess). Without @a hess this is
+    ceedtd_take_test(). */
+CEED_QFUNCTION_HELPER void ceedtd_take_test_hess(double *const *out, int *o,
+                                                 int value, int grad,
+                                                 int hess, int rational,
+                                                 double **ov, double **og,
+                                                 double **oha, double **ohb)
+{
+   const int g = grad || hess;
+   *ov = (value || (rational && g)) ? out[(*o)++] : 0;
+   *og = g ? out[(*o)++] : 0;
+   *oha = hess ? out[(*o)++] : 0;
+   *ohb = hess ? out[(*o)++] : 0;
+}
+
+/** Write the test coefficients of a field at point q, including a Hessian
+    test: @a rv multiplies the test function, @a rg its physical gradient and
+    @a rh its physical Hessian, in the symmetric ordering of
+    FiniteElement::CalcPhysHessian (e.g. a Laplacian test has rh = r on the
+    diagonal components and 0 elsewhere); any of them may be null. This is
+    the transpose of ceedtd_eval(): the map from reference to physical
+    Hessians (including the geometry term T_H) and, for a @a rational field,
+    the quotient rule. The weight w*det(J) is applied here. The outputs come
+    from ceedtd_take_test_hess() (@a og must exist if @a rh is given, and
+    @a ov for a rational field). */
+CEED_QFUNCTION_HELPER void ceedtd_write_test_hess(
+   int dim, int nc, int Q, int q, const CeedTDGeo *G, const CeedTDField *f,
+   int rational, const double *rv, const double rg[][CEEDTD_MAX_DIM],
+   const double rh[][CEEDTD_MAX_NH], double *ov, double *og, double *oha,
+   double *ohb)
+{
+   const int nh = (dim*(dim+1))/2;
+   CeedTDValues w;
+   if (rational) { ceedtd_read(dim, f, f->nct - 1, 1, Q, q, &w); }
+   for (int c = 0; c < nc; c++)
+   {
+      // Coefficients of the reference Hessian (a) and of the physical
+      // gradient (gp) of the (rational) test function
+      double a[CEEDTD_MAX_NH], gp[CEEDTD_MAX_DIM];
+      for (int r = 0; r < nh; r++)
+      {
+         a[r] = 0.0;
+         if (rh) { for (int s = 0; s < nh; s++) { a[r] += G->L[r][s]*rh[c][s]; } }
+      }
+      for (int d = 0; d < dim; d++)
+      {
+         gp[d] = rg ? rg[c][d] : 0.0;
+         for (int r = 0; r < nh; r++) { gp[d] -= a[r]*G->TH[d][r]; }
+      }
+      // Coefficient of the reference gradient
+      double gr[CEEDTD_MAX_DIM];
+      for (int r = 0; r < dim; r++)
+      {
+         gr[r] = 0.0;
+         for (int d = 0; d < dim; d++) { gr[r] += G->invJ[r][d]*gp[d]; }
+      }
+      double v = rv ? rv[c] : 0.0;
+      if (rational)
+      {
+         // Transpose of the quotient rule of ceedtd_rational()
+         const double iw = 1.0/w.v[0];
+         for (int h = 0; h < nh; h++)
+         {
+            int i, j;
+            ceedtd_hpair(dim, h, &i, &j);
+            gr[i] -= a[h]*w.g[0][j]*iw;
+            gr[j] -= a[h]*w.g[0][i]*iw;
+            v -= a[h]*w.h[0][h]*iw;
+            a[h] *= iw;
+         }
+         for (int r = 0; r < dim; r++)
+         {
+            v -= gr[r]*w.g[0][r]*iw;
+            gr[r] *= iw;
+         }
+         v *= iw;
+      }
+      if (ov) { ov[c*Q + q] = G->wdetJ*v; }
+      if (og)
+      {
+         for (int r = 0; r < dim; r++) { og[(r*nc + c)*Q + q] = G->wdetJ*gr[r]; }
+      }
+      if (oha && ohb)
+      {
+         for (int r = 0; r < dim; r++)
+         {
+            oha[(r*nc + c)*Q + q] = G->wdetJ*a[r];
+            ohb[(r*nc + c)*Q + q] = (dim + r < nh) ? G->wdetJ*a[dim + r] : 0.0;
+         }
       }
    }
 }

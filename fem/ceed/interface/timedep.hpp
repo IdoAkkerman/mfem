@@ -67,6 +67,10 @@ struct TimeDepIntegratorInfo
    std::vector<TimeDepFieldUse> dir;
    /// Per field: test with the value and/or the gradient of the test functions.
    std::vector<bool> test_value, test_grad;
+   /** Per field (optional, empty = none): also test with the physical
+       Hessian of the test functions (e.g. a Laplacian test). Such a field
+       always has a gradient test output, see ceedtd_take_test_hess(). */
+   std::vector<bool> test_hess;
 
    /** Context data, a plain struct that starts with a CeedTDHeader (see
        timedep_qf.h), whose members are set by the library. */
