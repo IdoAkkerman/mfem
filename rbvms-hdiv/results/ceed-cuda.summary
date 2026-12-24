@@ -1,0 +1,32 @@
+sq-o1 np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.4e-16 jac 3.0e-16
+sq-o2 np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 1.9e-16 jac 2.0e-16
+sq-o2-nohess np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 1.8e-16 jac 1.8e-16
+dist-o2-form1 np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.7e-16 jac 2.1e-16
+pipe-o2 np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 28/28 same its, 11 compared, max rel diff 0.0e+00; -cc max res 4.4e-15 jac 1.7e-16
+mms-o3 np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 26/26 same its, 8 compared, max rel diff 0.0e+00; -cc max res 1.2e-15 jac 1.6e-16
+cube-o1-nohess np1 ceed-cuda:/gpu/cuda/ref: run ok, norms 20/20 same its, 7 compared, max rel diff 0.0e+00; -cc max res 3.1e-16 jac 2.2e-16
+sq-o1 np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.4e-16 jac 3.0e-16
+sq-o2 np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 1.9e-16 jac 2.0e-16
+sq-o2-nohess np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 1.8e-16 jac 1.8e-16
+dist-o2-form1 np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.7e-16 jac 2.1e-16
+pipe-o2 np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 28/28 same its, 11 compared, max rel diff 0.0e+00; -cc max res 4.4e-15 jac 1.7e-16
+mms-o3 np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 26/26 same its, 8 compared, max rel diff 0.0e+00; -cc max res 1.2e-15 jac 1.6e-16
+cube-o1-nohess np1 ceed-cuda:/gpu/cuda/shared: run ok, norms 20/20 same its, 7 compared, max rel diff 0.0e+00; -cc max res 3.1e-16 jac 2.2e-16
+sq-o1 np1 ceed-cuda:/gpu/cuda/gen: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.5e-16 jac 3.1e-16
+sq-o2 np1 ceed-cuda:/gpu/cuda/gen: run fail, norms 26/0 DIFFERENT its, 0 compared, max rel diff 0.0e+00; -cc max res 0.0e+00 jac 0.0e+00
+sq-o2-nohess np1 ceed-cuda:/gpu/cuda/gen: run fail, norms 26/0 DIFFERENT its, 0 compared, max rel diff 0.0e+00; -cc max res 0.0e+00 jac 0.0e+00
+dist-o2-form1 np1 ceed-cuda:/gpu/cuda/gen: run fail, norms 24/0 DIFFERENT its, 0 compared, max rel diff 0.0e+00; -cc max res 0.0e+00 jac 0.0e+00
+pipe-o2 np1 ceed-cuda:/gpu/cuda/gen: run fail, norms 28/0 DIFFERENT its, 0 compared, max rel diff 0.0e+00; -cc max res 0.0e+00 jac 0.0e+00
+mms-o3 np1 ceed-cuda:/gpu/cuda/gen: run ok, norms 26/26 same its, 8 compared, max rel diff 0.0e+00; -cc max res 1.2e-15 jac 1.6e-16
+cube-o1-nohess np1 ceed-cuda:/gpu/cuda/gen: run ok, norms 20/20 same its, 7 compared, max rel diff 0.0e+00; -cc max res 3.1e-16 jac 2.2e-16
+# /gpu/cuda/gen (libCEED 1.1.2, Quadro P2200): the gen kernels keep the basis
+# matrices of every field in static shared memory.
+#  - sq-o1 runs natively on gen.
+#  - 2D pressure order 2 (H(div) velocity degree 3x2): the kernel compiles
+#    but needs more than 48 KB static shared memory, and the launch fails
+#    with CUDA_ERROR_INVALID_VALUE. libCEED only falls back on
+#    LAUNCH_OUT_OF_RESOURCES, so the run aborts (rc 134).
+#  - mms-o3 and cube-o1-nohess: ptxas rejects the kernels ("uses too much
+#    shared data", 0x37200 bytes > 0x18000 for 2D o3). libCEED falls back to
+#    /gpu/cuda/ref (CEED_DEBUG=1: "Creating fallback CeedOperator"), so these
+#    lines test ref, not gen.

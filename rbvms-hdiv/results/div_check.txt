@@ -1,0 +1,6 @@
+# ||div u_h||_L2 per step (5 steps of dt 0.1) and max |div u_h| at the quadrature points (last step)
+# lid-driven cavity, 16x16 elements, np 4; default: -nt 1e-3 -nat 1e-10 -lt 1e-6; tight: -nt 1e-12 -nat 1e-14 -lt 1e-12
+o1 default: 4.259587e-14 3.607077e-11 3.817345e-12 1.848886e-12 6.816555e-13 |  max |div u| (qp) = 4.121328e-12
+o1 tight: 8.086588e-14 9.270457e-14 7.835787e-14 9.207415e-14 7.731523e-14 |  max |div u| (qp) = 9.180313e-13
+o2 default: 6.616860e-12 2.469986e-11 2.871430e-12 1.458741e-12 6.169897e-13 |  max |div u| (qp) = 5.766054e-12
+o2 tight: 1.085185e-13 1.249827e-13 8.240210e-14 1.187343e-13 9.895748e-14 |  max |div u| (qp) = 9.312551e-13

@@ -1,0 +1,11 @@
+pipe o2 r1:  Final: NE = 4 ||u - u_ex||_L2 = 1.886256e+01 |u - u_ex|_H1 = 1.450505e+02 ||p - p_ex||_L2 = 4.725647e+01  Final: ||div u||_L2 = 3.347928e-12
+pipe o2 r2:  Final: NE = 16 ||u - u_ex||_L2 = 1.605390e-01 |u - u_ex|_H1 = 1.096577e+00 ||p - p_ex||_L2 = 3.472206e-01  Final: ||div u||_L2 = 4.566510e-14
+pipe o2 r3:  Final: NE = 64 ||u - u_ex||_L2 = 2.939814e-02 |u - u_ex|_H1 = 3.384678e-01 ||p - p_ex||_L2 = 4.354665e-02  Final: ||div u||_L2 = 3.786663e-14
+pipe o2 r4:  Final: NE = 256 ||u - u_ex||_L2 = 1.884630e-03 |u - u_ex|_H1 = 6.341535e-02 ||p - p_ex||_L2 = 1.684790e-03  Final: ||div u||_L2 = 9.661226e-15
+pipe o2 r5:  Final: NE = 1024 ||u - u_ex||_L2 = 2.049286e-04 |u - u_ex|_H1 = 1.478546e-02 ||p - p_ex||_L2 = 2.891810e-04  Final: ||div u||_L2 = 5.248470e-15
+pipe o2 r6:  Final: NE = 4096 ||u - u_ex||_L2 = 2.431650e-05 |u - u_ex|_H1 = 3.630290e-03 ||p - p_ex||_L2 = 3.188981e-05  Final: ||div u||_L2 = 7.695072e-15
+pipe o3 r1:  Final: NE = 4 ||u - u_ex||_L2 = 1.172848e+01 |u - u_ex|_H1 = 1.193396e+02 ||p - p_ex||_L2 = 4.104334e+01  Final: ||div u||_L2 = 1.184409e-11
+pipe o3 r2:  Final: NE = 16 ||u - u_ex||_L2 = 1.620702e+00 |u - u_ex|_H1 = 3.628616e+01 ||p - p_ex||_L2 = 1.386568e+00  Final: ||div u||_L2 = 4.416645e-14
+pipe o3 r3:  Final: NE = 64 ||u - u_ex||_L2 = 1.747453e-02 |u - u_ex|_H1 = 3.317312e-01 ||p - p_ex||_L2 = 3.652502e-02  Final: ||div u||_L2 = 2.963484e-14
+pipe o3 r4:  Final: NE = 256 ||u - u_ex||_L2 = 3.343379e-04 |u - u_ex|_H1 = 1.043077e-02 ||p - p_ex||_L2 = 4.558117e-04  Final: ||div u||_L2 = 1.342177e-14
+pipe o3 r5:  Final: NE = 1024 ||u - u_ex||_L2 = 1.579061e-05 |u - u_ex|_H1 = 1.066157e-03 ||p - p_ex||_L2 = 3.095568e-05  Final: ||div u||_L2 = 8.914783e-15

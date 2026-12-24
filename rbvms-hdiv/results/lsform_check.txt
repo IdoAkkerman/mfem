@@ -1,0 +1,6 @@
+# rbvms-ls-hdiv (single fluid) vs rbvms-hdiv -form 1 -no-hess -cd 6 -cb 12, LDC Re 100, 16x16, pressure order 1, BE dt 0.05, t = 2, serial
+# rbvms-ls-hdiv -m square-nurbs.mesh -r 4 -o 1 -l ldc.so --weak-bdr 1 -rho0 1 -rho1 1 -mu0 0.01 -mu1 0.01 -s 21 -nat 1e-10 -dt 0.05 -tf 2 -dtv 2
+# rbvms-hdiv -m square-nurbs.mesh -r 4 -o 1 -p 1 -wbc 1 -form 1 -no-hess -cd 6 -cb 12 -dt 0.05 -tf 2 -dtv 2
+rbvms-ls-hdiv: time 2.000000e+00 ||div u||_L2 = 3.998423e-06 ||u||_L2 = 2.429467e-01
+rbvms-hdiv -form 1: time 2.000000e+00 ||div u||_L2 = 1.476304e-10 ||u||_L2 = 2.429467e-01
+max |difference| on the centerlines (129 points each): u_x 7.63e-07, u_y 2.67e-07

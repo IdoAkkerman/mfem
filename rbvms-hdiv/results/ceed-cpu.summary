@@ -1,0 +1,14 @@
+sq-o1 np1 ceed-cpu: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.4e-16 jac 3.0e-16
+sq-o1 np2 ceed-cpu: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 3.5e-16 jac 2.8e-16
+sq-o2 np1 ceed-cpu: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 2.7e-16 jac 2.1e-16
+sq-o2 np2 ceed-cpu: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 2.9e-16 jac 1.8e-16
+sq-o2-nohess np1 ceed-cpu: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 2.4e-16 jac 2.2e-16
+sq-o2-nohess np2 ceed-cpu: run ok, norms 26/26 same its, 10 compared, max rel diff 0.0e+00; -cc max res 2.2e-16 jac 2.4e-16
+dist-o2-form1 np1 ceed-cpu: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.6e-16 jac 2.8e-16
+dist-o2-form1 np2 ceed-cpu: run ok, norms 24/24 same its, 9 compared, max rel diff 0.0e+00; -cc max res 2.3e-16 jac 1.7e-16
+pipe-o2 np1 ceed-cpu: run ok, norms 28/28 same its, 11 compared, max rel diff 0.0e+00; -cc max res 4.2e-15 jac 2.0e-16
+pipe-o2 np2 ceed-cpu: run ok, norms 28/28 same its, 11 compared, max rel diff 0.0e+00; -cc max res 1.7e-15 jac 1.4e-16
+mms-o3 np1 ceed-cpu: run ok, norms 26/26 same its, 8 compared, max rel diff 0.0e+00; -cc max res 1.3e-15 jac 1.8e-16
+mms-o3 np2 ceed-cpu: run ok, norms 26/26 same its, 8 compared, max rel diff 0.0e+00; -cc max res 1.9e-15 jac 1.8e-16
+cube-o1-nohess np1 ceed-cpu: run ok, norms 20/20 same its, 7 compared, max rel diff 0.0e+00; -cc max res 5.3e-16 jac 2.8e-16
+cube-o1-nohess np2 ceed-cpu: run ok, norms 20/20 same its, 7 compared, max rel diff 0.0e+00; -cc max res 3.2e-16 jac 2.3e-16
