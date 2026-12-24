@@ -21,7 +21,8 @@ if (MFEM_USE_MPI)
   add_mfem_miniapp(vapor
     MAIN vapor.cpp
     EXTRA_SOURCES integrator.cpp monitor.cpp
-    EXTRA_HEADERS integrator.hpp monitor.hpp qf_vapor.h mms.hpp
+    EXTRA_HEADERS integrator.hpp monitor.hpp qf_vapor.h qf_vapor_ceed.h
+      mms.hpp
     LIBRARIES mfem)
 
   file(GLOB VAPOR_SCRIPTS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -58,5 +59,21 @@ if (MFEM_USE_MPI)
       ${MPIEXEC_POSTFLAGS})
     set_tests_properties(vapor-walls-2d_np2 PROPERTIES
       PASS_REGULAR_EXPRESSION "monotone entropy decay")
+    if (MFEM_USE_CEED)
+      # libCEED path on /cpu/self: residual and Jacobian action vs. the CPU
+      # integrator (2D walls), and a short 1D run with the matrix-free
+      # Jacobian and no preconditioner
+      add_test(NAME vapor-ceed-check_np2
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:vapor> -p boil -n 8 -We 2000 -dev ceed-cpu -check-ceed
+        ${MPIEXEC_POSTFLAGS})
+      add_test(NAME vapor-ceed-smoke_np2
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:vapor> -p bubbles -n 100 -We 400 -dt 1e-2 -ms 5
+        -out vapor_ceed_smoke -dev ceed-cpu -ceed -pc 0
+        ${MPIEXEC_POSTFLAGS})
+      set_tests_properties(vapor-ceed-smoke_np2 PROPERTIES
+        PASS_REGULAR_EXPRESSION "monotone entropy decay")
+    endif()
   endif()
 endif()

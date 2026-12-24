@@ -36,6 +36,11 @@
 //   mpirun -np 4 vapor -p bubbles -n 1000 -dt 1e-3 -tf 0.1
 //   mpirun -np 2 vapor -p bubbles -n 64 -check-jac
 //   mpirun -np 2 vapor -p evap -n 16 -check-jac
+// libCEED path (residual and Jacobian action of the integrator through
+// libCEED, matrix-free Jacobian, no preconditioner):
+//   mpirun -np 2 vapor -p bubbles -n 64 -dev ceed-cpu -ceed -pc 0 -ms 5
+//   vapor -p evap0.80 -n 16 -dev ceed-cuda:/gpu/cuda/gen -ceed -pc 0 -ms 2
+//   mpirun -np 2 vapor -p boil -n 8 -dev ceed-cpu -check-ceed
 
 #include "mfem.hpp"
 #include "integrator.hpp"
@@ -48,6 +53,7 @@
 #include <memory>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 using namespace std;
 using namespace mfem;
@@ -589,6 +595,10 @@ int main(int argc, char *argv[])
    const char *ref_file = "";
    const char *load_file = "";
    real_t max_wall = 0.0;
+   // Device and libCEED (the defaults keep the CPU path)
+   const char *device_config = "cpu";
+   bool use_ceed = false;
+   bool check_ceed = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&problem, "-p", "--problem",
@@ -620,7 +630,8 @@ int main(int argc, char *argv[])
    args.AddOption(&We, "-We", "--weber", "Override We.");
    args.AddOption(&kappa, "-kappa", "--kappa", "Override kappa (constant).");
    args.AddOption(&Cmu, "-Cmu", "--C-mu", "Override C_mu (viscosity C_mu rho).");
-   args.AddOption(&Ck, "-Ck", "--C-kappa", "Override C_kappa (kappa = C_kappa rho).");
+   args.AddOption(&Ck, "-Ck", "--C-kappa",
+                  "Override C_kappa (kappa = C_kappa rho).");
    args.AddOption(&gamma, "-gamma", "--gamma", "Override gamma.");
    args.AddOption(&newton_rtol, "-nt", "--newton-tol", "Newton rel. tolerance.");
    args.AddOption(&newton_atol, "-nat", "--newton-abs-tol",
@@ -659,7 +670,31 @@ int main(int argc, char *argv[])
                   "initial condition. With -tf 0 and -ref: compare two files.");
    args.AddOption(&max_wall, "-wall", "--max-wall",
                   "Stop after this many seconds of wall time (0: no limit).");
+   args.AddOption(&device_config, "-dev", "--device",
+                  "Device configuration string, e.g. cpu, ceed-cpu "
+                  "(libCEED /cpu/self) or ceed-cuda[:/gpu/cuda/{ref,shared,"
+                  "gen}] (see Device::Configure()).");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed", "--no-libceed",
+                  "Evaluate the residual and the Jacobian action of the "
+                  "integrator with libCEED (needs a ceed device and -pc 0).");
+   args.AddOption(&check_ceed, "-check-ceed", "--check-ceed",
+                  "-no-check-ceed", "--no-check-ceed",
+                  "Compare the libCEED residual and Jacobian action with the "
+                  "CPU integrator at the initial condition, then exit (needs "
+                  "a ceed device).");
    args.ParseCheck();
+   Device device(device_config);
+   if (root && strcmp(device_config, "cpu") != 0) { device.Print(); }
+   if (use_ceed || check_ceed)
+   {
+      MFEM_VERIFY(DeviceCanUseCeed(), "-ceed and -check-ceed need a ceed "
+                  "device (-dev ceed-cpu or ceed-cuda)");
+   }
+   if (use_ceed)
+   {
+      MFEM_VERIFY(prec == 0, "-ceed needs -pc 0 (the libCEED Jacobian is "
+                  "matrix-free)");
+   }
 
    MFEM_VERIFY(ode_type == 32 || ode_type == 50,
                "the vapor integrator is valid only under the implicit midpoint "
@@ -707,6 +742,11 @@ int main(int argc, char *argv[])
                             (pb.wall == 1 ? "no-slip walls" : "slip walls"))
                 << ", dt " << pb.dt << ", t_f " << pb.tf << " (" << nsteps
                 << " steps), ODE " << ode_type << endl;
+      if (use_ceed || strcmp(device_config, "cpu") != 0)
+      {
+         mfem::out << "  integrator: " << (use_ceed ? "libCEED" : "CPU")
+                   << ", device " << device_config << endl;
+      }
    }
 
    // 1. Mesh and space (C^{p-1} NURBS, periodic if requested)
@@ -808,29 +848,34 @@ int main(int argc, char *argv[])
    }
 
    // 4. Form and integrator
-   VaporIntegrator *integ = new VaporIntegrator(pb.prm, nq);
-   integ->SetCache(shape_cache);
-   if (pb.name == "mms")
+   auto make_integrator = [&]()
    {
-      const VaporParams &p = integ->GetParams();
-      // t is t_{n+1/2} and p.dt = Dt/2. Default: forcing at t_{n+1/2};
-      // -srcq 1: trapezoidal average of t_n and t_{n+1} (diagnostic).
-      integ->SetSource([&p, src_quad](const Vector &x, real_t t, double *src)
+      VaporIntegrator *integ = new VaporIntegrator(pb.prm, nq);
+      integ->SetCache(shape_cache);
+      if (pb.name == "mms")
       {
-         double f[3], g[3];
-         if (src_quad == 0)
+         const VaporParams &p = integ->GetParams();
+         // t is t_{n+1/2} and p.dt = Dt/2. Default: forcing at t_{n+1/2};
+         // -srcq 1: trapezoidal average of t_n and t_{n+1} (diagnostic).
+         integ->SetSource([&p, src_quad](const Vector &x, real_t t, double *src)
          {
-            mms_forcing(x(0), t, p.mu0, p.We, p.k0, p.gamma, f);
-         }
-         else
-         {
-            mms_forcing(x(0), t - p.dt, p.mu0, p.We, p.k0, p.gamma, f);
-            mms_forcing(x(0), t + p.dt, p.mu0, p.We, p.k0, p.gamma, g);
-            for (int i = 0; i < 3; i++) { f[i] = 0.5*(f[i] + g[i]); }
-         }
-         src[0] = f[0]; src[1] = f[1]; src[2] = f[2];
-      });
-   }
+            double f[3], g[3];
+            if (src_quad == 0)
+            {
+               mms_forcing(x(0), t, p.mu0, p.We, p.k0, p.gamma, f);
+            }
+            else
+            {
+               mms_forcing(x(0), t - p.dt, p.mu0, p.We, p.k0, p.gamma, f);
+               mms_forcing(x(0), t + p.dt, p.mu0, p.We, p.k0, p.gamma, g);
+               for (int i = 0; i < 3; i++) { f[i] = 0.5*(f[i] + g[i]); }
+            }
+            src[0] = f[0]; src[1] = f[1]; src[2] = f[2];
+         });
+      }
+      return integ;
+   };
+   VaporIntegrator *integ = make_integrator();
    Array<ParFiniteElementSpace *> spaces(nf);
    spaces = &fes;
    ParBlockTimeDepNonlinearForm form(spaces);
@@ -839,6 +884,7 @@ int main(int argc, char *argv[])
    Array<Vector *> rhs(nf);
    for (int f = 0; f < nf; f++) { markers[f] = &ess_marker[f]; rhs[f] = nullptr; }
    form.SetEssentialBC(markers, rhs);
+   if (use_ceed || check_ceed) { form.UseCeed(); }
 
    // 5. V_0 from (155) at Y_{n+1} = Y_n = Y_0: the auxiliary residual is
    //    M V - rhs(Y_0), so with V = 0 and k = 0, M V_0 = -R_V.
@@ -887,6 +933,61 @@ int main(int argc, char *argv[])
 
    BlockEvolution evo(form, newton);
    evo.SetComputeBoundaryFlux(false);
+
+   if (check_ceed)
+   {
+      // libCEED vs CPU integrator: residual and Jacobian action at the IC
+      // (with V0), random rates and directions, for several dt
+      ParBlockTimeDepNonlinearForm cform(spaces);
+      cform.AddTimeDepDomainIntegrator(make_integrator());
+      cform.SetEssentialBC(markers, rhs);
+      int fails = 0;
+      auto rel = [&](const Vector &a, const Vector &b)
+      {
+         Vector d(a);
+         d -= b;
+         return sqrt(InnerProduct(MPI_COMM_WORLD, d, d)/
+                     InnerProduct(MPI_COMM_WORLD, a, a));
+      };
+      if (root)
+      {
+         mfem::out << "libCEED operator groups: "
+                   << form.GetCeedOperator(0)->GetNumGroups() << endl;
+      }
+      for (real_t dtc : {1e-3, 0.1, 1.0})
+      {
+         BlockVector k(offsets), v(offsets), r1(offsets), r2(offsets);
+         // Rates small enough to keep the levels n, n+1 admissible
+         k.Randomize(seed + 1 + myid); k -= 0.5; k *= 0.01/dtc;
+         v.Randomize(seed + 2 + myid); v -= 0.5;
+         for (int f = 0; f < nf; f++)
+         {
+            Array<int> list;
+            fes.GetEssentialTrueDofs(ess_marker[f], list);
+            for (int j : list) { k.GetBlock(f)(j) = 0.0; v.GetBlock(f)(j) = 0.0; }
+         }
+         for (ParBlockTimeDepNonlinearForm *fm : {&form, &cform})
+         {
+            fm->SetTimeAndStep(0.3, dtc);
+            fm->SetInitialSolution(X);
+         }
+         cform.Mult(k, r1);
+         form.Mult(k, r2);
+         const real_t er = rel(r1, r2);
+         cform.GetGradient(k).Mult(v, r1);
+         form.GetGradient(k).Mult(v, r2);
+         const real_t ej = rel(r1, r2);
+         if (root)
+         {
+            mfem::out << "libCEED vs CPU, dt = " << dtc
+                      << ": residual rel. diff " << er
+                      << ", Jacobian action rel. diff " << ej << endl;
+         }
+         if (!(er < 1e-12 && ej < 1e-12)) { fails++; }
+      }
+      if (root) { mfem::out << (fails ? "FAILED" : "PASSED") << endl; }
+      return fails ? 1 : 0;
+   }
 
    if (check_jac)
    {

@@ -10,6 +10,9 @@
 // CONTRIBUTING.md for details.
 
 #include "integrator.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_vapor_ceed.h"
+#endif
 
 namespace mfem
 {
@@ -231,6 +234,72 @@ void VaporIntegrator::AssembleElementGrad(
          real_t *out = elmats(e, f)->GetData();   // column-major nd x nd
          for (int i = 0; i < nd*nd; i++) { out[i] = Mef[i]; }
       }
+}
+
+bool VaporIntegrator::GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                                  ceed::TimeDepIntegratorInfo &info)
+{
+#ifdef MFEM_USE_CEED
+   const int dim = par.dim, nf = dim + 3;
+   MFEM_VERIFY(fes.Size() == nf, "VaporIntegrator: expected " << nf
+               << " fields");
+   for (int f = 0; f < nf; f++)
+   {
+      MFEM_VERIFY(fes[f]->GetVDim() == 1, "scalar spaces expected");
+   }
+   ceed_ctx.assign(sizeof(VaporCeedContext), 0);
+   VaporCeedContext &c = *reinterpret_cast<VaporCeedContext *>(ceed_ctx.data());
+   c.prm = par;
+   c.nqc = source ? nf : 0;
+
+   info.residual_loc = vapor_res_qf_loc;
+   info.jacobian_loc = vapor_jac_qf_loc;
+   info.residual_qf = vapor_res_qf;
+   info.jacobian_qf = vapor_jac_qf;
+   info.state.resize(nf); info.rate.resize(nf); info.dir.resize(nf);
+   for (int f = 0; f < nf; f++)
+   {
+      // Values and gradients of y, k and the direction; the Laplacian of
+      // rho (state and direction, field 0)
+      info.state[f].value = info.state[f].grad = true;
+      info.rate[f].value = info.rate[f].grad = true;
+      info.state[f].hess = (f == 0);
+      info.dir[f] = info.state[f];
+   }
+   info.test_value.assign(nf, true);
+   info.test_grad.assign(nf, true);
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   if (source)
+   {
+      // The sources at (x, t), as EvalPoint(): src[0..nf-1], zero first
+      info.n_qcoeff = nf;
+      info.qcoeff = [this, nf](ElementTransformation &T,
+                               const IntegrationPoint &ip, real_t *out)
+      {
+         Vector x(par.dim);
+         T.Transform(ip, x);
+         double src[VAPOR_MAX_NF];
+         for (int f = 0; f < nf; f++) { src[f] = 0.0; }
+         source(x, par.t, src);
+         for (int f = 0; f < nf; f++) { out[f] = src[f]; }
+      };
+      info.qcoeff_time_dependent = true;
+      // par.dt is read by the source of -srcq 1 (the CPU path sets it in
+      // AssembleElementVector, which the libCEED path does not call)
+      info.qcoeff_set_time = [this](real_t t_) { par.t = t_; par.dt = dt; };
+   }
+   info.rule = [this](const Array<const FiniteElement *> &fe,
+                      ElementTransformation &) -> const IntegrationRule &
+   {
+      return GetRule(*fe[0]);
+   };
+   return true;
+#else
+   MFEM_CONTRACT_VAR(fes);
+   MFEM_CONTRACT_VAR(info);
+   return false;
+#endif
 }
 
 } // namespace vapor

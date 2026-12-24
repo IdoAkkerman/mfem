@@ -51,6 +51,8 @@ protected:
    std::vector<std::vector<real_t>> cache;
    std::vector<real_t> work;
    int Stride(int nd) const { return 1 + par.dim + nd*(par.dim + 2); }
+   /// libCEED context (VaporCeedContext), see GetCeedInfo().
+   std::vector<char> ceed_ctx;
 
    /// Return the shape data of the element of @a Tr (cached or computed).
    const real_t *ShapeData(const FiniteElement &el, ElementTransformation &Tr,
@@ -71,6 +73,14 @@ public:
    /// Cache the shape data per element (default: on). Results are identical.
    void SetCache(bool c) { use_cache = c; cache.clear(); }
    int GetNumQuadPoints1D() const { return nq; }
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): the residual and
+       the Jacobian action through the QFunctions of qf_vapor_ceed.h, which
+       call the same pointwise functions of qf_vapor.h. Same integration rule
+       as the CPU path (GetRule()); the sources are evaluated on the host at
+       the quadrature points (pointwise coefficients). */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
 
    void SetTime(const real_t &t_) override { par.t = t_; }
 
