@@ -1,0 +1,17 @@
+Device configuration: ceed-cuda,cuda,cpu
+libCEED backend: /gpu/cuda/gen
+Memory configuration: host-std,cuda
+Use GPU-aware MPI:    no
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/inline-quad.mesh: NE = 256, order 1, tangent legacy: residual diff (u, p, phi) = 1.93521e-16 2.78578e-16 1.37394e-16; Jacobian diff = 4.9482e-16 4.25146e-15 3.25855e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/inline-quad.mesh: NE = 256, order 1, tangent exact : residual diff (u, p, phi) = 1.93521e-16 2.78578e-16 1.37394e-16; Jacobian diff = 5.05413e-16 1.92743e-15 3.25855e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/inline-quad.mesh: NE = 64, order 2, tangent legacy: residual diff (u, p, phi) = 2.28435e-16 3.663e-16 1.10009e-16; Jacobian diff = 3.71882e-16 3.30631e-15 6.22266e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/inline-quad.mesh: NE = 64, order 2, tangent exact : residual diff (u, p, phi) = 2.28435e-16 3.663e-16 1.10009e-16; Jacobian diff = 4.6617e-16 1.61154e-15 4.667e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/square-nurbs.mesh: NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 3.06672e-16 6.23349e-16 3.22377e-16; Jacobian diff = 6.70794e-16 1.8621e-14 5.73813e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/square-nurbs.mesh: NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 3.06672e-16 6.23349e-16 2.68648e-16; Jacobian diff = 4.62566e-16 7.38026e-15 4.78179e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/square-nurbs.mesh: NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 2.23178e-16 4.48884e-16 1.27753e-16; Jacobian diff = 3.68738e-16 2.94958e-14 2.151e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/square-nurbs.mesh: NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 2.23178e-16 4.48884e-16 1.27753e-16; Jacobian diff = 3.66753e-16 2.11011e-14 2.151e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/disc-nurbs.mesh: NE = 20, order 2, tangent legacy: residual diff (u, p, phi) = 4.32922e-16 2.48215e-16 7.18353e-17; Jacobian diff = 4.60945e-16 6.99916e-14 2.32962e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/disc-nurbs.mesh: NE = 20, order 2, tangent exact : residual diff (u, p, phi) = 4.32922e-16 2.48215e-16 7.18353e-17; Jacobian diff = 5.96164e-16 2.99562e-14 3.49443e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/inline-hex.mesh: NE = 64, order 1, tangent legacy: residual diff (u, p, phi) = 3.87039e-16 3.85603e-16 2.56727e-16; Jacobian diff = 6.16428e-16 1.28634e-14 6.27093e-16
+/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data/inline-hex.mesh: NE = 64, order 1, tangent exact : residual diff (u, p, phi) = 4.83799e-16 3.85603e-16 2.56727e-16; Jacobian diff = 3.30191e-16 1.24765e-14 2.50837e-16
+PASSED (0 failures)

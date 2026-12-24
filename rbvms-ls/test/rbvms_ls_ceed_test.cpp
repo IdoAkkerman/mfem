@@ -10,7 +10,8 @@
 // Builds the rbvms-ls form (RBVMSIntegrator in the domain, WeakBCIntegrator on
 // the boundary, as the driver with --normal-bdr) twice: on the CPU and with
 // UseCeed() (interior integrator through libCEED, boundary on the CPU). For
-// random states and rates (level set inside the interface band) it compares
+// random states and rates (level set inside the interface band), and for the
+// initial state of the dambreak (2D meshes), it compares
 // the residual and the action of the Jacobian, block by block, for the
 // approximate (legacy) and the exact tangent. Meshes: H1 quads (orders 1, 2),
 // NURBS (square, orders 1, 2; rational disc, order 2), H1 hexes (order 1).
@@ -78,7 +79,7 @@ static void RandomState(const Array<int> &off, const real_t *scale, int seed,
 
 static int failures = 0;
 
-static void Compare(const char *mesh_file, int ref, int order)
+static void Compare(const char *mesh_file, int ref, int order, bool ic)
 {
    Mesh mesh(mesh_file, 1, 1);
    for (int l = 0; l < ref; l++) { mesh.UniformRefinement(); }
@@ -108,6 +109,7 @@ static void Compare(const char *mesh_file, int ref, int order)
    RandomState(off, sk, 2, k);
    const real_t sd[3] = {1.0, 1.0, 1.0};
    RandomState(off, sd, 3, d);
+   if (!ic)
    {
       ParGridFunction phi(&fes_l);
       FunctionCoefficient c([](const Vector &x) { return 0.5 - x(0) + 0.1*x(1); });
@@ -115,6 +117,22 @@ static void Compare(const char *mesh_file, int ref, int order)
       Vector tphi(x0, off[2], off[3]-off[2]);
       phi.GetTrueDofs(tphi);
       for (int i = 0; i < tphi.Size(); i++) { tphi(i) += 0.01*sin(1.0 + i); }
+   }
+   else
+   {
+      // Initial state of the dambreak (dambreak.c): fluid at rest, zero
+      // rate, the water column as level set
+      x0 = 0.0;
+      k = 0.0;
+      ParGridFunction phi(&fes_l);
+      FunctionCoefficient c([](const Vector &X)
+      {
+         const real_t x = X(0) - 0.3, y = X(1) - 0.7, r = sqrt(x*x + y*y);
+         return ((x > 0) && (y > 0)) ? -r : fmin(-x, -y);
+      });
+      phi.ProjectCoefficient(c);
+      Vector tphi(x0, off[2], off[3]-off[2]);
+      phi.GetTrueDofs(tphi);
    }
 
    for (int jac = 1; jac <= 2; jac++)
@@ -167,7 +185,8 @@ static void Compare(const char *mesh_file, int ref, int order)
       const long long ne = pmesh.GetGlobalNE();
       if (Mpi::Root())
       {
-         mfem::out << mesh_file << ": NE = " << ne << ", order " << order
+         mfem::out << mesh_file << (ic ? " (dambreak initial state)" : "")
+                   << ": NE = " << ne << ", order " << order
                    << ", tangent " << (jac == 2 ? "exact " : "legacy")
                    << ": residual diff (u, p, phi) = " << rb[0] << " " << rb[1]
                    << " " << rb[2] << "; Jacobian diff = " << jb[0] << " "
@@ -206,7 +225,11 @@ int main(int argc, char *argv[])
    for (const Case &c : cases)
    {
       std::string file = std::string(data_dir) + "/" + c.mesh;
-      Compare(file.c_str(), c.ref, c.order);
+      Compare(file.c_str(), c.ref, c.order, false);
+      if (std::string(c.mesh) != "inline-hex.mesh")
+      {
+         Compare(file.c_str(), c.ref, c.order, true);
+      }
    }
    if (Mpi::Root())
    {

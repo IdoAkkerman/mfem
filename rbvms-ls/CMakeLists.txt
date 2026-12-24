@@ -113,6 +113,14 @@ if (MFEM_ENABLE_TESTING)
       add_test(NAME rbvms_ls_ceed_test
                COMMAND $<TARGET_FILE:rbvms_ls_ceed_test> -d ceed-cpu
                -dd ${PROJECT_SOURCE_DIR}/data)
+      # Short dambreak with the libCEED path (/cpu/self)
+      add_test(NAME rbvms-ls-dambreak-ceed
+               COMMAND $<TARGET_FILE:rbvms-ls>
+               -l $<TARGET_FILE:rbvms-ls-dambreak>
+               -m ${PROJECT_SOURCE_DIR}/data/square-nurbs.mesh -r 2 -o 1
+               --normal-bdr 1 -s 45 -dt 0.01 -tf 0.02 -dtv 0.1
+               -nsk0 1 -nsk1 0 -lt 1e-6 -li 1000 -kd 1000
+               -d ceed-cpu -ceed -jac 1 -pc 0)
    endif()
    if (MFEM_USE_MPI)
       # Short dambreak (README case, 2 steps on a coarser mesh)

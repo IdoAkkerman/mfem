@@ -1,0 +1,31 @@
+# G1 check: original binary (f96125b0e) vs refactored (5f2ad07f1), 5 steps
+# cases: see cases.sh below; compare.py: solver log lines and restart fields (18 digits)
+
+nurbs2-np0: log lines 303/303, differing 2 (first: 149: "4    0.2204   1.8e-14     8.4e-14   1.9e-14" vs "4    0.2204   1.9e-14     8.4e-14   1.9e-14"); restart files 35, max|diff| 2.736e+01 (max|value| 5.030e+05)
+nurbs2-np4: log lines 303/303, differing 73 (first: 24: "0.0006969	    2.75 %" vs "0.000697	    2.75 %"); restart files 140, max|diff| 4.960e+01 (max|value| 5.038e+05)
+quad1-np0: log lines 349/349, differing 8 (first: 99: "9.87e-08	     inf %" vs "9.871e-08	     inf %"); restart files 35, max|diff| 3.291e-02 (max|value| 4.912e+05)
+quad1-np4: log lines 342/346, differing 258 (first: 54: "1.604	17408.16 %" vs "1.604	17408.15 %"); restart files 56, max|diff| 1.038e+24 (max|value| 1.037e+24)
+readme-np0: log lines 288/313, differing 264 (first: 45: "2.719e-14	    0.00 %" vs "2.717e-14	    0.00 %"); restart files 35, max|diff| 4.658e+01 (max|value| 4.926e+05)
+readme-np4: log lines 293/295, differing 246 (first: 44: "1.609e-12	    0.00 %" vs "1.612e-12	    0.00 %"); restart files 140, max|diff| 1.539e+01 (max|value| 4.927e+05)
+
+# per field: max|diff| / max|value| over the 5 restart steps
+nurbs2-np0: dp 2.74e+01/5.03e+05, dphi 2.16e-10/1.08e+00, du 6.41e-08/6.08e+01, p 2.37e-01/3.35e+03, phi 1.65e-12/8.11e-01, u 4.28e-10/2.08e+00
+nurbs2-np4: dp 4.96e+01/5.04e+05, dphi 1.20e-04/1.08e+00, du 3.55e-02/6.08e+01, p 4.26e-01/3.36e+03, phi 4.40e-08/8.11e-01, u 1.36e-04/2.08e+00
+quad1-np0: dp 3.29e-02/4.91e+05, dphi 1.47e-07/1.34e+00, du 5.48e-05/4.23e+01, p 6.86e-05/3.27e+03, phi 9.58e-11/7.72e-01, u 1.84e-07/1.40e+00
+quad1-np4: dp 1.14e+23/1.14e+23, dphi 1.04e+24/1.04e+24, du 1.37e+13/1.37e+13, p 7.61e+20/7.61e+20, phi 4.00e+01/7.70e-01, u 9.15e+10/9.15e+10
+readme-np0: dp 4.66e+01/4.93e+05, dphi 1.86e-15/1.28e+00, du 2.63e-13/3.63e+01, p 4.04e-01/3.28e+03, phi 2.22e-16/7.90e-01, u 1.55e-15/1.33e+00
+readme-np4: dp 1.54e+01/4.93e+05, dphi 1.39e-15/1.28e+00, du 1.77e-13/3.63e+01, p 1.33e-01/3.28e+03, phi 3.33e-16/7.90e-01, u 9.99e-16/1.33e+00
+
+# pressure difference = constant (null space of p with weak normal BC):
+readme-np0 step 5 p: mean diff 3.880e-01, max deviation from the mean 2.143e-12
+readme-np4 step 5 p: mean diff 1.282e-01, max deviation from the mean 1.866e-12
+nurbs2-np0 step 5 p: mean diff 2.279e-01, max deviation from the mean 2.453e-07
+quad1-np0 step 5 p: mean diff -5.237e-06, max deviation from the mean 3.886e-05
+
+# Case definitions: name|args
+M=/hdd/ido/fork/tudship-wt/rbvms-ls-ceed/data
+CASES=(
+"readme|-m $M/square-nurbs.mesh -r 4 -o 1 --normal-bdr 1 -s 45 -dt 0.01 -tf 0.05 -dtv 0.1 -nsk0 1 -nsk1 0 -lt 1e-6 -ri 1"
+"nurbs2|-m $M/square-nurbs.mesh -r 3 -o 2 --normal-bdr 1 -s 45 -dt 0.01 -tf 0.05 -dtv 0.1 -ri 1"
+"quad1|-m $M/inline-quad.mesh -r 4 -o 1 --normal-bdr '1 2 3 4' -s 45 -dt 0.01 -tf 0.05 -dtv 0.1 -nsk0 1 -ri 1"
+)

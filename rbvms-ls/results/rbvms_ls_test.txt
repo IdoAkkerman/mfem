@@ -1,0 +1,10 @@
+A. pointwise tangents vs finite differences: 39030 checks, 0 failures
+B/C. inline-quad.mesh   ref 1 order 1: vs original: residual 1.61e-15, Jacobian 4.13e-15, bdr residual 3.59e-16, bdr Jacobian 4.31e-16; exact Jacobian vs FD 5.86e-08
+B/C. inline-quad.mesh   ref 1 order 2: vs original: residual 2.67e-15, Jacobian 2.43e-15, bdr residual 4.24e-16, bdr Jacobian 5.98e-16; exact Jacobian vs FD 1.40e-07
+B/C. star.mesh          ref 0 order 2: vs original: residual 6.79e-16, Jacobian 4.92e-16, bdr residual 4.83e-16, bdr Jacobian 3.92e-16; exact Jacobian vs FD 2.13e-08
+B/C. inline-hex.mesh    ref 0 order 1: vs original: residual 1.78e-15, Jacobian 6.17e-16, bdr residual 9.43e-16, bdr Jacobian 6.06e-16; exact Jacobian vs FD 5.60e-08
+B/C. square-nurbs.mesh  ref 2 order 1: vs original: residual 9.13e-16, Jacobian 4.07e-16, bdr residual 1.14e-15, bdr Jacobian 4.06e-16; exact Jacobian vs FD 6.75e-08
+B/C. square-nurbs.mesh  ref 1 order 2: vs original: residual 4.01e-16, Jacobian 3.78e-16, bdr residual 5.11e-16, bdr Jacobian 3.77e-16; exact Jacobian vs FD 5.17e-08
+B/C. disc-nurbs.mesh    ref 1 order 2: vs original: residual 3.78e-15, Jacobian 1.54e-15, bdr residual 1.87e-16, bdr Jacobian 5.96e-16; exact Jacobian vs FD 1.89e-08
+B/C. cube-nurbs.mesh    ref 0 order 2: vs original: residual 5.09e-16, Jacobian 4.39e-16, bdr residual 3.53e-16, bdr Jacobian 4.34e-16; exact Jacobian vs FD 2.56e-08
+39070 checks, 0 failures
