@@ -308,3 +308,103 @@ TEST_CASE("CEED time-dependent form, single field", "[CEED][CeedTimeDep]")
       CompareScalarForms(mesh, 2, hess, true, mixed);
    }
 }
+
+// Optional L-vector maps of TimeDepIntegratorInfo (map_state, map_dir,
+// map_out): the mapped operator must equal the plain operator applied to the
+// mapped vectors, and its output must be mapped before it is added to y.
+TEST_CASE("CEED time-dependent operator, L-vector maps", "[CEED][CeedTimeDep]")
+{
+#ifdef MFEM_USE_CEED
+   const bool hess = GENERATE(false, true);
+   Mesh mesh = Mesh::MakeCartesian2D(3, 2, Element::QUADRILATERAL, true);
+   Curve(mesh);
+   H1_FECollection fec(2, 2);
+   FiniteElementSpace fes_u(&mesh, &fec, 2, Ordering::byNODES);
+   FiniteElementSpace fes_p(&mesh, &fec);
+   Array<FiniteElementSpace *> spaces({&fes_u, &fes_p});
+   Array<int> off({0, fes_u.GetVSize(), fes_p.GetVSize()});
+   off.PartialSum();
+   const int n = off.Last();
+
+   TDTestIntegrator integ(hess);
+   ceed::TimeDepIntegratorInfo info;
+   REQUIRE(integ.GetCeedInfo(spaces, info));
+   ceed::TimeDepOperator plain(spaces, off, info);
+
+   // Nonlinear state map, linear direction and output maps
+   int calls[4] = {0, 0, 0, 0};
+   auto fx = [](real_t v) { return v + 0.3*v*v; };
+   info.map_state = [&](bool jac, real_t, real_t dt, const Vector &x,
+                        const Vector &k, Vector &xm, Vector &km)
+   {
+      calls[jac ? 1 : 0]++;
+      const real_t *xh = x.HostRead(), *kh = k.HostRead();
+      real_t *xmh = xm.HostWrite(), *kmh = km.HostWrite();
+      for (int i = 0; i < x.Size(); i++)
+      {
+         xmh[i] = fx(xh[i]);
+         kmh[i] = xh[i] - dt*kh[i];
+      }
+   };
+   info.map_dir = [&](const Vector &d, Vector &dm)
+   {
+      calls[2]++;
+      const real_t *dh = d.HostRead();
+      real_t *dmh = dm.HostWrite();
+      for (int i = 0; i < d.Size(); i++) { dmh[i] = (1.0 + (i % 3))*dh[i]; }
+   };
+   info.map_out = [&](bool jac, Vector &r)
+   {
+      calls[3]++;
+      real_t *rh = r.HostReadWrite();
+      for (int i = 0; i < r.Size(); i++) { rh[i] *= jac ? -0.5 : 2.0 + (i % 2); }
+   };
+   ceed::TimeDepOperator mapped(spaces, off, info);
+
+   const real_t t = 0.3, dt = 0.1;
+   Vector x(n), k(n), d(n), y0(n), y1(n);
+   x.Randomize(1); k.Randomize(2); d.Randomize(3);
+   x -= 0.5; k -= 0.5; d -= 0.5;
+   // the mapped vectors
+   Vector xm(n), km(n), dm(n);
+   for (int i = 0; i < n; i++)
+   {
+      xm(i) = fx(x(i));
+      km(i) = x(i) - dt*k(i);
+      dm(i) = (1.0 + (i % 3))*d(i);
+   }
+
+   // Residual; y holds a nonzero value to check the addition
+   y0 = 1.0; y1 = 1.0;
+   Vector r(n);
+   r = 0.0;
+   plain.AddMult(t, dt, xm, km, r);
+   for (int i = 0; i < n; i++) { y0(i) += (2.0 + (i % 2))*r(i); }
+   mapped.AddMult(t, dt, x, k, y1);
+   const real_t res_err = RelDiff(y0, y1);
+   Vector ym(y1);
+
+   // Jacobian action
+   plain.SetLinearizationPoint(t, dt, xm, km);
+   mapped.SetLinearizationPoint(t, dt, x, k);
+   r = 0.0;
+   plain.AddMultJacobian(dm, r);
+   y0 = 1.0; y1 = 1.0;
+   y0.Add(-0.5, r);
+   mapped.AddMultJacobian(d, y1);
+   const real_t jac_err = RelDiff(y0, y1);
+
+   mfem::out << "  maps: residual diff = " << res_err << ", Jacobian diff = "
+             << jac_err << '\n';
+   REQUIRE(res_err < 1e-13);
+   REQUIRE(jac_err < 1e-13);
+   REQUIRE(calls[0] == 1);
+   REQUIRE(calls[1] == 1);
+   REQUIRE(calls[2] == 1);
+   REQUIRE(calls[3] == 2);
+   // the maps change the result (the test is not trivial)
+   y0 = 1.0;
+   plain.AddMult(t, dt, x, k, y0);
+   REQUIRE(RelDiff(y0, ym) > 1e-3);
+#endif
+}

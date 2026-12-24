@@ -88,6 +88,26 @@ struct TimeDepIntegratorInfo
    /// Integration rule for an element; must be the rule of the CPU integrator.
    std::function<const IntegrationRule &(const Array<const FiniteElement*> &fe,
                                          ElementTransformation &T)> rule;
+
+   /** @name Optional maps of the block L-vectors around the QFunctions
+       For integrators that transform their element data at the dofs, before
+       the quadrature-point evaluation (e.g. nodal constraints whose dependent
+       values are nonlinear functions of the free ones). Unset maps are the
+       identity. The maps are called with block L-vectors; they may read and
+       write them on the host (HostRead()/HostWrite()) or on the device. */
+   ///@{
+   /** (x, k) -> (xm, km): replaces the state and the rate of AddMult()
+       (@a jac = false) and of SetLinearizationPoint() (@a jac = true). The
+       QFunctions see xm and km in place of the state and the rate. */
+   std::function<void(bool jac, real_t t, real_t dt, const Vector &x,
+                      const Vector &k, Vector &xm, Vector &km)> map_state;
+   /** d -> dm: replaces the direction of AddMultJacobian() (called after the
+       map_state() of the linearization point). */
+   std::function<void(const Vector &d, Vector &dm)> map_dir;
+   /** In-place map of the operator's own contribution @a r (residual: @a jac
+       = false, Jacobian action: @a jac = true) before it is added to y. */
+   std::function<void(bool jac, Vector &r)> map_out;
+   ///@}
 };
 
 /** @brief libCEED evaluation of a time-dependent domain integrator on a set
@@ -135,6 +155,8 @@ class TimeDepOperator
    Array<int> zr_x, zr_k, zj_x, zj_k, zj_d;
    /// Work vector for the output of rational fields.
    Vector yw;
+   /// Work vectors of the optional maps (TimeDepIntegratorInfo::map_state etc.)
+   Vector mx, mk, md, mo;
    bool lin_set = false;
    real_t lin_t = 0.0, lin_dt = 0.0;
 
@@ -142,6 +164,8 @@ class TimeDepOperator
    void UpdateContext(real_t t, real_t dt) const;
    void UpdateQCoeff(real_t t);
    void Apply(bool jacobian, Vector &y);
+   /// Apply() followed by the optional output map; adds to @a y.
+   void ApplyMapped(bool jacobian, Vector &y);
 
 public:
    /** Build the operators for the fields @a fes (block L-vector offsets

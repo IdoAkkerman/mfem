@@ -699,16 +699,35 @@ void TimeDepOperator::Apply(bool jacobian, Vector &y)
    }
 }
 
+void TimeDepOperator::ApplyMapped(bool jacobian, Vector &y)
+{
+   if (!info.map_out) { Apply(jacobian, y); return; }
+   mo.SetSize(y.Size());
+   mo.UseDevice(true);
+   mo = 0.0;
+   Apply(jacobian, mo);
+   info.map_out(jacobian, mo);
+   y += mo;
+}
+
 void TimeDepOperator::AddMult(real_t t, real_t dt, const Vector &x,
                               const Vector &k, Vector &y)
 {
    MFEM_VERIFY(x.Size() == Size() && k.Size() == Size() && y.Size() == Size(),
                "invalid vector sizes");
+   const Vector *xp = &x, *kp = &k;
+   if (info.map_state)
+   {
+      mx.SetSize(Size()); mx.UseDevice(true);
+      mk.SetSize(Size()); mk.UseDevice(true);
+      info.map_state(false, t, dt, x, k, mx, mk);
+      xp = &mx; kp = &mk;
+   }
    UpdateQCoeff(t);
    UpdateContext(t, dt);
-   Pack(x, wts, zr_x, zr, CeedOnDevice());
-   Pack(k, wts, zr_k, zr, CeedOnDevice());
-   Apply(false, y);
+   Pack(*xp, wts, zr_x, zr, CeedOnDevice());
+   Pack(*kp, wts, zr_k, zr, CeedOnDevice());
+   ApplyMapped(false, y);
 }
 
 void TimeDepOperator::SetLinearizationPoint(real_t t, real_t dt,
@@ -717,8 +736,16 @@ void TimeDepOperator::SetLinearizationPoint(real_t t, real_t dt,
    MFEM_VERIFY(x.Size() == Size() && k.Size() == Size(),
                "invalid vector sizes");
    lin_t = t; lin_dt = dt;
-   Pack(x, wts, zj_x, zj, CeedOnDevice());
-   Pack(k, wts, zj_k, zj, CeedOnDevice());
+   const Vector *xp = &x, *kp = &k;
+   if (info.map_state)
+   {
+      mx.SetSize(Size()); mx.UseDevice(true);
+      mk.SetSize(Size()); mk.UseDevice(true);
+      info.map_state(true, t, dt, x, k, mx, mk);
+      xp = &mx; kp = &mk;
+   }
+   Pack(*xp, wts, zj_x, zj, CeedOnDevice());
+   Pack(*kp, wts, zj_k, zj, CeedOnDevice());
    lin_set = true;
 }
 
@@ -727,10 +754,17 @@ void TimeDepOperator::AddMultJacobian(const Vector &d, Vector &y)
    MFEM_VERIFY(lin_set, "the linearization point is not set");
    MFEM_VERIFY(d.Size() == Size() && y.Size() == Size(),
                "invalid vector sizes");
+   const Vector *dp = &d;
+   if (info.map_dir)
+   {
+      md.SetSize(Size()); md.UseDevice(true);
+      info.map_dir(d, md);
+      dp = &md;
+   }
    UpdateQCoeff(lin_t);
    UpdateContext(lin_t, lin_dt);
-   Pack(d, wts, zj_d, zj, CeedOnDevice());
-   Apply(true, y);
+   Pack(*dp, wts, zj_d, zj, CeedOnDevice());
+   ApplyMapped(true, y);
 }
 
 #else
