@@ -49,6 +49,12 @@
 #include <math.h>
 #endif
 
+// The libCEED CUDA JIT (NVRTC) has the math functions but not the NAN macro;
+// <math.h> defines it everywhere else, so this is inactive on the CPU.
+#ifndef NAN
+#define NAN (nan(""))
+#endif
+
 #ifndef CEED_QFUNCTION_HELPER
 #define CEED_QFUNCTION_HELPER static inline
 #endif
