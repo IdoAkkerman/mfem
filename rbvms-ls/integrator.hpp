@@ -9,6 +9,8 @@
 #define RBVMS_LS_NAVSTO_HPP
 
 #include "mfem.hpp"
+#include "qf_rbvms_ls.h"
+#include <vector>
 
 using namespace mfem;
 
@@ -182,11 +184,16 @@ public:
                              const Array2D<DenseMatrix *> &elmats);
 };
 
-/** This class defines the time-dependent integrator for the
-    Residual-based Variational multiscale formulation
-    for incompressible Navier-Stokes flow.
-*/
+/** Interior integrator of rbvms-ls: residual-based variational multiscale
+    formulation of two-fluid incompressible flow, coupled to the SUPG
+    convection of the level set. Fields: velocity, pressure, level set (all
+    with the same basis).
 
+    The physics is in the pointwise functions of qf_rbvms_ls.h; this class
+    evaluates the fields at the quadrature points, calls them and tests with
+    the shape functions. The element Jacobian is assembled from the pointwise
+    tangent. The same functions are used by the libCEED path, see
+    GetCeedInfo(). */
 class RBVMSIntegrator: public BlockTimeDepNonlinearFormIntegrator
 {
 private:
@@ -201,35 +208,41 @@ private:
    real_t kdc0 = 0.0;
    real_t kdc1 = 0.1;
 
-   /// Discretization parameters
-   // real_t dt = -1.0;
-   DenseMatrix Gij;
-   Vector hn;
+   /// Tangent: 0 legacy (default), 1 exact, see qf_rbvms_ls.h
+   int jac = 0;
 
-   /// Dimension data
+   /** If true (default), AssembleElementGrad() uses the force of the last
+       quadrature point of the last residual evaluation, as the original
+       code did. If false, the force is evaluated at each point (needed for
+       the libCEED path; the same for a constant force). */
+   bool legacy_force = true;
+
+   /// Dimension
    int dim = -1;
-   Array2D<int> hmap;
 
-   /// Physical values
-   Vector u, dudt, f, grad_p, grad_phi, res_m, up, nor, traction;
-   DenseMatrix flux;
-
-   /// Solution & Residual vector
+   /// Work data
+   Vector f;
+   DenseMatrix Gij, tangent;
    DenseMatrix elf_u, elf_du, elv_u;
+   Vector sh_u, sh_p, sh_phi;
+   DenseMatrix shg_u, shg_p, shg_phi;
 
-   /// Shape function data
-   Vector sh_u, ushg_u, sh_p, sh_phi, ushg_phi, dupdu;
-   DenseMatrix shg_u, shh_u, shg_p, shg_phi, grad_u, hess_u;
+   /// QFunction context of the libCEED path (RBVMSLSCeedContext)
+   std::vector<char> ceed_ctx;
+   Vector ceed_f;
 
-   /// Compute RBVMS stabilisation parameters
-   void GetTau(real_t &tau_m, real_t &tau_c, real_t &tau_ls, real_t &cfl2,
-               real_t &rho, real_t &mu, Vector &u,
-               DenseMatrix &Gij);
+   /// Parameters of the pointwise functions
+   void GetParams(RBVMSLSParams &prm) const;
 
-   /// Compute discontinuity capturing parameters
-   real_t GetKdc(Vector &res,
-                 DenseMatrix &grad_u,
-                 DenseMatrix &Gij);
+   /// Evaluate the fields at the current integration point of @a Tr
+   void EvalState(const Array<const FiniteElement *> &el,
+                  ElementTransformation &Tr,
+                  const Array<const Vector *> &elsol,
+                  const Array<const Vector *> &elrate,
+                  RBVMSLSPoint &s);
+
+   /// Size the work arrays
+   void SetSizes(int dof_u, int dof_p, int dof_phi);
 
 public:
    /// Constructor
@@ -244,17 +257,17 @@ public:
    void SetInconsistentDC(real_t k0) { kdc0 = k0; };
    void SetConsistentDC(real_t k1) { kdc1 = k1; };
 
+   /// Select the tangent: 0 legacy (default), 1 exact
+   void SetJacobianType(int jac_) { jac = jac_; }
+
+   /// See legacy_force
+   void SetLegacyForce(bool legacy) { legacy_force = legacy; }
+
    /// Set the time @a d
    void SetTime(const real_t &t) override
    {
       c_force.SetTime(t);
    };
-
-   /// Assemble the local energy
-   /// real_t GetElementEnergy(const Array<const FiniteElement *>&el,
-   ///                       ElementTransformation &Tr,
-   //                      const Array<const Vector *> &elfun,
-   ///                  const Array<const Vector *> &elrate) override;
 
    /// Assemble the element interior residual vectors
    void AssembleElementVector(const Array<const FiniteElement *> &el,
@@ -269,6 +282,12 @@ public:
                             const Array<const Vector *> &elsol,
                             const Array<const Vector *> &elrate,
                             const Array2D<DenseMatrix *> &elmats) override;
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): QFunctions of
+       qf_rbvms_ls_ceed.h, the force as a pointwise coefficient, the same
+       integration rule. Needs SetLegacyForce(false). */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
 };
 
 
@@ -346,63 +365,41 @@ public:
                          const Array2D<DenseMatrix *> &elmats) override;
 };
 
-/** This class defines the time-dependent integrator for the
-    Residual-based Variational multiscale formulation
-    for incompressible Navier-Stokes flow.
-*/
+/** Weak (normal) Dirichlet boundary integrator of rbvms-ls: Nitsche-type
+    weak velocity condition with tangential (Cb) and normal (Cn) penalties,
+    inflow convection of momentum and level set. The physics is in
+    qf_rbvms_ls.h. Runs on the CPU also in the libCEED path. */
 class WeakBCIntegrator: public BlockTimeDepNonlinearFormIntegrator
 {
 private:
-
 
    /// Physical coefficients
    VectorCoefficient &c_sol_u;
    Coefficient &c_sol_phi;
 
    /// Numerical parameters
-   real_t Cd = 6.0;
-   real_t Ct = 1.0;
    real_t Cb = 12.0;
    real_t Cn = 100.0;
 
-   real_t kdc0 = 0.0;
-   real_t kdc1 = 0.1;
+   /// Tangent: 0 legacy (default), 1 exact, see qf_rbvms_ls.h
+   int jac = 0;
 
-   /// Discretization parameters
-   // real_t dt = -1.0;
-   DenseMatrix Gij;
-   Vector hn;
-
-   /// Dimension data
+   /// Dimension
    int dim = -1;
-   Array2D<int> hmap;
 
-   /// Physical values
-   Vector u, dudt, f, grad_p, grad_phi, res_m, up, nor, traction;
-   DenseMatrix flux;
+   /// Work data
+   Vector ug, nor;
+   DenseMatrix Gij, tangent;
+   DenseMatrix elf_u, elv_u;
+   Vector sh_u, sh_p, sh_phi;
+   DenseMatrix shg_u, shg_phi;
 
-   /// Solution & Residual vector
-   DenseMatrix elf_u, elf_du, elv_u;
-
-   /// Shape function data
-   Vector sh_u, ushg_u, sh_p, sh_phi, ushg_phi, dupdu;
-   DenseMatrix shg_u, shh_u, shg_p, shg_phi, grad_u, hess_u;
-
-   /// Compute RBVMS stabilisation parameters
-   void GetTau(real_t &tau_m, real_t &tau_c, real_t &tau_ls, real_t &cfl2,
-               real_t &rho, real_t &mu, Vector &u,
-               DenseMatrix &Gij);
-
-   /// Compute Weak Dirichlet stabilisation parameters
-   void GetTauB(real_t &tau_b, real_t &tau_n,
-                real_t &mu, Vector &u,
-                Vector &nor,
-                DenseMatrix &Gij);
-
-   /// Compute discontinuity capturing parameters
-   real_t GetKdc(Vector &res,
-                 DenseMatrix &grad_u,
-                 DenseMatrix &Gij);
+   /// Evaluate the fields and the data at the current face point
+   void EvalState(const Array<const FiniteElement *> &el,
+                  FaceElementTransformations &Tr,
+                  const IntegrationPoint &eip,
+                  const Array<const Vector *> &elsol,
+                  RBVMSLSBdrPoint &s, RBVMSLSBdrData &b);
 
 public:
    /// Constructor
@@ -412,6 +409,9 @@ public:
    /// Set wbc parameters
    void SetWBCParams(real_t Cb_, real_t Cn_) { Cb = Cb_; Cn = Cn_; };
 
+   /// Select the tangent: 0 legacy (default), 1 exact
+   void SetJacobianType(int jac_) { jac = jac_; }
+
    /// Set the time @a d
    void SetTime(const real_t &t) override
    {
@@ -419,7 +419,7 @@ public:
       c_sol_phi.SetTime(t);
    };
 
-   /// Assemble the outflow boundary residual vectors
+   /// Assemble the weak Dirichlet boundary residual vectors
    void AssembleFaceVector(const Array<const FiniteElement *> &el1,
                            const Array<const FiniteElement *> &el2,
                            FaceElementTransformations &Tr,
@@ -427,7 +427,7 @@ public:
                            const Array<const Vector *> &elrate,
                            const Array<Vector *> &elvect) override;
 
-   /// Assemble the outflow boundary gradient matrices
+   /// Assemble the weak Dirichlet boundary gradient matrices
    void AssembleFaceGrad(const Array<const FiniteElement *>&el1,
                          const Array<const FiniteElement *>&el2,
                          FaceElementTransformations &Tr,

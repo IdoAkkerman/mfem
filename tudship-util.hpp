@@ -240,7 +240,9 @@ private:
       lnorm.SetSize(nvar);
       for (int i = 0; i < nvar; ++i)
       {
-         Vector r_i(r.GetData() + bOffsets[i], bOffsets[i+1] - bOffsets[i]);
+         // Read on the host (the residual may live on a device)
+         Vector r_i(const_cast<real_t*>(r.HostRead()) + bOffsets[i],
+                    bOffsets[i+1] - bOffsets[i]);
 #ifdef MFEM_USE_MPI
          if (parallel)
          {

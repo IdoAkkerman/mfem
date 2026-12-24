@@ -114,6 +114,41 @@ prbvms -m von-karman-nurbs.mesh -r 4 -o 2 \
 
 
 ---
+## Pointwise physics and libCEED: `rbvms-ls`
+
+The physics of the `rbvms-ls` integrators (RBVMS momentum and continuity,
+level-set SUPG, the weak normal boundary condition, the smoothed Heaviside)
+is written once, as pointwise functions in `qf_rbvms_ls.h`. The CPU
+integrators (`integrator.cpp`) and the libCEED QFunctions
+(`qf_rbvms_ls_ceed.h`) both call these functions. `rbvms_ls_test` checks the
+pointwise tangents against finite differences and the element residuals and
+Jacobians against a frozen copy of the original code (`test/`).
+
+Options (the defaults keep the original behaviour):
+
+- `-d <device>`: device, e.g. `ceed-cpu` or `ceed-cuda:/gpu/cuda/gen`.
+- `-ceed`: evaluate the interior integrator (residual and matrix-free
+  Jacobian action) with libCEED. Needs a ceed device, `-jac 1` or `-jac 2`
+  and `-pc 0`. The weak boundary condition and the redistancing
+  (`dist_solver`) stay on the CPU.
+- `-jac 0|1|2`: 0 the original approximate Jacobian, with the force of the
+  last residual evaluation; 1 the same with the force evaluated at each
+  point; 2 the exact Jacobian.
+- `-pc 1|0`: block ILU preconditioner (default) or none.
+- `-kd <n>`: FGMRES restart length (default 50). Without a preconditioner the
+  restarted FGMRES stalls on the continuity equation; use `-kd 1000` on small
+  meshes.
+
+`rbvms_ls_ceed_test -d ceed-cpu` (or a CUDA device) compares the libCEED
+residual and Jacobian action with the CPU form. A short dambreak with the
+libCEED path, on the CPU or on the GPU:
+```
+rbvms-ls -m ../../data/square-nurbs.mesh -r 2 -o 1 -l dambreak.so \
+--normal-bdr 1 -s 45 -dt 0.01 -tf 0.03 -nsk0 1 -nsk1 0 -lt 1e-6 \
+-li 1000 -kd 1000 -jac 1 -pc 0 -d ceed-cuda:/gpu/cuda/gen -ceed
+```
+
+---
 ## H(div) velocity on NURBS meshes: `rbvms-ls-hdiv`
 
 `rbvms-ls-hdiv` is a version of `rbvms-ls` with the velocity in an H(div)

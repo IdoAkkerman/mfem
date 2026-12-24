@@ -1,0 +1,26 @@
+Device configuration: ceed-cpu,cpu
+libCEED backend: /cpu/self/avx/blocked
+Memory configuration: host-std
+data/inline-quad.mesh: NE = 256, order 1, tangent legacy: residual diff (u, p, phi) = 1.60465e-16 2.08444e-15 2.93075e-16; Jacobian diff = 4.07708e-16 2.81918e-15 4.06562e-16
+data/inline-quad.mesh: NE = 256, order 1, tangent exact : residual diff (u, p, phi) = 1.60465e-16 2.08444e-15 2.93075e-16; Jacobian diff = 4.19998e-16 5.5102e-14 3.25249e-16
+data/inline-quad.mesh (dambreak initial state): NE = 256, order 1, tangent legacy: residual diff (u, p, phi) = 1.85756e-16 2.82931e-16 0; Jacobian diff = 3.69763e-16 1.13091e-15 4.93841e-16
+data/inline-quad.mesh (dambreak initial state): NE = 256, order 1, tangent exact : residual diff (u, p, phi) = 1.85756e-16 2.82931e-16 0; Jacobian diff = 2.48071e-16 1.87035e-15 4.93841e-16
+data/inline-quad.mesh: NE = 64, order 2, tangent legacy: residual diff (u, p, phi) = 2.44864e-16 1.77519e-16 3.74281e-16; Jacobian diff = 3.41918e-16 1.0079e-15 3.11063e-16
+data/inline-quad.mesh: NE = 64, order 2, tangent exact : residual diff (u, p, phi) = 2.44864e-16 1.77519e-16 3.74281e-16; Jacobian diff = 5.21873e-16 3.44072e-15 4.66593e-16
+data/inline-quad.mesh (dambreak initial state): NE = 64, order 2, tangent legacy: residual diff (u, p, phi) = 1.0523e-16 2.65248e-16 0; Jacobian diff = 3.70077e-16 7.48123e-16 4.70484e-16
+data/inline-quad.mesh (dambreak initial state): NE = 64, order 2, tangent exact : residual diff (u, p, phi) = 1.0523e-16 2.65248e-16 0; Jacobian diff = 3.09963e-16 9.21548e-16 4.70484e-16
+data/square-nurbs.mesh: NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 3.63639e-16 3.65198e-16 8.84436e-16; Jacobian diff = 8.98713e-16 1.66937e-14 3.79982e-16
+data/square-nurbs.mesh: NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 3.63639e-16 3.65198e-16 8.84436e-16; Jacobian diff = 5.3508e-16 1.58491e-15 5.69976e-16
+data/square-nurbs.mesh (dambreak initial state): NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 1.61187e-16 2.82931e-16 0; Jacobian diff = 1.3089e-16 9.12274e-15 5.60416e-16
+data/square-nurbs.mesh (dambreak initial state): NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 1.61187e-16 2.82931e-16 0; Jacobian diff = 2.65367e-16 2.07177e-14 5.60416e-16
+data/square-nurbs.mesh: NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 2.31911e-16 3.37048e-16 2.31611e-16; Jacobian diff = 4.23316e-16 1.36268e-14 3.18731e-16
+data/square-nurbs.mesh: NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 2.31911e-16 3.37048e-16 2.31611e-16; Jacobian diff = 1.41936e-16 9.99524e-15 2.12487e-16
+data/square-nurbs.mesh (dambreak initial state): NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 1.69929e-17 1.41466e-16 0; Jacobian diff = 6.51738e-16 6.17317e-13 4.27428e-16
+data/square-nurbs.mesh (dambreak initial state): NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 1.69929e-17 1.41466e-16 0; Jacobian diff = 3.59247e-16 6.17271e-13 4.27428e-16
+data/disc-nurbs.mesh: NE = 20, order 2, tangent legacy: residual diff (u, p, phi) = 2.76465e-16 3.39231e-15 2.30857e-16; Jacobian diff = 6.4109e-16 4.78612e-14 5.2636e-16
+data/disc-nurbs.mesh: NE = 20, order 2, tangent exact : residual diff (u, p, phi) = 2.76465e-16 3.39231e-15 2.30857e-16; Jacobian diff = 4.04267e-16 4.64821e-14 2.33938e-16
+data/disc-nurbs.mesh (dambreak initial state): NE = 20, order 2, tangent legacy: residual diff (u, p, phi) = 1.65872e-16 3.07979e-16 0; Jacobian diff = 2.65214e-16 1.9529e-14 2.32517e-16
+data/disc-nurbs.mesh (dambreak initial state): NE = 20, order 2, tangent exact : residual diff (u, p, phi) = 1.65872e-16 3.07979e-16 0; Jacobian diff = 3.96784e-16 1.31042e-14 2.32517e-16
+data/inline-hex.mesh: NE = 64, order 1, tangent legacy: residual diff (u, p, phi) = 2.63465e-16 5.97465e-16 1.91681e-16; Jacobian diff = 5.18066e-16 1.50709e-14 2.51149e-16
+data/inline-hex.mesh: NE = 64, order 1, tangent exact : residual diff (u, p, phi) = 2.63465e-16 5.97465e-16 1.91681e-16; Jacobian diff = 7.03572e-16 3.50926e-15 3.13936e-16
+PASSED (0 failures)

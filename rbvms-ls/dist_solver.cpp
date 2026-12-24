@@ -6,6 +6,7 @@
 //------------------------------------------------------------------------------
 
 #include "dist_solver.hpp"
+#include "qf_rbvms_ls.h"
 
 using namespace mfem;
 
@@ -13,20 +14,28 @@ using namespace mfem;
 real_t Heaviside::epsilon = 1e-10;
 real_t Heaviside::eps = 2.0;
 
+// Parameters of the pointwise interface functions of qf_rbvms_ls.h
+static RBVMSLSParams HeavisideParams(int dim)
+{
+   RBVMSLSParams prm = {};
+   prm.hv_eps = Heaviside::eps;
+   prm.hv_tiny = Heaviside::epsilon;
+   prm.dim = dim;
+   return prm;
+}
+
 // Compute element size
 real_t Heaviside::h(Vector &grad_phi, DenseMatrix &Gij)
 {
-   int dim = grad_phi.Size();
-   real_t gGg = 0.0;
-   for (int j = 0; j < dim; j++)
+   const int dim = grad_phi.Size();
+   const RBVMSLSParams prm = HeavisideParams(dim);
+   double g[RLS_MAX_DIM], G[RLS_MAX_DIM][RLS_MAX_DIM];
+   for (int i = 0; i < dim; i++)
    {
-      real_t gj = grad_phi[j];
-      for (int i = 0; i < dim; i++)
-      {
-         gGg += Gij(i,j)*grad_phi[i]*gj;
-      }
+      g[i] = grad_phi[i];
+      for (int j = 0; j < dim; j++) { G[i][j] = Gij(i,j); }
    }
-   return grad_phi.Norml2()/sqrt(fmax(gGg, epsilon));
+   return rls_hv_h(&prm, dim, g, G);
 }
 
 real_t Heaviside::h(Vector &grad_phi, ElementTransformation &Tr)
@@ -47,18 +56,7 @@ real_t Heaviside::rphi(real_t &phi, real_t &h)
 // Smooth step function
 real_t Heaviside::step(real_t &rphi)
 {
-   if (rphi < -1.0)
-   {
-      return 0.0;
-   }
-   else if (rphi > 1.0)
-   {
-      return 1.0;
-   }
-   else
-   {
-      return (1.0 + sin(M_PI*rphi/2))/2;
-   }
+   return rls_hv_step(rphi);
 }
 
 real_t Heaviside::step(real_t &phi, Vector &grad_phi, DenseMatrix &Gij)
@@ -94,18 +92,8 @@ real_t Heaviside::sign(real_t &phi, Vector &grad_phi, ElementTransformation &Tr)
 // Smooth dirac distribution
 real_t Heaviside::dirac(real_t &rphi, real_t &h)
 {
-   if (rphi < -1.0)
-   {
-      return 0.0;
-   }
-   else if (rphi > 1.0)
-   {
-      return 0.0;
-   }
-   else
-   {
-      return cos(M_PI*rphi/2)*M_PI/(4*eps*h);
-   }
+   const RBVMSLSParams prm = HeavisideParams(1);
+   return rls_hv_dirac(&prm, rphi, h);
 }
 
 real_t Heaviside::dirac(real_t &phi, Vector &grad_phi,
