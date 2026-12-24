@@ -136,6 +136,26 @@ public:
    double NuMax() const { return nu_max; }
    void ResetStats() { nu_max = 0.0; fail = 0; }
    int Failures() const { return fail; }
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): the QFunctions of
+       qf_shakib_ceed.h on the same quadrature rule. The nodal constraints act
+       through the L-vector maps of the info (map_state: phi and the old state
+       x - dt k; map_dir: S d; map_out: S^T R for -crows 0), as Gather(),
+       ScatterVec() and ScatterMat() do per element on the CPU. The
+       statistics (NuMax(), Failures()) are not available on this path. */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
+
+private:
+   std::vector<char> ceed_ctx;     ///< ShkCeedContext
+   /// L-vector positions of the 4 components of every scalar dof
+   std::vector<int> lpos;
+   /// Nodal S of the constrained nodes at the last residual / linearization
+   std::vector<double> S_res, S_lin;
+   void CeedMapState(bool jac, real_t dt_, const Vector &x, const Vector &k,
+                     Vector &xm, Vector &km);
+   void CeedMapDir(const Vector &d, Vector &dm) const;
+   void CeedMapOut(bool jac, Vector &r) const;
 };
 
 /// Boundary integral [S](4.23) last term, with natural data (5.32)-(5.39).

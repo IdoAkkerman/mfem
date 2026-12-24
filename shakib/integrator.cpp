@@ -10,6 +10,9 @@
 // CONTRIBUTING.md for details.
 
 #include "integrator.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_shakib_ceed.h"
+#endif
 #include <cmath>
 #include <limits>
 
@@ -487,6 +490,179 @@ void SlabConstIntegrator::AssembleElementGrad(
       add_tangent(shape, dshape, D, ip.weight*Tr.Weight()*dt, Ke);
    }
    ScatterMat(Ke, elmats);
+}
+
+// ---------------------------------------------------------------------------
+// SlabConstIntegrator: libCEED path
+// ---------------------------------------------------------------------------
+bool SlabConstIntegrator::GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                                      ceed::TimeDepIntegratorInfo &info)
+{
+#ifdef MFEM_USE_CEED
+   MFEM_VERIFY(fes.Size() == 3 && fes[0]->GetVDim() == 1 &&
+               fes[1]->GetVDim() == 2 && fes[2]->GetVDim() == 1,
+               "SlabConstIntegrator: blocks (scalar, vdim 2, scalar) expected");
+   MFEM_VERIFY(fes[0]->GetMesh()->Dimension() == 2, "2D only");
+   const int nnd = fes[0]->GetNDofs();
+   MFEM_VERIFY(fes[1]->GetNDofs() == nnd && fes[2]->GetNDofs() == nnd,
+               "all blocks must use the same scalar space");
+   // L-vector positions of the components of each node (block L-vector)
+   const int o1 = fes[0]->GetVSize(), o2 = o1 + fes[1]->GetVSize();
+   lpos.resize(4*nnd);
+   for (int i = 0; i < nnd; i++)
+   {
+      lpos[4*i + 0] = fes[0]->DofToVDof(i, 0);
+      lpos[4*i + 1] = o1 + fes[1]->DofToVDof(i, 0);
+      lpos[4*i + 2] = o1 + fes[1]->DofToVDof(i, 1);
+      lpos[4*i + 3] = o2 + fes[2]->DofToVDof(i, 0);
+   }
+   MFEM_VERIFY(!cons || cons->Size() == nnd, "constraint size mismatch");
+
+   ceed_ctx.assign(sizeof(ShkCeedContext), 0);
+   ShkCeedContext &c = *reinterpret_cast<ShkCeedContext *>(ceed_ctx.data());
+   c.prm = P;
+
+   info.residual_loc = shakib_res_qf_loc;
+   info.jacobian_loc = shakib_jac_qf_loc;
+   info.residual_qf = shakib_res_qf;
+   info.jacobian_qf = shakib_jac_qf;
+   // the tangent is stored at the linearization point (12 x 12 per point)
+   info.n_qdata = SHK_CEED_NQD;
+   info.linearize_loc = shakib_lin_qf_loc;
+   info.linearize_qf = shakib_lin_qf;
+   info.state.resize(3); info.rate.resize(3); info.dir.resize(3);
+   for (int f = 0; f < 3; f++)
+   {
+      info.state[f].value = info.state[f].grad = true;
+      info.rate[f].value = true;   // the old state, see map_state
+      info.dir[f] = info.state[f];
+   }
+   info.test_value.assign(3, true);
+   info.test_grad.assign(3, true);
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   // The element Jacobian at the point, as jac2() on the CPU
+   info.n_qcoeff = 4;
+   info.qcoeff = [](ElementTransformation &T, const IntegrationPoint &ip,
+                    real_t *out)
+   {
+      T.SetIntPoint(&ip);
+      const DenseMatrix &Jm = T.Jacobian();
+      for (int i = 0; i < 2; i++)
+      {
+         for (int k = 0; k < 2; k++) { out[2*i + k] = Jm(i, k); }
+      }
+   };
+   info.qcoeff_time_dependent = false;
+   const int qo = qorder;
+   info.rule = [qo](const Array<const FiniteElement *> &fe,
+                    ElementTransformation &) -> const IntegrationRule &
+   {
+      return IntRules.Get(fe[0]->GetGeomType(), qo);
+   };
+   info.map_state = [this](bool jac, real_t, real_t dt_, const Vector &x,
+                           const Vector &k, Vector &xm, Vector &km)
+   { CeedMapState(jac, dt_, x, k, xm, km); };
+   if (cons)
+   {
+      info.map_dir = [this](const Vector &d, Vector &dm) { CeedMapDir(d, dm); };
+      if (!cons->rows)
+      {
+         info.map_out = [this](bool jac, Vector &r) { CeedMapOut(jac, r); };
+      }
+   }
+   return true;
+#else
+   MFEM_CONTRACT_VAR(fes);
+   MFEM_CONTRACT_VAR(info);
+   return false;
+#endif
+}
+
+void SlabConstIntegrator::CeedMapState(bool jac, real_t dt_, const Vector &x,
+                                       const Vector &k, Vector &xm, Vector &km)
+{
+#ifdef MFEM_USE_CEED
+   // The parameters may change between steps (dt_tau, C_tau): refresh the
+   // context, which the library copies before each operator application
+   reinterpret_cast<ShkCeedContext *>(ceed_ctx.data())->prm = P;
+#endif
+   const int n = x.Size();
+   const real_t *xh = x.HostRead(), *kh = k.HostRead();
+   real_t *xmh = xm.HostWrite(), *kmh = km.HostWrite();
+   // old state at the nodes, as Gather(): Yo = f - dt*r
+   for (int i = 0; i < n; i++)
+   {
+      xmh[i] = xh[i];
+      kmh[i] = xh[i] - dt_*kh[i];
+   }
+   if (!cons) { return; }
+   std::vector<double> &Sv = jac ? S_lin : S_res;
+   const int nnd = cons->Size();
+   Sv.assign(16*nnd, 0.0);
+   for (int i = 0; i < nnd; i++)
+   {
+      if (!cons->Has(i)) { continue; }
+      const int *lp = &lpos[4*i];
+      double Y[4] = { xh[lp[0]], xh[lp[1]], xh[lp[2]], xh[lp[3]] };
+      double S[4][4];
+      if (!cons->Apply(i, Y, S))
+      {
+         for (int c = 0; c < 4; c++) { Y[c] = std::numeric_limits<double>::quiet_NaN(); }
+      }
+      for (int c = 0; c < 4; c++)
+      {
+         xmh[lp[c]] = Y[c];
+         for (int d = 0; d < 4; d++) { Sv[16*i + 4*c + d] = S[c][d]; }
+      }
+   }
+}
+
+void SlabConstIntegrator::CeedMapDir(const Vector &d, Vector &dm) const
+{
+   // J_red = J S at the constrained nodes (ScatterMat, columns)
+   const int n = d.Size();
+   const real_t *dh = d.HostRead();
+   real_t *dmh = dm.HostWrite();
+   for (int i = 0; i < n; i++) { dmh[i] = dh[i]; }
+   const int nnd = cons->Size();
+   for (int i = 0; i < nnd; i++)
+   {
+      if (!cons->Has(i)) { continue; }
+      const int *lp = &lpos[4*i];
+      const double *S = &S_lin[16*i];
+      for (int c = 0; c < 4; c++)
+      {
+         double s = 0.0;
+         for (int e = 0; e < 4; e++) { s += S[4*c + e]*dh[lp[e]]; }
+         dmh[lp[c]] = s;
+      }
+   }
+}
+
+void SlabConstIntegrator::CeedMapOut(bool jac, Vector &r) const
+{
+   // -crows 0: S^T R at the constrained nodes (ScatterVec: the dependent rows
+   // keep their raw residual; ScatterMat: all rows)
+   real_t *rh = r.HostReadWrite();
+   const std::vector<double> &Sv = jac ? S_lin : S_res;
+   const int nnd = cons->Size();
+   for (int i = 0; i < nnd; i++)
+   {
+      if (!cons->Has(i)) { continue; }
+      const int *lp = &lpos[4*i];
+      const double *S = &Sv[16*i];
+      double R[4] = { rh[lp[0]], rh[lp[1]], rh[lp[2]], rh[lp[3]] }, o[4];
+      for (int d = 0; d < 4; d++)
+      {
+         bool dep = !jac;
+         for (int c = 0; c < 4 && dep; c++) { if (S[4*c + d] != 0.0) { dep = false; } }
+         if (dep) { o[d] = R[d]; continue; }
+         o[d] = 0.0;
+         for (int c = 0; c < 4; c++) { o[d] += S[4*c + d]*R[c]; }
+      }
+      for (int d = 0; d < 4; d++) { rh[lp[d]] = o[d]; }
+   }
 }
 
 // ---------------------------------------------------------------------------

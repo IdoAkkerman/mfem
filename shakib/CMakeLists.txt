@@ -15,7 +15,7 @@
 add_mfem_miniapp(shakib_qf_test
   MAIN shakib_qf_test.cpp
   EXTRA_SOURCES integrator.cpp
-  EXTRA_HEADERS qf_shakib.h integrator.hpp
+  EXTRA_HEADERS qf_shakib.h qf_shakib_ceed.h integrator.hpp
   LIBRARIES mfem)
 
 add_test(NAME shakib_qf_test COMMAND $<TARGET_FILE:shakib_qf_test>)
@@ -23,7 +23,7 @@ add_test(NAME shakib_qf_test COMMAND $<TARGET_FILE:shakib_qf_test>)
 add_mfem_miniapp(shakib
   MAIN shakib.cpp
   EXTRA_SOURCES integrator.cpp
-  EXTRA_HEADERS qf_shakib.h integrator.hpp cases.hpp
+  EXTRA_HEADERS qf_shakib.h qf_shakib_ceed.h integrator.hpp cases.hpp
   LIBRARIES mfem)
 
 add_mfem_miniapp(shakib-s1
@@ -37,3 +37,18 @@ add_test(NAME shakib_s1 COMMAND $<TARGET_FILE:shakib-s1> -nmax 256 -o shakib_s1_
 add_test(NAME shakib_S2_np${MFEM_MPI_NP}
   COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP} $<TARGET_FILE:shakib>
   -case S2 -dc quad -dcz 0 -cfl 10 -ts 20 -vs -1 -pe 0 -o shakib_smoke -check 1e-3)
+
+if (MFEM_USE_CEED)
+  # libCEED path of the volume integrator on /cpu/self (only in libCEED
+  # builds): S2 as the smoke test above, with the matrix-free Jacobian and
+  # GMRES without a preconditioner; and the operator check (residual and
+  # Jacobian action vs. the CPU integrator; U set, -crows 0: all three
+  # constraint maps).
+  add_test(NAME shakib_ceed_S2_np2
+    COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:shakib>
+    -case S2 -dc quad -dcz 0 -cfl 10 -ts 20 -vs -1 -pe 0 -o shakib_ceed_smoke
+    -check 1e-3 -d ceed-cpu -ceed -pc -1 -kdim 300 -lit 3000)
+  add_test(NAME shakib_ceed_check_np2
+    COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:shakib>
+    -case S5 -vars U -crows 0 -dc quad -dcz 0 -cfl 10 -d ceed-cpu -check-ceed)
+endif()

@@ -175,6 +175,8 @@ int main(int argc, char *argv[])
 
    double check_tol = 0.0;
    int cons_rows = 1;
+   string device_config = "cpu";
+   bool use_ceed = false, check_ceed = false;
    OptionsParser args(argc, argv);
    args.AddOption(&case_name, "-case", "--case", "Test case (S2-S7, H1, H1b, H2-H5).");
    args.AddOption(&vars, "-vars", "--variables", "Variable set: V, U, rho, p.");
@@ -206,7 +208,8 @@ int main(int argc, char *argv[])
    args.AddOption(&lin_rtol, "-lrt", "--linear-rtol", "GMRES relative tolerance.");
    args.AddOption(&lin_maxit, "-lit", "--linear-maxit", "GMRES maximum iterations.");
    args.AddOption(&kdim, "-kdim", "--krylov-dim", "GMRES restart.");
-   args.AddOption(&prec_type, "-pc", "--prec", "0: ILU, 1: BoomerAMG, 2: Jacobi.");
+   args.AddOption(&prec_type, "-pc", "--prec",
+                  "0: ILU, 1: BoomerAMG, 2: Jacobi, -1: none (needed with -ceed).");
    args.AddOption(&ilu_fill, "-ilu", "--ilu-fill", "ILU level of fill.");
    args.AddOption(&prefix, "-o", "--output", "Output prefix (default: case_vars).");
    args.AddOption(&vis_every, "-vs", "--vis-steps", "ParaView output every n steps (0: end only, <0 never).");
@@ -221,9 +224,21 @@ int main(int argc, char *argv[])
                   "Equations at constrained nodes: 1 raw free rows, 0 S^T R.");
    args.AddOption(&check_tol, "-check", "--check",
                   "Smoke test: exit code 1 unless the final relative residual is finite and below this (>0).");
+   args.AddOption(&device_config, "-d", "--device",
+                  "Device configuration, e.g. cpu, ceed-cpu, ceed-cuda:/gpu/cuda/gen.");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed", "--no-libceed",
+                  "Evaluate the volume integrator with libCEED (needs a ceed "
+                  "device and -pc -1).");
+   args.AddOption(&check_ceed, "-check-ceed", "--check-ceed", "-no-check-ceed",
+                  "--no-check-ceed", "Compare the libCEED and CPU residual and "
+                  "Jacobian action at perturbed initial states, then exit.");
    args.Parse();
    if (!args.Good()) { if (myid == 0) { args.PrintUsage(cout); } return 1; }
    if (myid == 0) { args.PrintOptions(cout); }
+   Device device(device_config.c_str());
+   if (myid == 0) { device.Print(); }
+   MFEM_VERIFY(!use_ceed || prec_type == -1, "-ceed needs -pc -1: the "
+               "preconditioners need the assembled Jacobian");
    MFEM_VERIFY(ode_type == 21, "the constant-in-time slab is only valid with "
                "backward Euler (ODE solver 21), PLAN.md 4.2");
    if (prefix.empty()) { prefix = case_name + "_" + vars; }
@@ -326,6 +341,7 @@ int main(int argc, char *argv[])
 
    auto apply_constraints = [&]()
    {
+      g0.HostReadWrite(); g1.HostReadWrite(); g2.HostReadWrite();
       for (int i = 0; i < nd; i++)
       {
          if (!cons.Has(i)) { continue; }
@@ -345,20 +361,26 @@ int main(int argc, char *argv[])
          g1(fes_v.DofToVDof(i, 1)) = Y[2]; g2(i) = Y[3];
       }
    };
+   // (the block aliases and the grid functions are synchronized explicitly
+   // for device runs; no-ops on the host)
    auto to_true = [&]()
    {
       g0.GetTrueDofs(x.GetBlock(0));
       g1.GetTrueDofs(x.GetBlock(1));
       g2.GetTrueDofs(x.GetBlock(2));
+      x.SyncFromBlocks();
    };
    auto from_true = [&]()
    {
+      x.SyncToBlocks();
       g0.SetFromTrueDofs(x.GetBlock(0));
       g1.SetFromTrueDofs(x.GetBlock(1));
       g2.SetFromTrueDofs(x.GetBlock(2));
+      g0.HostReadWrite(); g1.HostReadWrite(); g2.HostReadWrite();
    };
    auto prim_to_nodes = [&](const PrimFun &f, double t)
    {
+      g0.HostWrite(); g1.HostWrite(); g2.HostWrite();
       for (int i = 0; i < nd; i++)
       {
          double qv[5];
@@ -375,17 +397,10 @@ int main(int argc, char *argv[])
    apply_constraints();
    to_true();
 
-   // Form and integrators
-   ParBlockTimeDepNonlinearForm form(pspaces);
-   SlabConstIntegrator *vol = new SlabConstIntegrator(P, &fes_s, qorder);
-   vol->SetConstraints(&cons);
-   form.AddTimeDepDomainIntegrator(vol);
+   // Boundary data and markers of the boundary integrators
    Array<int> bmark_free(nattr), bmark_wall(nattr);
    bmark_free = 0; bmark_wall = 0;
-   BoundaryIntegrator *bfree = new BoundaryIntegrator(P, &fes_s, nattr);
-   BoundaryIntegrator *bwall = new BoundaryIntegrator(P, &fes_s, nattr);
-   bfree->SetConstraints(&cons);
-   bwall->SetConstraints(&cons);
+   std::vector<ShkBdrData> bnat(nattr);
    for (int a = 1; a <= nattr; a++)
    {
       ShkBdrData nat = {0, 0, 0, 0, 0.0};
@@ -396,14 +411,8 @@ int main(int argc, char *argv[])
       }
       if (a == 2 && out_noheat) { nat.no_heat = 1; }
       if (a == 2 && out_novisc) { nat.no_visc = 1; }
-      bfree->Data(a) = nat;
-      bwall->Data(a) = nat;
+      bnat[a-1] = nat;
       if (wall) { bmark_wall[a-1] = 2; } else { bmark_free[a-1] = 1; }
-   }
-   if (nattr > 0)
-   {
-      form.AddTimeDepBdrFaceIntegrator(bfree, bmark_free);
-      form.AddTimeDepBdrFaceIntegrator(bwall, bmark_wall);
    }
    // Essential dofs = dependent components
    Array<int> m0, m1, m2, l0, l1, l2;
@@ -429,7 +438,146 @@ int main(int argc, char *argv[])
       }
    }
    Array<Vector*> rhs({nullptr, nullptr, nullptr});
-   form.SetEssentialTrueDofs(ess, rhs);
+
+   // Form and integrators (the volume integrator optionally on libCEED; the
+   // boundary integrators always on the CPU)
+   auto make_form = [&](bool ceed, SlabConstIntegrator *&vol_)
+   {
+      ParBlockTimeDepNonlinearForm *f = new ParBlockTimeDepNonlinearForm(pspaces);
+      vol_ = new SlabConstIntegrator(P, &fes_s, qorder);
+      vol_->SetConstraints(&cons);
+      f->AddTimeDepDomainIntegrator(vol_);
+      BoundaryIntegrator *bfree = new BoundaryIntegrator(P, &fes_s, nattr);
+      BoundaryIntegrator *bwall = new BoundaryIntegrator(P, &fes_s, nattr);
+      bfree->SetConstraints(&cons);
+      bwall->SetConstraints(&cons);
+      for (int a = 1; a <= nattr; a++)
+      {
+         bfree->Data(a) = bnat[a-1];
+         bwall->Data(a) = bnat[a-1];
+      }
+      if (nattr > 0)
+      {
+         f->AddTimeDepBdrFaceIntegrator(bfree, bmark_free);
+         f->AddTimeDepBdrFaceIntegrator(bwall, bmark_wall);
+      }
+      else { delete bfree; delete bwall; }
+      f->SetEssentialTrueDofs(ess, rhs);
+      if (ceed) { f->UseCeed(); }
+      return unique_ptr<ParBlockTimeDepNonlinearForm>(f);
+   };
+   SlabConstIntegrator *vol = nullptr;
+   unique_ptr<ParBlockTimeDepNonlinearForm> form_ptr = make_form(use_ceed, vol);
+   ParBlockTimeDepNonlinearForm &form = *form_ptr;
+   if (myid == 0)
+   {
+      cout << "volume integrator: " << (use_ceed ? "libCEED" : "CPU") << endl;
+   }
+
+   if (check_ceed)
+   {
+      // libCEED vs CPU at perturbed initial states (the perturbation k moves
+      // the free and, through phi, the dependent constrained values)
+      SlabConstIntegrator *vc = nullptr, *vg = nullptr;
+      unique_ptr<ParBlockTimeDepNonlinearForm> fc = make_form(false, vc),
+                                               fg = make_form(true, vg);
+      BlockVector k(toff), d(toff), yc(toff), yg(toff);
+      double worst[2] = {0.0, 0.0};
+      for (int kz = 1; kz >= 0; kz--)
+         for (double dtc : {1e-3, 0.1, 1.0})
+         {
+            P.dt_tau = dtc;
+            P.cfl = cfl;
+            k.Randomize(1 + myid); d.Randomize(7 + myid);
+            // scaled to the state: a perturbation of 1e-2 |Y| per unit time
+            // (kz = 0: k = 0, the first Newton iterate)
+            for (int i = 0; i < k.Size(); i++)
+            {
+               k(i) = kz*2e-2*(k(i) - 0.5)*fabs(x(i))/dtc;
+               d(i) = (d(i) - 0.5)*fabs(x(i));
+            }
+            // no direction at the essential dofs (identity rows)
+            for (int b = 0; b < 3; b++)
+            {
+               for (int i : *ess[b]) { d(toff[b] + i) = 0.0; }
+            }
+         for (auto *f : {fc.get(), fg.get()})
+         {
+            f->SetTimeAndStep(0.0, dtc);
+            f->SetInitialSolution(x);
+         }
+         fc->Mult(k, yc);
+         fg->Mult(k, yg);
+         auto reldiff = [&](const Vector &a, const Vector &b)
+         {
+            Vector e(a);
+            e -= b;
+            double ne = e.Normlinf(), na = a.Normlinf(), g[2], l[2] = {ne, na};
+            MPI_Allreduce(l, g, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+            return g[0]/(g[1] > 0.0 ? g[1] : 1.0);
+         };
+         const double er = reldiff(yc, yg);
+         fc->GetGradient(k).Mult(d, yc);
+         fg->GetGradient(k).Mult(d, yg);
+         const double ej = reldiff(yc, yg);
+         // k = 0 (a uniform state is a point where the DC nu is not
+         // continuous in grad Y): information only, see the report
+         if (kz)
+         {
+            worst[0] = std::max(worst[0], er);
+            worst[1] = std::max(worst[1], ej);
+         }
+         if (myid == 0)
+         {
+            cout << "check-ceed dt " << dtc << (kz ? "" : " (k = 0)")
+                 << ": residual rel. diff " << er
+                 << ", Jacobian action rel. diff " << ej << endl;
+         }
+         {
+            // central finite difference of the CPU residual in direction d
+            BlockVector kp(toff), km(toff), rp(toff), rm(toff), fd(toff);
+            double eps = 1e-6*k.Normlinf(), epsg;
+            MPI_Allreduce(&eps, &epsg, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+            eps = epsg + 1e-7;
+            add(k, eps, d, kp); add(k, -eps, d, km);
+            fc->Mult(kp, rp); fc->Mult(km, rm);
+            subtract(1.0/(2*eps), rp, rm, fd);
+            fc->GetGradient(k).Mult(d, yc);
+            const double fc_ = reldiff(fd, yc), fg_ = reldiff(fd, yg);
+            if (myid == 0)
+            {
+               cout << "   central FD of the CPU residual vs CPU Jacobian " << fc_
+                    << ", vs libCEED Jacobian " << fg_ << endl;
+            }
+         }
+      }
+      {
+         // timing of the residual and of the Jacobian action (10 each)
+         StopWatch sw;
+         double tm[4];
+         int ti = 0;
+         for (auto *f : {fc.get(), fg.get()})
+         {
+            sw.Clear(); sw.Start();
+            for (int i = 0; i < 10; i++) { f->Mult(k, yc); }
+            sw.Stop(); tm[ti++] = sw.RealTime()/10;
+            Operator &J = f->GetGradient(k);
+            sw.Clear(); sw.Start();
+            for (int i = 0; i < 10; i++) { J.Mult(d, yc); }
+            sw.Stop(); tm[ti++] = sw.RealTime()/10;
+         }
+         if (myid == 0)
+         {
+            cout << "check-ceed timing [s]: CPU residual " << tm[0]
+                 << ", CPU Jacobian action (assembled) " << tm[1]
+                 << ", libCEED residual " << tm[2]
+                 << ", libCEED Jacobian action " << tm[3] << endl;
+         }
+      }
+      const bool ok = worst[0] < 1e-10 && worst[1] < 1e-10;
+      if (myid == 0) { cout << "check-ceed " << (ok ? "PASSED" : "FAILED") << endl; }
+      return ok ? 0 : 1;
+   }
 
    // Solvers
    MonolithicPrec prec(prec_type, ilu_fill);
@@ -440,7 +588,7 @@ int main(int argc, char *argv[])
    gmres.SetMaxIter(lin_maxit);
    gmres.SetKDim(kdim);
    gmres.SetPrintLevel(lin_pl);
-   gmres.SetPreconditioner(prec);
+   if (prec_type >= 0) { gmres.SetPreconditioner(prec); }
    SafeNewton newton(MPI_COMM_WORLD);
    newton.iterative_mode = true;
    newton.SetSolver(gmres);
@@ -598,7 +746,8 @@ int main(int argc, char *argv[])
       from_true();
       apply_constraints();
       to_true();
-      double nu = vol->NuMax(), nug;
+      // nu_max: statistics of the CPU integrator only (-1 with libCEED)
+      double nu = use_ceed ? -1.0 : vol->NuMax(), nug;
       MPI_Allreduce(&nu, &nug, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
       double r = steady_residual(t);
       rel = r/r0;
@@ -645,9 +794,11 @@ int main(int argc, char *argv[])
       form.SetInitialSolution(x);
       form.GetBoundaryFlux(zero, fm, flux);
       ParGridFunction f0(&fes_s), f1(&fes_v), f2(&fes_s);
+      flux.SyncToBlocks();
       f0.SetFromTrueDofs(flux.GetBlock(0));
       f1.SetFromTrueDofs(flux.GetBlock(1));
       f2.SetFromTrueDofs(flux.GetBlock(2));
+      f0.HostRead(); f1.HostRead(); f2.HostRead();
       // wall nodes
       Array<int> onwall(nd);
       onwall = 0;
