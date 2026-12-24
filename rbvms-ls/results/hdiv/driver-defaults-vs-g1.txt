@@ -1,0 +1,120 @@
+hdiv-dam
+   log identical                          True
+   Newton norms (count)                   81 vs 81
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-ldc
+   log identical                          True
+   Newton norms (count)                   57 vs 57
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-mms
+   log identical                          True
+   Newton norms (count)                   39 vs 39
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+sharp-dam
+   log identical                          True
+   Newton norms (count)                   75 vs 75
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      False
+   fields max diff/max                    0.00e+00
+split-dam
+   log identical                          True
+   Newton norms (count)                   84 vs 84
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+split-ldc
+   log identical                          True
+   Newton norms (count)                   57 vs 57
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-dam
+   log identical                          True
+   Newton norms (count)                   75 vs 75
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-ldc
+   log identical                          True
+   Newton norms (count)                   51 vs 51
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-mms
+   log identical                          True
+   Newton norms (count)                   39 vs 39
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+sharp-dam
+   log identical                          True
+   Newton norms (count)                   63 vs 63
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      False
+   fields max diff/max                    0.00e+00
+split-dam
+   log identical                          True
+   Newton norms (count)                   78 vs 78
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+split-ldc
+   log identical                          True
+   Newton norms (count)                   54 vs 54
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               0.00e+00
+   dat its identical                      True
+   fields max diff/max                    0.00e+00

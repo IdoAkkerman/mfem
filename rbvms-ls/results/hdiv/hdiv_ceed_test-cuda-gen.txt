@@ -1,0 +1,6 @@
+Device configuration: ceed-cuda,cuda,cpu
+libCEED backend: /gpu/cuda/gen
+Memory configuration: host-std,cuda
+Use GPU-aware MPI:    no
+/home/ido/software/libCEED-src/backends/cuda/ceed-cuda-compile.cpp:618 in CeedRunKernelDimSharedCore_Cuda(): CUDA_ERROR_INVALID_VALUE
+timeout: the monitored command dumped core

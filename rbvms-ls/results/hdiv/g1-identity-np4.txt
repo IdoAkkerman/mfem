@@ -1,0 +1,82 @@
+hdiv-dam
+   log identical                          False
+   Newton norms (count)                   75 vs 75
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  2
+      < ||div u||               = 1.334254e-11
+      > ||div u||               = 1.334255e-11
+      < 4    0.2127   8.3e-16     3.9e-15   8.6e-16
+      > 4    0.2127   7.8e-16     3.7e-15   8.1e-16
+   dat vol/div max rel diff               8.11e-07
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-ldc
+   log identical                          False
+   Newton norms (count)                   51 vs 51
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  3
+      < 1       0.5   1.1e-16     2.2e-16   1.1e-16
+      > 1       0.5         0           0         0
+      < 1       0.5   4.4e-16     8.9e-16   4.4e-16
+      > 1       0.5   5.6e-16     1.1e-15   5.6e-16
+      < 1       0.5   2.4e-15     4.9e-15   2.4e-15
+      > 1       0.5   2.2e-15     4.4e-15   2.2e-15
+   dat vol/div max rel diff               4.07e-10
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+hdiv-mms
+   log identical                          False
+   Newton norms (count)                   39 vs 39
+   Newton norms max rel diff              3.15e-03
+   Newton norms max |diff|/max norm       5.46e-17
+   FGMRES iteration lines identical       True
+   other differing lines                  3
+      < ||div u||               = 1.160455e-13
+      > ||div u||               = 1.160464e-13
+      < 1       0.5   1.2e-15     2.4e-15     5e-16
+      > 1       0.5   1.1e-15     2.2e-15   4.6e-16
+      < 1       0.5   1.1e-15     2.2e-15   2.5e-16
+      > 1       0.5   1.3e-15     2.7e-15     3e-16
+   dat vol/div max rel diff               8.05e-06
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+sharp-dam
+   log identical                          False
+   Newton norms (count)                   63 vs 63
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  1
+      < ||div u||               = 1.397358e-10
+      > ||div u||               = 1.397355e-10
+   dat vol/div max rel diff               2.17e-06
+   dat its identical                      False
+   fields max diff/max                    0.00e+00
+split-dam
+   log identical                          False
+   Newton norms (count)                   78 vs 78
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  2
+      < ||div u||               = 1.988073e-11
+      > ||div u||               = 1.988072e-11
+      < 3    0.2122   5.6e-17     2.6e-16   5.7e-17
+      > 3    0.2122   2.8e-17     1.3e-16   2.9e-17
+   dat vol/div max rel diff               5.79e-07
+   dat its identical                      True
+   fields max diff/max                    0.00e+00
+split-ldc
+   log identical                          False
+   Newton norms (count)                   54 vs 54
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  0
+   dat vol/div max rel diff               5.36e-10
+   dat its identical                      True
+   fields max diff/max                    0.00e+00

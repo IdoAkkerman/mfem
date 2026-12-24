@@ -1,0 +1,110 @@
+dam-o1
+   log identical                          False
+   Newton norms (count)                   33 vs 33
+   Newton norms max rel diff              0.00e+00
+   Newton norms max |diff|/max norm       0.00e+00
+   FGMRES iteration lines identical       True
+   other differing lines                  5
+      < 3    0.2514   5.6e-16     2.2e-15   6.4e-16
+      > 3    0.2514     5e-16       2e-15   5.7e-16
+      < ||div u||               = 1.238593e-07
+      > ||div u||               = 1.238592e-07
+      < Volume after redistance = 2.513849e-01
+      > Volume after redistance = 2.513848e-01
+      < ||div u||               = 6.231160e-08
+      > ||div u||               = 6.231153e-08
+      < ||div u||               = 3.178007e-08
+      > ||div u||               = 3.178003e-08
+   dat vol/div max rel diff               1.62e-03
+   dat its identical                      True
+dam-o1-exact
+   log identical                          False
+   Newton norms (count)                   36 vs 36
+   Newton norms max rel diff              2.19e-03
+   Newton norms max |diff|/max norm       4.44e-17
+   FGMRES iteration lines identical       True
+   other differing lines                  4
+      < ||div u||               = 4.049513e-12
+      > ||div u||               = 4.049509e-12
+      < Volume after redistance = 2.513849e-01
+      > Volume after redistance = 2.513848e-01
+      < ||div u||               = 2.354450e-11
+      > ||div u||               = 2.354333e-11
+      < ||div u||               = 5.305667e-11
+      > ||div u||               = 5.305711e-11
+   dat vol/div max rel diff               1.62e-03
+   dat its identical                      True
+dam-o2
+   log identical                          False
+   Newton norms (count)                   27 vs 27
+   Newton norms max rel diff              1.47e-02
+   Newton norms max |diff|/max norm       9.02e-18
+   FGMRES iteration lines identical       True
+   other differing lines                  4
+      < Volume after redistance = 3.266168e-01
+      > Volume after redistance = 3.266167e-01
+      < ||div u||               = 3.457568e-08
+      > ||div u||               = 3.456926e-08
+      < 5    0.3293     7e-14     2.1e-13   1.1e-13
+      > 5    0.3293   7.1e-14     2.1e-13   1.1e-13
+      < ||div u||               = 4.506084e-08
+      > ||div u||               = 4.505760e-08
+   dat vol/div max rel diff               1.86e-04
+   dat its identical                      True
+ldc-o1
+   log identical                          False
+   Newton norms (count)                   27 vs 27
+   Newton norms max rel diff              8.45e-02
+   Newton norms max |diff|/max norm       1.90e-11
+   FGMRES iteration lines identical       True
+   other differing lines                  4
+      < 0       0.5   1.5e-08       3e-08   1.5e-08
+      > 0       0.5   1.7e-08     3.4e-08   1.7e-08
+      < ||div u||               = 8.706580e-11
+      > ||div u||               = 8.706599e-11
+      < 0       0.5   1.4e-08     2.9e-08   1.4e-08
+      > 0       0.5   1.6e-08     3.1e-08   1.6e-08
+      < 0       0.5   1.6e-07     3.3e-07   1.6e-07
+      > 0       0.5   1.6e-07     3.2e-07   1.6e-07
+   dat vol/div max rel diff               1.14e-01
+   dat its identical                      True
+ldc-o2
+   log identical                          False
+   Newton norms (count)                   27 vs 27
+   Newton norms max rel diff              9.93e-01
+   Newton norms max |diff|/max norm       5.27e-10
+   FGMRES iteration lines identical       True
+   other differing lines                  5
+      < 0       0.5   4.2e-08     8.3e-08   5.9e-08
+      > 0       0.5   4.8e-08     9.6e-08   6.8e-08
+      < 1       0.5   1.1e-16     2.2e-16   1.6e-16
+      > 1       0.5         0           0         0
+      < ||div u||               = 5.297154e-12
+      > ||div u||               = 5.294989e-12
+      < ||div u||               = 3.302433e-11
+      > ||div u||               = 3.302179e-11
+      < ||div u||               = 6.184235e-11
+      > ||div u||               = 6.184322e-11
+   dat vol/div max rel diff               1.35e-01
+   dat its identical                      True
+mms-o2
+   log identical                          False
+   Newton norms (count)                   27 vs 27
+   Newton norms max rel diff              3.91e-01
+   Newton norms max |diff|/max norm       9.88e-07
+   FGMRES iteration lines identical       False
+   other differing lines                  16
+      < 0       0.5   1.2e-06     2.5e-06   1.1e-06
+      > 0       0.5   9.7e-08     1.9e-07   8.5e-08
+      < 1       0.5         0           0         0
+      > 1       0.5   5.6e-17     1.1e-16   4.9e-17
+      < Volume after redistance = 4.999988e-01
+      > Volume after redistance = 5.000001e-01
+      < ||div u||               = 2.862575e-09
+      > ||div u||               = 2.473733e-09
+      < Newton/FGMRES its       = 2 / 171
+      > Newton/FGMRES its       = 2 / 170
+      < 0       0.5   3.4e-07     6.7e-07   2.5e-07
+      > 0       0.5   7.1e-06     1.4e-05   5.4e-06
+   dat vol/div max rel diff               1.86e+00
+   dat its identical                      False

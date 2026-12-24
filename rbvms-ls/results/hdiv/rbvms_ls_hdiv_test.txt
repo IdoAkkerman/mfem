@@ -1,0 +1,14 @@
+A. pointwise tangents vs finite differences: 57300 checks, 0 failures
+B/C. square-nurbs.mesh  ref 2 order 1 nurbs ls: vs original: residual 6.60e-16, Jacobian 7.99e-16, bdr residual 1.77e-16, bdr Jacobian 3.49e-16; exact Jacobian vs FD 5.28e-08
+B/C. square-nurbs.mesh  ref 2 order 1 split ls: vs original: residual 8.38e-16, Jacobian 1.33e-15, bdr residual 1.77e-16, bdr Jacobian 3.71e-16; exact Jacobian vs FD 2.56e-08
+B/C. square-nurbs.mesh  ref 2 order 1 sharp   : vs original: residual 1.99e-15, Jacobian 2.77e-15, bdr residual 2.64e-16, bdr Jacobian 4.11e-16
+B/C. square-nurbs.mesh  ref 1 order 2 nurbs ls: vs original: residual 4.37e-16, Jacobian 7.08e-16, bdr residual 3.03e-16, bdr Jacobian 5.67e-16; exact Jacobian vs FD 1.12e-08
+B/C. square-nurbs.mesh  ref 1 order 2 split ls: vs original: residual 9.29e-16, Jacobian 1.02e-15, bdr residual 1.54e-16, bdr Jacobian 5.74e-16; exact Jacobian vs FD 3.65e-08
+B/C. square-nurbs.mesh  ref 1 order 2 sharp   : vs original: residual 3.11e-15, Jacobian 3.21e-15, bdr residual 2.61e-16, bdr Jacobian 5.97e-16
+B/C. pipe-nurbs-2d.mesh ref 1 order 2 nurbs ls: vs original: residual 6.56e-16, Jacobian 3.45e-16, bdr residual 5.05e-16, bdr Jacobian 3.82e-16; exact Jacobian vs FD 1.48e-08
+B/C. pipe-nurbs-2d.mesh ref 1 order 2 split ls: vs original: residual 1.45e-15, Jacobian 1.01e-15, bdr residual 5.14e-16, bdr Jacobian 2.98e-16; exact Jacobian vs FD 2.74e-08
+B/C. pipe-nurbs-2d.mesh ref 1 order 2 sharp   : vs original: residual 3.14e-15, Jacobian 3.57e-15, bdr residual 5.38e-16, bdr Jacobian 5.52e-16
+B/C. cube-nurbs.mesh    ref 1 order 1 nurbs ls: vs original: residual 1.43e-15, Jacobian 1.43e-15, bdr residual 3.99e-16, bdr Jacobian 8.46e-16; exact Jacobian vs FD 3.71e-08
+B/C. cube-nurbs.mesh    ref 1 order 1 split ls: vs original: residual 9.41e-15, Jacobian 9.41e-15, bdr residual 3.29e-16, bdr Jacobian 2.02e-15; exact Jacobian vs FD 2.81e-07
+B/C. cube-nurbs.mesh    ref 1 order 1 sharp   : vs original: residual 1.79e-14, Jacobian 7.23e-14, bdr residual 2.74e-16, bdr Jacobian 3.62e-15
+57356 checks, 0 failures

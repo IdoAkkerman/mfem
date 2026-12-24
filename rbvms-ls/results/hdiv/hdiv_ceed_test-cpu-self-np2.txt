@@ -1,0 +1,14 @@
+Device configuration: ceed-cpu,cpu
+libCEED backend: /cpu/self/avx/blocked
+Memory configuration: host-std
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 4.80046e-16 3.13863e-16 2.57073e-16; Jacobian diff = 3.17362e-16 2.07989e-16 1.6154e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 4.80046e-16 3.13863e-16 2.57073e-16; Jacobian diff = 5.09822e-16 2.07989e-16 1.6154e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 1.62216e-16 0 0; Jacobian diff = 3.6203e-16 2.07989e-16 1.61143e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 1.62216e-16 0 0; Jacobian diff = 3.6203e-16 2.07989e-16 1.61143e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 1.78234e-16 2.3979e-16 2.69753e-16; Jacobian diff = 1.7427e-16 4.17336e-16 3.77492e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 1.78234e-16 2.3979e-16 2.69753e-16; Jacobian diff = 1.72893e-16 4.17336e-16 9.4373e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 1.57122e-16 0 0; Jacobian diff = 3.87232e-16 4.17336e-16 2.83785e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 1.57122e-16 0 0; Jacobian diff = 3.87232e-16 4.17336e-16 2.83785e-16
+../../rbvms-ls-hdiv-ceed/data/pipe-nurbs-2d.mesh: NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 6.41963e-16 2.3979e-16 5.28591e-16; Jacobian diff = 2.30473e-16 4.17336e-16 4.17405e-16
+../../rbvms-ls-hdiv-ceed/data/pipe-nurbs-2d.mesh: NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 6.41963e-16 2.3979e-16 5.28591e-16; Jacobian diff = 4.81243e-16 4.17336e-16 4.17405e-16
+PASSED (0 failures)

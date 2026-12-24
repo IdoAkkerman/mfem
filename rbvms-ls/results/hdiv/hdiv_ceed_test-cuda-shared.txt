@@ -1,0 +1,15 @@
+Device configuration: ceed-cuda,cuda,cpu
+libCEED backend: /gpu/cuda/shared
+Memory configuration: host-std,cuda
+Use GPU-aware MPI:    no
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 4.1249e-16 3.65121e-16 5.51885e-16; Jacobian diff = 7.22872e-16 4.3289e-16 4.0379e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 4.1249e-16 3.65121e-16 5.51885e-16; Jacobian diff = 6.22141e-16 4.3289e-16 4.61474e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 16, order 1, tangent legacy: residual diff (u, p, phi) = 0 0 0; Jacobian diff = 0 4.3289e-16 5.59996e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 16, order 1, tangent exact : residual diff (u, p, phi) = 0 0 0; Jacobian diff = 0 4.3289e-16 5.59996e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 5.555e-16 3.60717e-16 3.55164e-16; Jacobian diff = 3.05515e-16 2.72001e-16 3.57443e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh: NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 5.555e-16 3.60717e-16 3.55164e-16; Jacobian diff = 3.08572e-16 2.72001e-16 3.57443e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 0 0 0; Jacobian diff = 0 2.72001e-16 2.37084e-16
+../../rbvms-ls-hdiv-ceed/data/square-nurbs.mesh (dambreak initial state): NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 0 0 0; Jacobian diff = 0 2.72001e-16 2.37084e-16
+../../rbvms-ls-hdiv-ceed/data/pipe-nurbs-2d.mesh: NE = 4, order 2, tangent legacy: residual diff (u, p, phi) = 4.15374e-16 1.80359e-16 5.68358e-16; Jacobian diff = 1.79723e-16 3.26401e-16 3.74269e-16
+../../rbvms-ls-hdiv-ceed/data/pipe-nurbs-2d.mesh: NE = 4, order 2, tangent exact : residual diff (u, p, phi) = 4.15374e-16 1.80359e-16 5.68358e-16; Jacobian diff = 2.79319e-16 3.26401e-16 3.74269e-16
+PASSED (0 failures)
