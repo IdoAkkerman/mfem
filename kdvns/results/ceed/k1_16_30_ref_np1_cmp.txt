@@ -1,0 +1,13 @@
+Newton lines: 179 vs 179; iteration pattern identical
+  first residual of each solve: max rel. diff 0.00e+00
+  all Newton lines: max rel. diff 1.91e-02
+  all Newton lines: max |diff|/(first residual of the solve) 8.05e-08
+steps: 30 vs 30
+  newton_its: identical (final 118 vs 118)
+  lin_its: identical (final 6093 vs 6093)
+  rejected: identical (final 0 vs 0)
+  newton_fails: identical (final 0 vs 0)
+statistics: max rel. diff (column-scaled, without momentum) 5.09e-11 in dt
+  t 3.4e-11, dt 5.1e-11, E 4.1e-12, Ekin 5.0e-11, mass 4.1e-12, mom_x 1.5e-06, mom_y 9.0e-07, mom_z 0.0e+00, rho_min 1.1e-11, rho_max 3.3e-12, u_max 2.8e-11, p_min 0.0e+00, p_max 8.7e-12
+  momentum (exactly conserved, starts at 0): max abs. diff mom_x 5.6e-14, mom_y 1.1e-14, mom_z 0.0e+00
+final knot values: max abs. diff rho 2.0e-12, u_1 5.2e-13, u_2 7.0e-13, p 2.0e-13

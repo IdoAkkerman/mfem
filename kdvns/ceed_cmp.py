@@ -75,9 +75,9 @@ def main():
         scale = max(abs(r[i]) for r in ra[:m]) or 1.0
         d = max(abs(ra[k][i] - rb[k][i]) for k in range(m))/scale
         per.append(f"{c} {d:.1e}")
-        if d > worst:
+        if d > worst and not c.startswith("mom_"):
             worst, wcol = d, c
-    print(f"statistics: max rel. diff (column-scaled) {worst:.2e} in {wcol}")
+    print(f"statistics: max rel. diff (column-scaled, without momentum) {worst:.2e} in {wcol}")
     print("  " + ", ".join(per))
     print("  momentum (exactly conserved, starts at 0): max abs. diff " +
           ", ".join(f"{c} {max(abs(ra[k][ha.index(c)] - rb[k][ha.index(c)]) for k in range(m)):.1e}"

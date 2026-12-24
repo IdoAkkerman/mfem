@@ -1,0 +1,56 @@
+== np 1 /gpu/cuda/shared -ic 1 -n 8
+libCEED vs CPU, dt = 0: residual rel. diff 8.07248e-16, Jacobian action rel. diff 5.5129e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 7.72839e-16, Jacobian action rel. diff 6.92002e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 7.678e-16, Jacobian action rel. diff 6.50285e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 7.35395e-16, Jacobian action rel. diff 5.51269e-16
+libCEED vs CPU, dt = 1: residual rel. diff 8.94804e-16, Jacobian action rel. diff 1.01943e-15
+PASSED
+== np 1 /gpu/cuda/gen -ic 1 -n 8
+libCEED vs CPU, dt = 0: residual rel. diff 8.2777e-16, Jacobian action rel. diff 5.52396e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 8.57338e-16, Jacobian action rel. diff 7.05998e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 7.67443e-16, Jacobian action rel. diff 6.33413e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 7.9391e-16, Jacobian action rel. diff 5.79375e-16
+libCEED vs CPU, dt = 1: residual rel. diff 9.16386e-16, Jacobian action rel. diff 1.00122e-15
+PASSED
+== np 2 /gpu/cuda/ref -ic 1 -n 8
+libCEED vs CPU, dt = 0: residual rel. diff 5.64111e-16, Jacobian action rel. diff 3.89592e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 5.92486e-16, Jacobian action rel. diff 4.45875e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 6.30821e-16, Jacobian action rel. diff 4.12912e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 5.87089e-16, Jacobian action rel. diff 6.7415e-16
+libCEED vs CPU, dt = 1: residual rel. diff 7.02119e-16, Jacobian action rel. diff 1.01432e-15
+PASSED
+== np 2 /gpu/cuda/gen -ic 1 -n 8
+libCEED vs CPU, dt = 0: residual rel. diff 5.77972e-16, Jacobian action rel. diff 3.76352e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 6.07923e-16, Jacobian action rel. diff 4.96651e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 6.42551e-16, Jacobian action rel. diff 4.57601e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 6.12063e-16, Jacobian action rel. diff 7.12813e-16
+libCEED vs CPU, dt = 1: residual rel. diff 6.67731e-16, Jacobian action rel. diff 1.05644e-15
+PASSED
+== np 1 /gpu/cuda/ref -ic 3 -n 4
+libCEED vs CPU, dt = 0: residual rel. diff 3.09219e-16, Jacobian action rel. diff 5.32772e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 2.96674e-16, Jacobian action rel. diff 7.19397e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.20208e-16, Jacobian action rel. diff 7.671e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 2.95021e-16, Jacobian action rel. diff 8.85786e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.26062e-16, Jacobian action rel. diff 7.03932e-16
+PASSED
+== np 1 /gpu/cuda/shared -ic 3 -n 4
+libCEED vs CPU, dt = 0: residual rel. diff 3.09219e-16, Jacobian action rel. diff 5.32772e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 2.96674e-16, Jacobian action rel. diff 7.19397e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.20208e-16, Jacobian action rel. diff 7.671e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 2.95021e-16, Jacobian action rel. diff 8.85786e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.26062e-16, Jacobian action rel. diff 7.03932e-16
+PASSED
+== np 1 /gpu/cuda/gen -ic 3 -n 4
+libCEED vs CPU, dt = 0: residual rel. diff 3.27432e-16, Jacobian action rel. diff 5.08661e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 3.22841e-16, Jacobian action rel. diff 7.19354e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.44665e-16, Jacobian action rel. diff 7.72671e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.19985e-16, Jacobian action rel. diff 8.8215e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.65108e-16, Jacobian action rel. diff 7.07512e-16
+PASSED
+== np 2 /gpu/cuda/gen -ic 4 -n 4
+libCEED vs CPU, dt = 0: residual rel. diff 3.15923e-16, Jacobian action rel. diff 4.64617e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 3.16437e-16, Jacobian action rel. diff 7.21161e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.486e-16, Jacobian action rel. diff 6.52516e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.05814e-16, Jacobian action rel. diff 7.49768e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.35651e-16, Jacobian action rel. diff 7.25638e-16
+PASSED

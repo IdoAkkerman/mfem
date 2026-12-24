@@ -1,0 +1,7 @@
+libCEED vs CPU, dt = 0: residual rel. diff 8.07248e-16, Jacobian action rel. diff 5.5129e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 7.72839e-16, Jacobian action rel. diff 6.92002e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 7.678e-16, Jacobian action rel. diff 6.50285e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 7.35395e-16, Jacobian action rel. diff 5.51269e-16
+libCEED vs CPU, dt = 1: residual rel. diff 8.94804e-16, Jacobian action rel. diff 1.01943e-15
+libCEED element groups: 1
+PASSED

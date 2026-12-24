@@ -453,11 +453,13 @@ int main(int argc, char *argv[])
       MFEM_VERIFY(cg.GetConverged(), "IC projection did not converge");
       X = 0.0;
       // true dofs are ordered by nodes: [rho | u_1 | ...]
+      X.HostReadWrite(); R.HostRead();   // device runs: host loop
       for (int i = 0; i < R.Size(); i++) { X(i) = R(i); }
       U.SetFromTrueDofs(X);
       // check the ordering assumption: the rho component of U equals R
       ParGridFunction r1(&sfes);
       r1.SetFromTrueDofs(R);
+      r1.HostRead(); U.HostRead();
       real_t err = 0.0;
       for (int i = 0; i < r1.Size(); i++) { err = max(err, fabs(r1(i) - U(i))); }
       MFEM_VERIFY(err == 0.0, "true-dof ordering is not by fields");

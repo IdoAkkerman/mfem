@@ -1,0 +1,20 @@
+   --max-steps 1000000
+Jacobian FD check, dt = 1e-06
+  eps 0.01  |FD - Jv|/|Jv| = 1.05151e-13
+  eps 0.001  |FD - Jv|/|Jv| = 9.16216e-13  ratio 0.114767
+  eps 0.0001  |FD - Jv|/|Jv| = 1.00884e-11  ratio 0.0908192
+  eps 1e-05  |FD - Jv|/|Jv| = 9.6e-11  ratio 0.105087
+  eps 1e-06  |FD - Jv|/|Jv| = 1.05492e-09  ratio 0.0910024
+Jacobian FD check, dt = 0.001
+  eps 0.01  |FD - Jv|/|Jv| = 1.84928e-13
+  eps 0.001  |FD - Jv|/|Jv| = 9.29163e-13  ratio 0.199027
+  eps 0.0001  |FD - Jv|/|Jv| = 9.97799e-12  ratio 0.0931213
+  eps 1e-05  |FD - Jv|/|Jv| = 9.36763e-11  ratio 0.106516
+  eps 1e-06  |FD - Jv|/|Jv| = 9.24975e-10  ratio 0.101274
+Jacobian FD check, dt = 0.1
+  eps 0.01  |FD - Jv|/|Jv| = 6.18832e-08
+  eps 0.001  |FD - Jv|/|Jv| = 6.1889e-10  ratio 99.9906
+  eps 0.0001  |FD - Jv|/|Jv| = 7.77041e-12  ratio 79.6469
+  eps 1e-05  |FD - Jv|/|Jv| = 3.62494e-11  ratio 0.21436
+  eps 1e-06  |FD - Jv|/|Jv| = 4.13648e-10  ratio 0.0876335
+PASSED

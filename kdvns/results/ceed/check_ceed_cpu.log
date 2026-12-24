@@ -1,0 +1,48 @@
+== np 1 -ic 1 -n 8
+libCEED vs CPU, dt = 0: residual rel. diff 7.84908e-16, Jacobian action rel. diff 5.42822e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 7.20931e-16, Jacobian action rel. diff 6.92631e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 8.21721e-16, Jacobian action rel. diff 6.79831e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 6.66179e-16, Jacobian action rel. diff 6.2385e-16
+libCEED vs CPU, dt = 1: residual rel. diff 9.30548e-16, Jacobian action rel. diff 1.02427e-15
+libCEED element groups: 1
+PASSED
+== np 4 -ic 1 -n 8
+libCEED vs CPU, dt = 0: residual rel. diff 8.68143e-16, Jacobian action rel. diff 4.16724e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 8.97574e-16, Jacobian action rel. diff 4.70091e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 9.13395e-16, Jacobian action rel. diff 4.6956e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 8.63336e-16, Jacobian action rel. diff 6.12184e-16
+libCEED vs CPU, dt = 1: residual rel. diff 9.89917e-16, Jacobian action rel. diff 1.12338e-15
+libCEED element groups: 1
+PASSED
+== np 2 -ic 1 -n 8 -nq 4
+libCEED vs CPU, dt = 0: residual rel. diff 4.75304e-16, Jacobian action rel. diff 4.4751e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 5.04353e-16, Jacobian action rel. diff 5.09025e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 4.84185e-16, Jacobian action rel. diff 4.98791e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 4.25234e-16, Jacobian action rel. diff 4.75428e-16
+libCEED vs CPU, dt = 1: residual rel. diff 5.44639e-16, Jacobian action rel. diff 8.08275e-16
+libCEED element groups: 1
+PASSED
+== np 2 -ic 2 -n 8 -o 3
+libCEED vs CPU, dt = 0: residual rel. diff 5.44202e-16, Jacobian action rel. diff 3.95095e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 5.85753e-16, Jacobian action rel. diff 5.94379e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 6.01815e-16, Jacobian action rel. diff 4.827e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 5.93888e-16, Jacobian action rel. diff 5.79195e-16
+libCEED vs CPU, dt = 1: residual rel. diff 5.38952e-16, Jacobian action rel. diff 6.81237e-16
+libCEED element groups: 1
+PASSED
+== np 2 -ic 3 -n 4
+libCEED vs CPU, dt = 0: residual rel. diff 3.79917e-16, Jacobian action rel. diff 4.70569e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 3.60324e-16, Jacobian action rel. diff 6.61051e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.54392e-16, Jacobian action rel. diff 7.22605e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.74618e-16, Jacobian action rel. diff 8.02403e-16
+libCEED vs CPU, dt = 1: residual rel. diff 3.30644e-16, Jacobian action rel. diff 7.84952e-16
+libCEED element groups: 1
+PASSED
+== np 4 -ic 4 -n 4
+libCEED vs CPU, dt = 0: residual rel. diff 3.85905e-16, Jacobian action rel. diff 4.89185e-16
+libCEED vs CPU, dt = 1e-06: residual rel. diff 4.12744e-16, Jacobian action rel. diff 7.49923e-16
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.50742e-16, Jacobian action rel. diff 7.13074e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.19593e-16, Jacobian action rel. diff 7.79411e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.54972e-16, Jacobian action rel. diff 8.19726e-16
+libCEED element groups: 1
+PASSED
