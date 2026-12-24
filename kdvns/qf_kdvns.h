@@ -61,6 +61,9 @@
 #ifndef CEED_RUNNING_JIT_PASS
 #include <math.h>
 #endif
+#ifndef NAN
+#define NAN (nan(""))   // the libCEED CUDA JIT (NVRTC) has no NAN
+#endif
 
 #ifndef CEED_QFUNCTION_HELPER
 #define CEED_QFUNCTION_HELPER static inline
