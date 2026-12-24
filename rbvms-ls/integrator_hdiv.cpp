@@ -7,31 +7,70 @@
 
 #include "integrator_hdiv.hpp"
 #include "dist_solver.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_rbvms_ls_hdiv_ceed.h"
+#endif
 
 using namespace mfem;
 
 namespace RBVMS_HDiv
 {
 
+// Pointwise parameters of the fluid
+void FluidProperties::SetParams(int dim, LSHParams &prm) const
+{
+   prm.rho0 = rho0;
+   prm.rho1 = rho1;
+   prm.mu0 = mu0;
+   prm.mu1 = mu1;
+   prm.sharp = sharp ? 1 : 0;
+   prm.hv_eps = Heaviside::eps;
+   prm.hv_tiny = Heaviside::epsilon;
+   prm.dim = dim;
+}
+
+// Copy the level set gradient and the metric to plain arrays
+static void ToArrays(const Vector &grad_phi, const DenseMatrix &Gij,
+                     double g[LSH_MAX_DIM], double G[LSH_MAX_DIM][LSH_MAX_DIM])
+{
+   const int dim = grad_phi.Size();
+   for (int i = 0; i < dim; i++)
+   {
+      g[i] = grad_phi(i);
+      for (int j = 0; j < dim; j++) { G[i][j] = Gij(i,j); }
+   }
+}
+
 real_t FluidProperties::Rho(real_t phi, Vector &grad_phi,
                             DenseMatrix &Gij) const
 {
-   if (sharp) { return phi >= 0.0 ? rho1 : rho0; }
-   return rho0 + (rho1 - rho0)*Heaviside::step(phi, grad_phi, Gij);
+   LSHParams prm = {};
+   SetParams(grad_phi.Size(), prm);
+   double g[LSH_MAX_DIM], G[LSH_MAX_DIM][LSH_MAX_DIM], rho, mu;
+   ToArrays(grad_phi, Gij, g, G);
+   lsh_props<double>(&prm, G, phi, g, rho, mu);
+   return rho;
 }
 
 real_t FluidProperties::Mu(real_t phi, Vector &grad_phi,
                            DenseMatrix &Gij) const
 {
-   if (sharp) { return phi >= 0.0 ? mu1 : mu0; }
-   return mu0 + (mu1 - mu0)*Heaviside::step(phi, grad_phi, Gij);
+   LSHParams prm = {};
+   SetParams(grad_phi.Size(), prm);
+   double g[LSH_MAX_DIM], G[LSH_MAX_DIM][LSH_MAX_DIM], rho, mu;
+   ToArrays(grad_phi, Gij, g, G);
+   lsh_props<double>(&prm, G, phi, g, rho, mu);
+   return mu;
 }
 
 real_t FluidProperties::RhoDeriv(real_t phi, Vector &grad_phi,
                                  DenseMatrix &Gij) const
 {
-   if (sharp) { return 0.0; }
-   return (rho1 - rho0)*Heaviside::dirac(phi, grad_phi, Gij);
+   LSHParams prm = {};
+   SetParams(grad_phi.Size(), prm);
+   double g[LSH_MAX_DIM], G[LSH_MAX_DIM][LSH_MAX_DIM];
+   ToArrays(grad_phi, Gij, g, G);
+   return lsh_rho_deriv(&prm, G, phi, g);
 }
 
 // Order of a split or cut rule for the velocity order p
@@ -47,65 +86,56 @@ const IntegrationRule &GetRule(Geometry::Type geom, int p, bool split)
    return IntRules.GetSplitRule(geom, GetSplitRuleOrder(geom, p));
 }
 
-// Sum over i,j of A(a,i,j)*B(i,j) for each shape function a
-static void AddContract(real_t w, const DenseTensor &A, const DenseMatrix &B,
-                        Vector &y)
+// Add w * BX_out * T(rows, cols) * BY^T to M, where BX_out is the first
+// nrows columns of BX. Nothing is done if this part of T is zero.
+static void AddBlock(real_t w, const DenseMatrix &BX, int row0, int nrows,
+                     const DenseMatrix &T, const DenseMatrix &BY, int col0,
+                     DenseMatrix &tmp, DenseMatrix &M)
 {
-   const int dim = B.Height();
-   for (int a = 0; a < A.SizeI(); a++)
+   const int ncols = BY.Width();
+   bool zero = true;
+   for (int c = 0; c < ncols && zero; c++)
    {
-      real_t s = 0.0;
-      for (int j = 0; j < dim; j++)
-      {
-         for (int i = 0; i < dim; i++)
-         {
-            s += A(a,i,j)*B(i,j);
-         }
-      }
-      y(a) += w*s;
+      for (int r = 0; r < nrows && zero; r++) { zero = (T(row0+r, col0+c) == 0.0); }
    }
-}
+   if (zero) { return; }
 
-// Add w*(grad v_a : (grad v_b + grad v_b^T)) to M(a,b), with dv the gradients
-// of the shape functions v. With w = mu this is the matrix of 2 mu eps(u).
-static void AddStrainMatrix(real_t w, const DenseTensor &dv, DenseMatrix &M)
-{
-   const int nd = dv.SizeI();
-   const int dim = dv.SizeJ();
-   for (int b = 0; b < nd; b++)
+   const int nx = BX.Height();
+   tmp.SetSize(nx, ncols);
+   tmp = 0.0;
+   for (int c = 0; c < ncols; c++)
    {
-      for (int a = 0; a < nd; a++)
+      for (int r = 0; r < nrows; r++)
       {
-         real_t s = 0.0;
-         for (int j = 0; j < dim; j++)
-         {
-            for (int i = 0; i < dim; i++)
-            {
-               s += dv(a,i,j)*(dv(b,i,j) + dv(b,j,i));
-            }
-         }
-         M(a,b) += w*s;
+         const real_t t = T(row0+r, col0+c);
+         if (t == 0.0) { continue; }
+         for (int a = 0; a < nx; a++) { tmp(a,c) += BX(a,r)*t; }
       }
    }
+   AddMult_a_ABt(w, tmp, BY, M);
 }
 
 // Constructor
 RBVMSIntegrator::RBVMSIntegrator(VectorCoefficient &force_,
                                  const FluidProperties &fluid_)
-   : c_force(force_), fluid(fluid_), dim(force_.GetVDim())
+   : c_force(force_), fluid(fluid_), dim(force_.GetVDim()), prm()
 {
    MFEM_VERIFY(dim == 2 || dim == 3, "Only implemented for 2D and 3D");
    Gij.SetSize(dim);
-   u.SetSize(dim);
-   dudt.SetSize(dim);
-   f.SetSize(dim);
-   acc.SetSize(dim);
-   grad_p.SetSize(dim);
-   grad_phi.SetSize(dim);
-   res_m.SetSize(dim);
-   up.SetSize(dim);
-   grad_u.SetSize(dim);
-   flux.SetSize(dim);
+   fv.SetSize(dim);
+}
+
+// Pointwise parameters for the current time step
+void RBVMSIntegrator::GetParams(LSHParams &p) const
+{
+   p = LSHParams();
+   fluid.SetParams(dim, p);
+   p.dt = dt;
+   p.Cd = Cd;
+   p.Ct = Ct;
+   p.kdc0 = kdc0;
+   p.kdc1 = kdc1;
+   p.jac = jac_type;
 }
 
 // Check the element and size the shape function data
@@ -120,236 +150,173 @@ void RBVMSIntegrator::InitElement(const Array<const FiniteElement *> &el,
    const int dof_phi = el[2]->GetDof();
 
    shu.SetSize(dof_u, dim);
-   ugshu.SetSize(dof_u, dim);
-   dup.SetSize(dof_u, dim);
-   div_shu.SetSize(dof_u);
    dshu.SetSize(dof_u, dim, dim);
-   acc_shu.SetSize(dof_u);
-   gphi_shu.SetSize(dof_u);
-   sh_p.SetSize(dof_p);
-   shg_p.SetSize(dof_p, dim);
-   sh_phi.SetSize(dof_phi);
-   shg_phi.SetSize(dof_phi, dim);
-   ushg_phi.SetSize(dof_phi);
-   test_phi.SetSize(dof_phi);
+   div_shu.SetSize(dof_u);
+   Bu.SetSize(dof_u, NU());
+   Bp.SetSize(dof_p, 1 + dim);
+   Bl.SetSize(dof_phi, 1 + dim);
+
+   GetParams(prm);
 }
 
-// Compute the metric tensor and the velocity
-void RBVMSIntegrator::EvalVelocity(const Array<const FiniteElement *> &el,
-                                   ElementTransformation &Tr,
-                                   const Array<const Vector *> &elsol)
-{
-   MultAtB(Tr.InverseJacobian(), Tr.InverseJacobian(), Gij);
-   el[0]->CalcPhysVShape(Tr, shu);
-   shu.MultTranspose(*elsol[0], u);
-}
-
-// Compute the fields of the momentum and continuity equations
-void RBVMSIntegrator::EvalFlow(const Array<const FiniteElement *> &el,
-                               ElementTransformation &Tr,
-                               const Array<const Vector *> &elsol,
-                               const Array<const Vector *> &elrate,
-                               real_t &p)
+// Shape functions and fields at the integration point
+void RBVMSIntegrator::EvalPoint(const Array<const FiniteElement *> &el,
+                                ElementTransformation &Tr,
+                                const Array<const Vector *> &elsol,
+                                const Array<const Vector *> &elrate,
+                                LSHPoint &s, bool force)
 {
    const int dof_u = el[0]->GetDof();
+   const int nu = NU();
 
-   c_force.Eval(f, Tr, Tr.GetIntPoint());
+   // Metric tensor and force
+   MultAtB(Tr.InverseJacobian(), Tr.InverseJacobian(), Gij);
+   for (int i = 0; i < dim; i++)
+   {
+      f[i] = 0.0;
+      for (int j = 0; j < dim; j++) { G[i][j] = Gij(i,j); }
+   }
+   if (force)
+   {
+      c_force.Eval(fv, Tr, Tr.GetIntPoint());
+      for (int i = 0; i < dim; i++) { f[i] = fv(i); }
+   }
 
-   // Velocity
+   // Velocity: values, gradients and divergence of the shape functions
+   el[0]->CalcPhysVShape(Tr, shu);
    el[0]->CalcPhysDivShape(Tr, div_shu);
    el[0]->CalcPhysDVShape(Tr, dshu);
-   shu.MultTranspose(*elrate[0], dudt);
-   div_u = div_shu*(*elsol[0]);
-
-   grad_u = 0.0;
    for (int a = 0; a < dof_u; a++)
-   {
-      const real_t xa = (*elsol[0])(a);
-      for (int j = 0; j < dim; j++)
-      {
-         for (int i = 0; i < dim; i++)
-         {
-            grad_u(i,j) += xa*dshu(a,i,j);
-         }
-      }
-   }
-
-   // (u.grad) of the velocity shape functions
-   ugshu = 0.0;
-   for (int a = 0; a < dof_u; a++)
-   {
-      for (int j = 0; j < dim; j++)
-      {
-         for (int i = 0; i < dim; i++)
-         {
-            ugshu(a,i) += dshu(a,i,j)*u(j);
-         }
-      }
-   }
-
-   // Pressure
-   el[1]->CalcPhysShape(Tr, sh_p);
-   p = sh_p*(*elsol[1]);
-   el[1]->CalcPhysDShape(Tr, shg_p);
-   shg_p.MultTranspose(*elsol[1], grad_p);
-
-   // Convection, acceleration and force
-   grad_u.Mult(u, acc);
-   acc += dudt;
-   acc -= f;
-}
-
-// Compute the fields of the level set equation
-void RBVMSIntegrator::EvalLevelSet(const Array<const FiniteElement *> &el,
-                                   ElementTransformation &Tr,
-                                   const Array<const Vector *> &elsol,
-                                   const Array<const Vector *> &elrate,
-                                   real_t &phi, real_t &dphidt)
-{
-   el[2]->CalcPhysShape(Tr, sh_phi);
-   phi = sh_phi*(*elsol[2]);
-   dphidt = sh_phi*(*elrate[2]);
-   el[2]->CalcPhysDShape(Tr, shg_phi);
-   shg_phi.MultTranspose(*elsol[2], grad_phi);
-   shg_phi.Mult(u, ushg_phi);
-}
-
-// Temporal and convective part of the stabilisation parameters
-real_t RBVMSIntegrator::GetInvTauLS() const
-{
-   const real_t tau_t = Ct/(dt*dt);
-   real_t tau_u = 0.0;
-   for (int j = 0; j < dim; j++)
    {
       for (int i = 0; i < dim; i++)
       {
-         tau_u += Gij(i,j)*u(i)*u(j);
+         Bu(a,i) = shu(a,i);
+         for (int j = 0; j < dim; j++) { Bu(a, dim + i*dim + j) = dshu(a,i,j); }
       }
+      Bu(a, nu - 1) = div_shu(a);
    }
-   return tau_t + tau_u;
-}
 
-// Compute the stabilisation parameters of the momentum equation
-void RBVMSIntegrator::GetTau(real_t &tau_m, real_t &tau_c,
-                             real_t rho, real_t mu) const
-{
-   // Momentum stabilisation parameter, with the diffusive part
-   real_t tau_m2 = rho*rho*GetInvTauLS();
-   const real_t tmp = Cd*Cd*mu*mu;
-   for (int j = 0; j < dim; j++)
+   const Vector &xu = *elsol[0], &ku = *elrate[0];
+   for (int i = 0; i < dim; i++)
+   {
+      s.u[i] = s.k[i] = 0.0;
+      for (int j = 0; j < dim; j++) { s.gu[i][j] = 0.0; }
+   }
+   s.divu = 0.0;
+   for (int a = 0; a < dof_u; a++)
    {
       for (int i = 0; i < dim; i++)
       {
-         tau_m2 += tmp*Gij(i,j)*Gij(i,j);
+         s.u[i] += xu(a)*shu(a,i);
+         s.k[i] += ku(a)*shu(a,i);
+         for (int j = 0; j < dim; j++) { s.gu[i][j] += xu(a)*dshu(a,i,j); }
+      }
+      s.divu += xu(a)*div_shu(a);
+   }
+
+   // Pressure and level set: values and gradients
+   auto scalar = [&](const FiniteElement &fe, DenseMatrix &B,
+                     const Vector &x, const Vector *k, double &v,
+                     double g[LSH_MAX_DIM], double *kv)
+   {
+      const int nd = fe.GetDof();
+      Vector sh(B.GetColumn(0), nd);
+      DenseMatrix dsh(nd, dim);
+      fe.CalcPhysShape(Tr, sh);
+      fe.CalcPhysDShape(Tr, dsh);
+      v = sh*x;
+      if (k) { *kv = sh*(*k); }
+      for (int j = 0; j < dim; j++)
+      {
+         g[j] = 0.0;
+         for (int a = 0; a < nd; a++)
+         {
+            B(a, 1 + j) = dsh(a,j);
+            g[j] += x(a)*dsh(a,j);
+         }
+      }
+   };
+   scalar(*el[1], Bp, *elsol[1], nullptr, s.p, s.gp, nullptr);
+   scalar(*el[2], Bl, *elsol[2], elrate[2], s.phi, s.gphi, &s.kphi);
+}
+
+// Test the momentum part of the pointwise residual
+void RBVMSIntegrator::AddMomentum(real_t w, const LSHResidual &r,
+                                  Vector &elvec_u)
+{
+   const int nu = NU();
+   Vector ru(nu);
+   for (int i = 0; i < dim; i++)
+   {
+      ru(i) = r.rv[i];
+      for (int j = 0; j < dim; j++) { ru(dim + i*dim + j) = r.rg[i][j]; }
+   }
+   ru(nu - 1) = r.rdiv;
+   Bu.AddMult_a(w, ru, elvec_u);
+}
+
+// Test the pointwise residual
+void RBVMSIntegrator::AddResidual(real_t w, const LSHResidual &r,
+                                  const Array<Vector *> &elvec)
+{
+   AddMomentum(w, r, *elvec[0]);
+
+   Vector sh_p(Bp.GetColumn(0), Bp.Height());
+   elvec[1]->Add(w*r.qv, sh_p);
+
+   Vector rl(1 + dim);
+   rl(0) = r.lv;
+   for (int j = 0; j < dim; j++) { rl(1 + j) = r.lg[j]; }
+   Bl.AddMult_a(w, rl, *elvec[2]);
+}
+
+// Jacobian at the integration point from the pointwise tangent
+void RBVMSIntegrator::AddGrad(real_t w, const LSHPoint &s, int parts,
+                              const Array2D<DenseMatrix *> &elmats)
+{
+   // Layout of the pointwise quantities: inputs (velocity, pressure, level
+   // set) and outputs (momentum, continuity, level set)
+   const int nu = NU(), ns = 1 + dim;
+   const int in_off[4] = {0, nu, nu + ns, nu + 2*ns};
+   const int out_off[4] = {0, nu, nu + 1, nu + 1 + ns};
+   tang.SetSize(out_off[3], in_off[3]);
+
+   // Tangent for unit directions of the inputs
+   for (int c = 0; c < in_off[3]; c++)
+   {
+      LSHDirection d = {};
+      if (c < dim) { d.k[c] = 1.0; }
+      else if (c < nu - 1) { d.gk[(c - dim)/dim][(c - dim)%dim] = 1.0; }
+      else if (c == nu - 1) { d.divk = 1.0; }
+      else if (c == in_off[1]) { d.kp = 1.0; }
+      else if (c < in_off[2]) { d.gkp[c - in_off[1] - 1] = 1.0; }
+      else if (c == in_off[2]) { d.kphi = 1.0; }
+      else { d.gkphi[c - in_off[2] - 1] = 1.0; }
+
+      LSHResidual dr;
+      lsh_jvp(&prm, G, f, s, d, parts, dr);
+      for (int i = 0; i < dim; i++)
+      {
+         tang(i, c) = dr.rv[i];
+         for (int j = 0; j < dim; j++) { tang(dim + i*dim + j, c) = dr.rg[i][j]; }
+         tang(out_off[2] + 1 + i, c) = dr.lg[i];
+      }
+      tang(nu - 1, c) = dr.rdiv;
+      tang(out_off[1], c) = dr.qv;
+      tang(out_off[2], c) = dr.lv;
+   }
+
+   // Element matrices: test functions x tangent x trial functions
+   const DenseMatrix *B[3] = {&Bu, &Bp, &Bl};
+   const int nout[3] = {nu, 1, ns};
+   for (int X = 0; X < 3; X++)
+   {
+      for (int Y = 0; Y < 3; Y++)
+      {
+         AddBlock(w, *B[X], out_off[X], nout[X], tang, *B[Y], in_off[Y], tmp,
+                  *elmats(X,Y));
       }
    }
-   tau_m = 1.0/sqrt(tau_m2);
-
-   // Continuity (grad-div) stabilisation parameter
-   tau_c = 1.0/(tau_m*Gij.Trace());
-}
-
-// Compute discontinuity capturing viscosity
-real_t RBVMSIntegrator::GetKdc() const
-{
-   const real_t h = 1.0/sqrt(Gij.Trace()/dim);
-   const real_t gnorm = grad_u.FNorm();
-   return kdc0*h*h*gnorm +
-          kdc1*h*res_m.Norml2()/fmax(gnorm, Heaviside::epsilon);
-}
-
-// Add the momentum residual at the integration point
-void RBVMSIntegrator::AddMomentumResidual(real_t w, real_t rho, real_t mu,
-                                          real_t p, Vector &elvec_u)
-{
-   // Strong momentum residual (no viscous term)
-   add(rho, acc, 1.0, grad_p, res_m);
-
-   // Stabilisation parameters and small scales
-   real_t tau_m, tau_c;
-   GetTau(tau_m, tau_c, rho, mu);
-   up.Set(-tau_m, res_m);
-   p -= tau_c*div_u;
-   mu += GetKdc();
-
-   // Acceleration, convection and force
-   shu.AddMult_a(w*rho, acc, elvec_u);
-
-   // Pressure, including grad-div stabilisation
-   elvec_u.Add(-w*p, div_shu);
-
-   // Viscous stress and SUPG
-   flux = grad_u;
-   flux.Symmetrize();
-   flux *= 2*mu;
-   AddMult_a_VWt(-rho, up, u, flux);
-   AddContract(w, dshu, flux, elvec_u);
-}
-
-// Add the level set residual at the integration point
-void RBVMSIntegrator::AddLevelSetResidual(real_t w, real_t dphidt,
-                                          Vector &elvec_phi)
-{
-   const real_t tau_ls = 1.0/GetInvTauLS();
-   const real_t res_ls = dphidt + u*grad_phi;
-   elvec_phi.Add(w*res_ls, sh_phi);
-   elvec_phi.Add(w*res_ls*tau_ls, ushg_phi);
-}
-
-// Add the momentum and continuity rows of the Jacobian at the integration
-// point, without the derivative with respect to the level set
-void RBVMSIntegrator::AddFlowGrad(real_t w, real_t rho, real_t mu,
-                                  const Array2D<DenseMatrix *> &elmats)
-{
-   DenseMatrix &mat_wu = *elmats(0,0);
-   DenseMatrix &mat_wp = *elmats(0,1);
-   DenseMatrix &mat_qu = *elmats(1,0);
-
-   add(rho, acc, 1.0, grad_p, res_m);
-   real_t tau_m, tau_c;
-   GetTau(tau_m, tau_c, rho, mu);
-   mu += GetKdc();
-
-   // Momentum - velocity: acceleration and convection (Picard)
-   AddMult_a_ABt(w*rho, shu, shu, mat_wu);
-   AddMult_a_ABt(w*dt*rho, shu, ugshu, mat_wu);
-
-   // Momentum - velocity: SUPG, with d(up)/du = -tau_m rho (v + dt u.grad v)
-   dup = shu;
-   dup.Add(dt, ugshu);
-   AddMult_a_ABt(w*tau_m*rho*rho, ugshu, dup, mat_wu);
-
-   // Momentum - velocity: viscous stress and grad-div stabilisation
-   AddStrainMatrix(w*dt*mu, dshu, mat_wu);
-   AddMult_a_VVt(w*dt*tau_c, div_shu, mat_wu);
-
-   // Momentum - pressure: Galerkin and SUPG
-   AddMult_a_VWt(-w*dt, div_shu, sh_p, mat_wp);
-   AddMult_a_ABt(w*dt*tau_m*rho, ugshu, shg_p, mat_wp);
-
-   // Continuity - velocity
-   AddMult_a_VWt(-w*dt, sh_p, div_shu, mat_qu);
-}
-
-// Add the level set row of the Jacobian at the integration point
-void RBVMSIntegrator::AddLevelSetGrad(real_t w, real_t dphidt,
-                                      const Array2D<DenseMatrix *> &elmats)
-{
-   DenseMatrix &mat_vu = *elmats(2,0);
-   DenseMatrix &mat_vphi = *elmats(2,2);
-   const real_t tau_ls = 1.0/GetInvTauLS();
-
-   // Level set - level set: Galerkin and SUPG
-   // d(res_ls)/d(rate) = sh_phi + dt u.grad sh_phi
-   add(sh_phi, tau_ls, ushg_phi, test_phi);
-   AddMult_a_VWt(w, test_phi, sh_phi, mat_vphi);
-   AddMult_a_VWt(w*dt, test_phi, ushg_phi, mat_vphi);
-
-   // Level set - velocity: Galerkin and SUPG
-   const real_t res_ls = dphidt + u*grad_phi;
-   shu.Mult(grad_phi, gphi_shu);
-   AddMult_a_VWt(w*dt, test_phi, gphi_shu, mat_vu);
-   AddMult_a_ABt(w*dt*tau_ls*res_ls, shg_phi, shu, mat_vu);
 }
 
 // Assemble the element interior residual vectors
@@ -370,22 +337,17 @@ void RBVMSIntegrator::AssembleElementVector(
    const IntegrationRule &ir = GetRule(el[0]->GetGeomType(),
                                        el[0]->GetOrder(), use_split_rule);
 
-   real_t p, phi, dphidt;
+   LSHPoint s;
+   LSHResidual r;
    for (int i = 0; i < ir.GetNPoints(); ++i)
    {
       const IntegrationPoint &ip = ir.IntPoint(i);
       Tr.SetIntPoint(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalVelocity(el, Tr, elsol);
-      EvalFlow(el, Tr, elsol, elrate, p);
-      EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-      const real_t rho = fluid.Rho(phi, grad_phi, Gij);
-      const real_t mu = fluid.Mu(phi, grad_phi, Gij);
-
-      AddMomentumResidual(w, rho, mu, p, *elvec[0]);
-      elvec[1]->Add(-w*div_u, sh_p); // Continuity: Galerkin only
-      AddLevelSetResidual(w, dphidt, *elvec[2]);
+      EvalPoint(el, Tr, elsol, elrate, s, true);
+      lsh_residual(&prm, G, f, s, LSH_FLOW | LSH_LS, r);
+      AddResidual(w, r, elvec);
    }
 }
 
@@ -410,120 +372,171 @@ void RBVMSIntegrator::AssembleElementGrad(
    const IntegrationRule &ir = GetRule(el[0]->GetGeomType(),
                                        el[0]->GetOrder(), use_split_rule);
 
-   real_t p, phi, dphidt;
+   LSHPoint s;
    for (int i = 0; i < ir.GetNPoints(); ++i)
    {
       const IntegrationPoint &ip = ir.IntPoint(i);
       Tr.SetIntPoint(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalVelocity(el, Tr, elsol);
-      EvalFlow(el, Tr, elsol, elrate, p);
-      EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-      const real_t rho = fluid.Rho(phi, grad_phi, Gij);
-      const real_t drho = fluid.RhoDeriv(phi, grad_phi, Gij);
-      const real_t mu = fluid.Mu(phi, grad_phi, Gij);
-
-      AddFlowGrad(w, rho, mu, elmats);
-      AddLevelSetGrad(w, dphidt, elmats);
-
-      // Momentum - level set: density variation in the Galerkin terms
-      shu.Mult(acc, acc_shu);
-      AddMult_a_VWt(w*dt*drho, acc_shu, sh_phi, *elmats(0,2));
+      EvalPoint(el, Tr, elsol, elrate, s, true);
+      AddGrad(w, s, LSH_FLOW | LSH_LS, elmats);
    }
+}
+
+// libCEED path of the interior integrator
+bool RBVMSIntegrator::GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                                  ceed::TimeDepIntegratorInfo &info)
+{
+#ifdef MFEM_USE_CEED
+   MFEM_VERIFY(fes.Size() == 3 && fes[0]->GetVDim() == 1 &&
+               fes[0]->FEColl()->GetMapType(dim) == FiniteElement::H_DIV &&
+               fes[1]->GetVDim() == 1 && fes[2]->GetVDim() == 1,
+               "invalid spaces");
+   if (fes[0]->GetNE() == 0) { return false; }
+
+   ceed_ctx.assign(sizeof(LSHCeedContext), 0);
+   LSHCeedContext &c = *reinterpret_cast<LSHCeedContext *>(ceed_ctx.data());
+   GetParams(c.prm);
+
+   info.residual_loc = lsh_res_qf_loc;
+   info.jacobian_loc = lsh_jac_qf_loc;
+   info.residual_qf = lsh_res_qf;
+   info.jacobian_qf = lsh_jac_qf;
+   info.state.resize(3); info.rate.resize(3); info.dir.resize(3);
+   for (int s = 0; s < 3; s++)
+   {
+      info.state[s].value = info.state[s].grad = true;
+      info.dir[s] = info.state[s];
+   }
+   info.rate[0].value = true;
+   info.rate[2].value = true;
+   info.test_value.assign(3, true);
+   info.test_grad = {true, false, true};
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   info.n_qcoeff = dim;
+   ceed_f.SetSize(dim);
+   info.qcoeff = [this](ElementTransformation &T, const IntegrationPoint &ip,
+                        real_t *out)
+   {
+      c_force.Eval(ceed_f, T, ip);
+      for (int i = 0; i < dim; i++) { out[i] = ceed_f(i); }
+   };
+   info.qcoeff_set_time = [this](real_t t) { c_force.SetTime(t); };
+   const bool split = use_split_rule;
+   info.rule = [split](const Array<const FiniteElement *> &fe,
+                       ElementTransformation &) -> const IntegrationRule &
+   {
+      return GetRule(fe[0]->GetGeomType(), fe[0]->GetOrder(), split);
+   };
+   return true;
+#else
+   return false;
+#endif
 }
 
 // Constructor
 WeakBCIntegrator::WeakBCIntegrator(VectorCoefficient &sol_u,
                                    const FluidProperties &fluid_)
-   : c_sol_u(sol_u), fluid(fluid_), dim(sol_u.GetVDim())
+   : c_sol_u(sol_u), fluid(fluid_), dim(sol_u.GetVDim()), prm()
 {
    Gij.SetSize(dim);
-   u.SetSize(dim);
    g.SetSize(dim);
    nor.SetSize(dim);
-   grad_phi.SetSize(dim);
-   traction.SetSize(dim);
-   eps_n.SetSize(dim);
+}
+
+// Size the data and set the parameters
+void WeakBCIntegrator::Init(const Array<const FiniteElement *> &el)
+{
+   const int dof_u = el[0]->GetDof();
+   const int dof_phi = el[2]->GetDof();
+   shu.SetSize(dof_u, dim);
+   dshu.SetSize(dof_u, dim, dim);
+   Bu.SetSize(dof_u, dim + dim*dim);
+   sh_phi.SetSize(dof_phi);
+   Bl.SetSize(dof_phi, 1 + dim);
+
+   prm = LSHParams();
+   fluid.SetParams(dim, prm);
+   prm.dt = dt;
+   prm.Cb = Cb;
+   prm.jac = jac_type;
 }
 
 // Compute the shape functions and the fields at the face point
 void WeakBCIntegrator::EvalFields(const Array<const FiniteElement *> &el,
                                   FaceElementTransformations &Tr,
                                   const Array<const Vector *> &elsol,
-                                  real_t &mu)
+                                  LSHBdrPoint &s, LSHBdrData &b)
 {
    const int dof_u = el[0]->GetDof();
    const int dof_phi = el[2]->GetDof();
    ElementTransformation &Tr1 = *Tr.Elem1;
 
+   // Geometry and boundary data
    MultAtB(Tr1.InverseJacobian(), Tr1.InverseJacobian(), Gij);
    CalcOrtho(Tr.Jacobian(), nor);
    nor /= nor.Norml2();
+   c_sol_u.Eval(g, Tr1, Tr.GetElement1IntPoint());
+   for (int i = 0; i < dim; i++)
+   {
+      b.g[i] = g(i);
+      b.n[i] = nor(i);
+      for (int j = 0; j < dim; j++) { b.G[i][j] = Gij(i,j); }
+   }
 
-   // Velocity and eps(v) n of the shape functions
-   shu.SetSize(dof_u, dim);
-   dshu.SetSize(dof_u, dim, dim);
-   epsn_shu.SetSize(dof_u, dim);
+   // Velocity
    el[0]->CalcPhysVShape(Tr1, shu);
    el[0]->CalcPhysDVShape(Tr1, dshu);
-   shu.MultTranspose(*elsol[0], u);
-
-   epsn_shu = 0.0;
+   const Vector &xu = *elsol[0];
+   for (int i = 0; i < dim; i++)
+   {
+      s.u[i] = 0.0;
+      for (int j = 0; j < dim; j++) { s.gu[i][j] = 0.0; }
+   }
    for (int a = 0; a < dof_u; a++)
    {
-      for (int j = 0; j < dim; j++)
+      for (int i = 0; i < dim; i++)
       {
-         for (int i = 0; i < dim; i++)
+         Bu(a,i) = shu(a,i);
+         s.u[i] += xu(a)*shu(a,i);
+         for (int j = 0; j < dim; j++)
          {
-            epsn_shu(a,i) += 0.5*(dshu(a,i,j) + dshu(a,j,i))*nor(j);
+            Bu(a, dim + i*dim + j) = dshu(a,i,j);
+            s.gu[i][j] += xu(a)*dshu(a,i,j);
          }
       }
    }
 
    // Level set
-   sh_phi.SetSize(dof_phi);
-   shg_phi.SetSize(dof_phi, dim);
+   DenseMatrix shg_phi(dof_phi, dim);
    el[2]->CalcPhysShape(Tr1, sh_phi);
-   const real_t phi = sh_phi*(*elsol[2]);
    el[2]->CalcPhysDShape(Tr1, shg_phi);
-   shg_phi.MultTranspose(*elsol[2], grad_phi);
-
-   mu = fluid.Mu(phi, grad_phi, Gij);
-}
-
-// Penalty: Cb mu / h_n with h_n the element size normal to the face
-real_t WeakBCIntegrator::GetPenalty(real_t mu) const
-{
-   real_t nGn = 0.0;
+   s.phi = sh_phi*(*elsol[2]);
    for (int j = 0; j < dim; j++)
    {
-      for (int i = 0; i < dim; i++)
+      s.gphi[j] = 0.0;
+      for (int a = 0; a < dof_phi; a++)
       {
-         nGn += Gij(i,j)*nor(i)*nor(j);
+         s.gphi[j] += (*elsol[2])(a)*shg_phi(a,j);
+         Bl(a, 1 + j) = shg_phi(a,j);
       }
    }
-   return Cb*mu*sqrt(nGn);
+   for (int a = 0; a < dof_phi; a++) { Bl(a,0) = sh_phi(a); }
 }
 
-// Add the residual at the face point
-void WeakBCIntegrator::AddResidual(real_t w, real_t mu,
-                                   const Array<const Vector *> &elsol,
-                                   FaceElementTransformations &Tr,
+// Test the pointwise residual
+void WeakBCIntegrator::AddResidual(real_t w, const LSHBdrResidual &r,
                                    Vector &elvec_u)
 {
-   // Velocity mismatch u - g
-   c_sol_u.Eval(g, *Tr.Elem1, Tr.GetElement1IntPoint());
-   g -= u;
-   g.Neg();
-
-   // Consistency and penalty
-   epsn_shu.MultTranspose(*elsol[0], eps_n);
-   add(-2*mu, eps_n, GetPenalty(mu), g, traction);
-   shu.AddMult_a(w, traction, elvec_u);
-
-   // Symmetry (adjoint consistency)
-   epsn_shu.AddMult_a(-2*mu*w, g, elvec_u);
+   Vector ru(dim + dim*dim);
+   for (int i = 0; i < dim; i++)
+   {
+      ru(i) = r.rv[i];
+      for (int j = 0; j < dim; j++) { ru(dim + i*dim + j) = r.rg[i][j]; }
+   }
+   Bu.AddMult_a(w, ru, elvec_u);
 }
 
 // Assemble the residual vectors with the given rule
@@ -534,21 +547,25 @@ void WeakBCIntegrator::AssembleVector(
    const Array<const Vector *> &elsol,
    const Array<Vector *> &elvec)
 {
+   Init(el);
    for (int b = 0; b < 3; b++)
    {
       elvec[b]->SetSize(el[b]->GetDof());
       *elvec[b] = 0.0;
    }
 
-   real_t mu;
+   LSHBdrPoint s;
+   LSHBdrData bd;
+   LSHBdrResidual r;
    for (int i = 0; i < ir.GetNPoints(); i++)
    {
       const IntegrationPoint &ip = ir.IntPoint(i);
       Tr.SetAllIntPoints(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalFields(el, Tr, elsol, mu);
-      AddResidual(w, mu, elsol, Tr, *elvec[0]);
+      EvalFields(el, Tr, elsol, s, bd);
+      lsh_weakbc_residual(&prm, bd, s, r);
+      AddResidual(w, r, *elvec[0]);
    }
 }
 
@@ -560,6 +577,7 @@ void WeakBCIntegrator::AssembleGrad(
    const Array<const Vector *> &elsol,
    const Array2D<DenseMatrix *> &elmats)
 {
+   Init(el);
    for (int i = 0; i < 3; i++)
    {
       for (int j = 0; j < 3; j++)
@@ -568,21 +586,37 @@ void WeakBCIntegrator::AssembleGrad(
          *elmats(i,j) = 0.0;
       }
    }
-   DenseMatrix &mat_wu = *elmats(0,0);
 
-   real_t mu;
+   // Inputs: velocity (values, gradients) and level set (value, gradient)
+   const int nu = dim + dim*dim, nl = 1 + dim;
+   tang.SetSize(nu, nu + nl);
+
+   LSHBdrPoint s;
+   LSHBdrData bd;
    for (int i = 0; i < ir.GetNPoints(); i++)
    {
       const IntegrationPoint &ip = ir.IntPoint(i);
       Tr.SetAllIntPoints(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalFields(el, Tr, elsol, mu);
-
-      // Penalty, consistency and symmetry terms
-      AddMult_a_ABt(w*dt*GetPenalty(mu), shu, shu, mat_wu);
-      AddMult_a_ABt(-2*mu*w*dt, shu, epsn_shu, mat_wu);
-      AddMult_a_ABt(-2*mu*w*dt, epsn_shu, shu, mat_wu);
+      EvalFields(el, Tr, elsol, s, bd);
+      for (int c = 0; c < nu + nl; c++)
+      {
+         LSHBdrDirection d = {};
+         if (c < dim) { d.k[c] = 1.0; }
+         else if (c < nu) { d.gk[(c - dim)/dim][(c - dim)%dim] = 1.0; }
+         else if (c == nu) { d.kphi = 1.0; }
+         else { d.gkphi[c - nu - 1] = 1.0; }
+         LSHBdrResidual dr;
+         lsh_weakbc_jvp(&prm, bd, s, d, dr);
+         for (int r = 0; r < dim; r++)
+         {
+            tang(r, c) = dr.rv[r];
+            for (int j = 0; j < dim; j++) { tang(dim + r*dim + j, c) = dr.rg[r][j]; }
+         }
+      }
+      AddBlock(w, Bu, 0, nu, tang, Bu, 0, tmp, *elmats(0,0));
+      AddBlock(w, Bu, 0, nu, tang, Bl, nu, tmp, *elmats(0,2));
    }
 }
 

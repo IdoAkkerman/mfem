@@ -19,14 +19,15 @@ add_mfem_miniapp(rbvms-ls
 add_mfem_miniapp(rbvms-ls-hdiv
   MAIN rbvms-ls-hdiv.cpp
   EXTRA_SOURCES integrator_hdiv.cpp dist_solver.cpp
-  EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp ../tudship-util.hpp
+  EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp qf_rbvms_ls_hdiv.h
+                qf_rbvms_ls_hdiv_ceed.h ../tudship-util.hpp
   LIBRARIES mfem)
 
 add_mfem_miniapp(rbvms-ls-hdiv-split
   MAIN rbvms-ls-hdiv-split.cpp
   EXTRA_SOURCES integrator_hdiv.cpp dist_solver.cpp split_output.cpp
   EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp split_output.hpp
-                ../tudship-util.hpp
+                qf_rbvms_ls_hdiv.h qf_rbvms_ls_hdiv_ceed.h ../tudship-util.hpp
   LIBRARIES mfem)
 
 add_mfem_miniapp(rbvms-ls-hdiv-sharp
@@ -34,7 +35,8 @@ add_mfem_miniapp(rbvms-ls-hdiv-sharp
   EXTRA_SOURCES integrator_hdiv_sharp.cpp integrator_hdiv.cpp dist_solver.cpp
                 split_output.cpp
   EXTRA_HEADERS integrator_hdiv_sharp.hpp integrator_hdiv.hpp dist_solver.hpp
-                split_output.hpp ../tudship-util.hpp
+                split_output.hpp qf_rbvms_ls_hdiv.h qf_rbvms_ls_hdiv_ceed.h
+                ../tudship-util.hpp
   LIBRARIES mfem)
 
 add_custom_command(OUTPUT "${PROJECT_BINARY_DIR}/buildInfo.hpp"
@@ -100,6 +102,17 @@ add_mfem_miniapp(rbvms_ls_ceed_test
                 qf_rbvms_ls_ceed.h
   LIBRARIES mfem)
 
+# Checks of the pointwise physics of the H(div) solvers (qf_rbvms_ls_hdiv.h)
+# and of the refactored H(div) integrators against the original code
+add_mfem_miniapp(rbvms_ls_hdiv_test
+  MAIN test/rbvms_ls_hdiv_test.cpp
+  EXTRA_SOURCES integrator_hdiv.cpp integrator_hdiv_sharp.cpp dist_solver.cpp
+                test/ref_integrator_hdiv.cpp test/ref_integrator_hdiv_sharp.cpp
+  EXTRA_HEADERS integrator_hdiv.hpp integrator_hdiv_sharp.hpp dist_solver.hpp
+                qf_rbvms_ls_hdiv.h qf_rbvms_ls_hdiv_ceed.h
+                test/ref_integrator_hdiv.hpp test/ref_integrator_hdiv_sharp.hpp
+  LIBRARIES mfem)
+
 # Case library of the dambreak (used by the sample run)
 add_library(rbvms-ls-dambreak SHARED dambreak_lib.cpp)
 set_target_properties(rbvms-ls-dambreak PROPERTIES OUTPUT_NAME dambreak PREFIX "")
@@ -109,6 +122,8 @@ add_dependencies(rbvms-ls rbvms-ls-dambreak)
 if (MFEM_ENABLE_TESTING)
    add_test(NAME rbvms_ls_test
             COMMAND $<TARGET_FILE:rbvms_ls_test> -d ${PROJECT_SOURCE_DIR}/data)
+   add_test(NAME rbvms_ls_hdiv_test
+            COMMAND $<TARGET_FILE:rbvms_ls_hdiv_test> -d ${PROJECT_SOURCE_DIR}/data)
    if (MFEM_USE_CEED)
       add_test(NAME rbvms_ls_ceed_test
                COMMAND $<TARGET_FILE:rbvms_ls_ceed_test> -d ceed-cpu

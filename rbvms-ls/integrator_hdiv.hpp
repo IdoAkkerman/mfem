@@ -9,6 +9,7 @@
 #define RBVMS_LS_HDIV_HPP
 
 #include "mfem.hpp"
+#include "qf_rbvms_ls_hdiv.h"
 
 using namespace mfem;
 
@@ -27,7 +28,9 @@ namespace RBVMS_HDiv
 
 /** Density and viscosity of the two fluids. The level set is positive in
     fluid 1 and negative in fluid 0. By default, the properties are blended
-    with the smoothed Heaviside function of the level set (see Heaviside). */
+    with the smoothed Heaviside function of the level set (see Heaviside).
+    The functions are evaluated by the pointwise physics (lsh_props() in
+    qf_rbvms_ls_hdiv.h). */
 class FluidProperties
 {
 public:
@@ -43,6 +46,10 @@ public:
    /** Sharp interface: take the properties from the sign of the level set (zero
        counts as positive), without smoothing. RhoDeriv() is then zero. */
    bool sharp = false;
+
+   /** Set the fluid members of the pointwise parameters @a prm (densities,
+       viscosities, sharp, the Heaviside parameters and the dimension). */
+   void SetParams(int dim, LSHParams &prm) const;
 
    /// Density for the level set value @a phi
    real_t Rho(real_t phi, Vector &grad_phi, DenseMatrix &Gij) const;
@@ -71,7 +78,13 @@ const IntegrationRule &GetRule(Geometry::Type geom, int p, bool split);
     unknowns are the time derivatives of the fields (see
     BlockTimeDepNonlinearForm). The momentum equation has the RBVMS (SUPG)
     and grad-div stabilization of RBVMS::RBVMSIntegrator; the continuity
-    equation is plain Galerkin (no PSPG). */
+    equation is plain Galerkin (no PSPG).
+
+    The physics is in qf_rbvms_ls_hdiv.h (pointwise, shared with the libCEED
+    path): this class evaluates the fields and the shape functions at the
+    quadrature points, calls the pointwise residual, and tests it. The element
+    Jacobian is assembled from the pointwise tangent, evaluated for unit
+    directions of the rate quantities. */
 class RBVMSIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
 protected:
@@ -87,76 +100,62 @@ protected:
    real_t kdc0 = 0.0;
    real_t kdc1 = 0.1;
 
+   /// Tangent: 0 legacy (original CPU code), 1 exact
+   int jac_type = 0;
+
    /// Integrate with IntegrationRules::GetSplitRule()
    bool use_split_rule = false;
 
    /// Dimension
    int dim;
 
-   /// Metric tensor of the element map
+   /// Pointwise parameters, set by InitElement()
+   LSHParams prm;
+
+   /// Metric tensor and force at the integration point
    DenseMatrix Gij;
+   double G[LSH_MAX_DIM][LSH_MAX_DIM];
+   double f[LSH_MAX_DIM];
+   Vector fv;
 
-   /// Values at the integration point
-   Vector u, dudt, f, acc, grad_p, grad_phi, res_m, up;
-   DenseMatrix grad_u, flux;
-   real_t div_u;
-
-   /// Shape function data
-   Vector div_shu, sh_p, sh_phi, ushg_phi, test_phi, acc_shu, gphi_shu;
-   DenseMatrix shu, ugshu, dup, shg_p, shg_phi;
+   /** Shape function data. The columns of Bu are the velocity shape functions
+       w (dim), their gradients dw_i/dx_j (dim x dim, i slowest) and their
+       divergence; Bp and Bl hold the pressure and level set shape functions
+       and their gradients. This is the layout of the pointwise quantities. */
+   DenseMatrix shu, Bu, Bp, Bl;
    DenseTensor dshu;
+   Vector div_shu;
 
-   /// Check the element and size the shape function data
+   /// Pointwise tangent and temporary data of the element Jacobian
+   DenseMatrix tang, tmp;
+
+   /// Number of pointwise velocity quantities: dim + dim*dim + 1
+   int NU() const { return dim + dim*dim + 1; }
+
+   /// Check the element, size the shape function data and set prm
    void InitElement(const Array<const FiniteElement *> &el,
                     const ElementTransformation &Tr);
 
-   /// Compute the metric tensor, the velocity and its shape functions
-   void EvalVelocity(const Array<const FiniteElement *> &el,
-                     ElementTransformation &Tr,
-                     const Array<const Vector *> &elsol);
+   /** Evaluate the shape functions and the fields at the integration point of
+       @a Tr. The force is evaluated if @a force is set. */
+   void EvalPoint(const Array<const FiniteElement *> &el,
+                  ElementTransformation &Tr,
+                  const Array<const Vector *> &elsol,
+                  const Array<const Vector *> &elrate,
+                  LSHPoint &s, bool force);
 
-   /** Compute the other fields and shape functions of the momentum and
-       continuity equations. Call EvalVelocity() first. */
-   void EvalFlow(const Array<const FiniteElement *> &el,
-                 ElementTransformation &Tr,
-                 const Array<const Vector *> &elsol,
-                 const Array<const Vector *> &elrate,
-                 real_t &p);
+   /// Add the pointwise residual @a r, with weight @a w, to the element vectors
+   void AddResidual(real_t w, const LSHResidual &r,
+                    const Array<Vector *> &elvec);
 
-   /** Compute the fields and shape functions of the level set equation. Call
-       EvalVelocity() first. */
-   void EvalLevelSet(const Array<const FiniteElement *> &el,
-                     ElementTransformation &Tr,
-                     const Array<const Vector *> &elsol,
-                     const Array<const Vector *> &elrate,
-                     real_t &phi, real_t &dphidt);
+   /** Add the momentum part of @a r (rv, rg, rdiv), with weight @a w, to the
+       velocity element vector @a elvec_u */
+   void AddMomentum(real_t w, const LSHResidual &r, Vector &elvec_u);
 
-   /** Temporal and convective part of the stabilisation parameters, which is
-       the inverse of the level set stabilisation parameter */
-   real_t GetInvTauLS() const;
-
-   /// Compute the stabilisation parameters of the momentum equation
-   void GetTau(real_t &tau_m, real_t &tau_c, real_t rho, real_t mu) const;
-
-   /// Compute discontinuity capturing viscosity
-   real_t GetKdc() const;
-
-   /** Add the momentum residual at the integration point, with weight @a w and
-       fluid properties @a rho and @a mu */
-   void AddMomentumResidual(real_t w, real_t rho, real_t mu, real_t p,
-                            Vector &elvec_u);
-
-   /// Add the level set residual at the integration point
-   void AddLevelSetResidual(real_t w, real_t dphidt, Vector &elvec_phi);
-
-   /** Add the momentum and continuity rows of the Jacobian at the integration
-       point, without the derivative with respect to the level set */
-   void AddFlowGrad(real_t w, real_t rho, real_t mu,
-                    const Array2D<DenseMatrix *> &elmats);
-
-   /// Add the level set row of the Jacobian at the integration point
-   void AddLevelSetGrad(real_t w, real_t dphidt,
-                        const Array2D<DenseMatrix *> &elmats);
+   /** Add the Jacobian of the parts @a parts (LSH_FLOW, LSH_LS) at the
+       integration point, with weight @a w */
+   void AddGrad(real_t w, const LSHPoint &s, int parts,
+                const Array2D<DenseMatrix *> &elmats);
 
 public:
    /// Constructor
@@ -171,12 +170,18 @@ public:
    /// Set the consistent discontinuity capturing parameter
    void SetConsistentDC(real_t k1) { kdc1 = k1; }
 
+   /// Tangent of the Jacobian: 0 legacy (default), 1 exact
+   void SetJacobianType(int type) { jac_type = type; }
+
    /** Integrate with IntegrationRules::GetSplitRule() instead of the standard
        rule. Use it for a level set in a split space (H1Split_FECollection):
        the split rule follows the kinks of the level set between the
        simplices of the split. Its order is raised so that it integrates the
        velocity mass terms exactly, as the standard rule does. */
    void UseSplitRule(bool use) { use_split_rule = use; }
+
+   /// Pointwise parameters for the current time step
+   void GetParams(LSHParams &p) const;
 
    /// Set the time
    void SetTime(const real_t &t) override { c_force.SetTime(t); }
@@ -194,6 +199,18 @@ public:
                             const Array<const Vector *> &elsol,
                             const Array<const Vector *> &elrate,
                             const Array2D<DenseMatrix *> &elmats) override;
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): QFunctions of
+       qf_rbvms_ls_hdiv_ceed.h, the force as a pointwise coefficient and the
+       rule of this integrator. Not available with the split rule of a
+       non-NURBS level set space, see the README. */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
+
+private:
+   /// QFunction context of the libCEED path
+   std::vector<char> ceed_ctx;
+   Vector ceed_f;
 };
 
 /** Weak (Nitsche) imposition of the tangential velocity on boundary faces.
@@ -203,7 +220,9 @@ public:
     boundary and the pressure does not appear here. The terms are the
     symmetric Nitsche terms of the viscous stress 2 mu eps(u), with penalty
     Cb mu / h_n. The boundary data g is used in full, so g.n must equal the
-    strongly imposed normal velocity (its initial value). */
+    strongly imposed normal velocity (its initial value).
+
+    The physics is in lsh_weakbc_*() of qf_rbvms_ls_hdiv.h. */
 class WeakBCIntegrator : public BlockTimeDepNonlinearFormIntegrator
 {
 protected:
@@ -214,34 +233,41 @@ protected:
    /// Penalty parameter
    real_t Cb = 12.0;
 
+   /// Tangent: 0 legacy (original CPU code), 1 exact
+   int jac_type = 0;
+
    /// Integrate with IntegrationRules::GetSplitRule()
    bool use_split_rule = false;
 
    /// Dimension
    int dim;
 
+   /// Pointwise parameters
+   LSHParams prm;
+
    /// Values at the integration point
    DenseMatrix Gij;
-   Vector u, g, nor, grad_phi, traction, eps_n;
+   Vector g, nor;
 
-   /// Shape function data
-   Vector sh_phi;
-   DenseMatrix shu, shg_phi, epsn_shu;
+   /** Shape function data: the columns of Bu are the velocity shape functions
+       and their gradients (dim + dim*dim), of Bl the level set shape
+       functions and their gradients */
+   DenseMatrix shu, Bu, Bl, tang, tmp;
    DenseTensor dshu;
+   Vector sh_phi;
 
-   /// Compute the shape functions and the fields at the face point
+   /// Size the data and set prm
+   void Init(const Array<const FiniteElement *> &el);
+
+   /** Compute the shape functions, the fields and the boundary data at the
+       face point */
    void EvalFields(const Array<const FiniteElement *> &el,
                    FaceElementTransformations &Tr,
                    const Array<const Vector *> &elsol,
-                   real_t &mu);
+                   LSHBdrPoint &s, LSHBdrData &b);
 
-   /// Penalty parameter for the viscosity @a mu
-   real_t GetPenalty(real_t mu) const;
-
-   /** Add the residual at the face point, with weight @a w and viscosity
-       @a mu. It is linear in @a mu. */
-   void AddResidual(real_t w, real_t mu, const Array<const Vector *> &elsol,
-                    FaceElementTransformations &Tr, Vector &elvec_u);
+   /// Add the pointwise residual @a r with weight @a w to @a elvec_u
+   void AddResidual(real_t w, const LSHBdrResidual &r, Vector &elvec_u);
 
    /// Assemble the residual vectors with the rule @a ir
    void AssembleVector(const IntegrationRule &ir,
@@ -263,6 +289,9 @@ public:
 
    /// Set the penalty parameter
    void SetPenalty(real_t Cb_) { Cb = Cb_; }
+
+   /// Tangent of the Jacobian: 0 legacy (default), 1 exact
+   void SetJacobianType(int type) { jac_type = type; }
 
    /** Integrate with IntegrationRules::GetSplitRule() of the face instead of
        the standard rule (see RBVMSIntegrator::UseSplitRule). Needed in 3D,

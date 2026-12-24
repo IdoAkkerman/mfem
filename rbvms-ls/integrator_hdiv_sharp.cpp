@@ -127,7 +127,8 @@ void SharpRBVMSIntegrator::AssembleElementVector(
    }
 
    // Flow terms
-   real_t p, phi, dphidt;
+   LSHPoint s;
+   LSHResidual r;
    const IntegrationRule &flow_ir = GetFlowRule(el, Tr, *elsol[2]);
    for (int i = 0; i < flow_ir.GetNPoints(); i++)
    {
@@ -135,13 +136,9 @@ void SharpRBVMSIntegrator::AssembleElementVector(
       Tr.SetIntPoint(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalVelocity(el, Tr, elsol);
-      EvalFlow(el, Tr, elsol, elrate, p);
-      EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-      const real_t rho = fluid.Rho(phi, grad_phi, Gij);
-      const real_t mu = fluid.Mu(phi, grad_phi, Gij);
-      AddMomentumResidual(w, rho, mu, p, *elvec[0]);
-      elvec[1]->Add(-w*div_u, sh_p);
+      EvalPoint(el, Tr, elsol, elrate, s, true);
+      lsh_residual(&prm, G, f, s, LSH_FLOW, r);
+      AddResidual(w, r, elvec);
    }
 
    // Level set terms
@@ -153,9 +150,9 @@ void SharpRBVMSIntegrator::AssembleElementVector(
       Tr.SetIntPoint(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalVelocity(el, Tr, elsol);
-      EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-      AddLevelSetResidual(w, dphidt, *elvec[2]);
+      EvalPoint(el, Tr, elsol, elrate, s, false);
+      lsh_residual(&prm, G, f, s, LSH_LS, r);
+      AddResidual(w, r, elvec);
    }
 }
 
@@ -178,7 +175,7 @@ void SharpRBVMSIntegrator::AssembleElementGrad(
    }
 
    // Flow terms, with the fluid properties fixed
-   real_t p, phi, dphidt;
+   LSHPoint s;
    const IntegrationRule &flow_ir = GetFlowRule(el, Tr, *elsol[2]);
    for (int i = 0; i < flow_ir.GetNPoints(); i++)
    {
@@ -186,12 +183,8 @@ void SharpRBVMSIntegrator::AssembleElementGrad(
       Tr.SetIntPoint(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalVelocity(el, Tr, elsol);
-      EvalFlow(el, Tr, elsol, elrate, p);
-      EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-      const real_t rho = fluid.Rho(phi, grad_phi, Gij);
-      const real_t mu = fluid.Mu(phi, grad_phi, Gij);
-      AddFlowGrad(w, rho, mu, elmats);
+      EvalPoint(el, Tr, elsol, elrate, s, true);
+      AddGrad(w, s, LSH_FLOW, elmats);
    }
 
    // Momentum - level set: the jump of the momentum residual at the interface
@@ -203,21 +196,25 @@ void SharpRBVMSIntegrator::AssembleElementGrad(
       const IntegrationRule &cut_ir =
          cut_rules.GetSurfaceRule(Tr, *el[2], *elsol[2], order, weights);
       jump.SetSize(el[0]->GetDof());
+      LSHResidual r1, r0;
       for (int i = 0; i < cut_ir.GetNPoints(); i++)
       {
          const IntegrationPoint &ip = cut_ir.IntPoint(i);
          Tr.SetIntPoint(&ip);
 
-         EvalVelocity(el, Tr, elsol);
-         EvalFlow(el, Tr, elsol, elrate, p);
-         EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-         const real_t grad_norm = grad_phi.Norml2();
+         EvalPoint(el, Tr, elsol, elrate, s, true);
+         real_t grad_norm = 0.0;
+         for (int j = 0; j < dim; j++) { grad_norm += s.gphi[j]*s.gphi[j]; }
+         grad_norm = sqrt(grad_norm);
          // Level set zero on a whole sub-simplex: no derivative on this side
          if (grad_norm == 0.0) { continue; }
          const real_t w = ip.weight * weights(i) * Tr.Weight() / grad_norm;
+         lsh_momentum<double>(&prm, G, f, s, prm.rho1, prm.mu1, r1);
+         lsh_momentum<double>(&prm, G, f, s, prm.rho0, prm.mu0, r0);
          jump = 0.0;
-         AddMomentumResidual(w, fluid.rho1, fluid.mu1, p, jump);
-         AddMomentumResidual(-w, fluid.rho0, fluid.mu0, p, jump);
+         AddMomentum(w, r1, jump);
+         AddMomentum(-w, r0, jump);
+         Vector sh_phi(Bl.GetColumn(0), Bl.Height());
          AddMult_a_VWt(dt, jump, sh_phi, *elmats(0,2));
       }
    }
@@ -231,9 +228,8 @@ void SharpRBVMSIntegrator::AssembleElementGrad(
       Tr.SetIntPoint(&ip);
       const real_t w = ip.weight * Tr.Weight();
 
-      EvalVelocity(el, Tr, elsol);
-      EvalLevelSet(el, Tr, elsol, elrate, phi, dphidt);
-      AddLevelSetGrad(w, dphidt, elmats);
+      EvalPoint(el, Tr, elsol, elrate, s, false);
+      AddGrad(w, s, LSH_LS, elmats);
    }
 }
 
@@ -294,21 +290,30 @@ void SharpWeakBCIntegrator::AssembleFaceGrad(
       cut_rules.GetSurfaceRule(Tr, *el1[2], *elsol[2], order, weights,
                                &Tr.Loc1);
    jump.SetSize(el1[0]->GetDof());
+   LSHBdrPoint s;
+   LSHBdrData bd;
+   LSHBdrResidual r;
    for (int i = 0; i < cut_ir.GetNPoints(); i++)
    {
       const IntegrationPoint &ip = cut_ir.IntPoint(i);
       Tr.SetAllIntPoints(&ip);
 
-      real_t mu;
-      EvalFields(el1, Tr, elsol, mu);
+      EvalFields(el1, Tr, elsol, s, bd);
       // The derivative of the cut position along the face needs the gradient
       // of the level set along the face only
-      grad_phi.Add(-(grad_phi*nor), nor);
-      const real_t grad_norm = grad_phi.Norml2();
+      real_t gn = 0.0, grad_norm = 0.0;
+      for (int j = 0; j < dim; j++) { gn += s.gphi[j]*bd.n[j]; }
+      for (int j = 0; j < dim; j++)
+      {
+         const real_t gt = s.gphi[j] - gn*bd.n[j];
+         grad_norm += gt*gt;
+      }
+      grad_norm = sqrt(grad_norm);
       if (grad_norm == 0.0) { continue; } // as in SharpRBVMSIntegrator
       const real_t w = ip.weight * weights(i) * Tr.Weight() / grad_norm;
+      lsh_weakbc_mu<double>(&prm, bd, s, prm.mu1 - prm.mu0, r);
       jump = 0.0;
-      AddResidual(w, fluid.mu1 - fluid.mu0, elsol, Tr, jump);
+      AddResidual(w, r, jump);
       AddMult_a_VWt(dt, jump, sh_phi, *elmats(0,2));
    }
 }
