@@ -12,7 +12,8 @@
 add_mfem_miniapp(rbvms-ls
   MAIN rbvms-ls.cpp
   EXTRA_SOURCES integrator.cpp dist_solver.cpp
-  EXTRA_HEADERS integrator.hpp dist_solver.hpp ../tudship-util.hpp
+  EXTRA_HEADERS integrator.hpp dist_solver.hpp qf_rbvms_ls.h
+                ../tudship-util.hpp
   LIBRARIES mfem)
 
 add_mfem_miniapp(rbvms-ls-hdiv
@@ -81,3 +82,34 @@ add_dependencies(rbvms-ls rbvms-ls-files)
 add_dependencies(rbvms-ls-hdiv rbvms-ls-files)
 add_dependencies(rbvms-ls-hdiv-split rbvms-ls-files)
 add_dependencies(rbvms-ls-hdiv-sharp rbvms-ls-files)
+
+# Checks of the pointwise physics (qf_rbvms_ls.h) and of the refactored
+# integrators against the original code
+add_mfem_miniapp(rbvms_ls_test
+  MAIN test/rbvms_ls_test.cpp
+  EXTRA_SOURCES integrator.cpp dist_solver.cpp test/ref_integrator.cpp
+  EXTRA_HEADERS integrator.hpp dist_solver.hpp qf_rbvms_ls.h
+                test/ref_integrator.hpp
+  LIBRARIES mfem)
+
+# Case library of the dambreak (used by the sample run)
+add_library(rbvms-ls-dambreak SHARED dambreak_lib.cpp)
+set_target_properties(rbvms-ls-dambreak PROPERTIES OUTPUT_NAME dambreak PREFIX "")
+target_link_libraries(rbvms-ls-dambreak m)
+add_dependencies(rbvms-ls rbvms-ls-dambreak)
+
+if (MFEM_ENABLE_TESTING)
+   add_test(NAME rbvms_ls_test
+            COMMAND $<TARGET_FILE:rbvms_ls_test> -d ${PROJECT_SOURCE_DIR}/data)
+   if (MFEM_USE_MPI)
+      # Short dambreak (README case, 2 steps on a coarser mesh)
+      add_test(NAME rbvms-ls-dambreak_np${MFEM_MPI_NP}
+               COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+               ${MPIEXEC_PREFLAGS} $<TARGET_FILE:rbvms-ls>
+               -l $<TARGET_FILE:rbvms-ls-dambreak>
+               -m ${PROJECT_SOURCE_DIR}/data/square-nurbs.mesh -r 3 -o 1
+               --normal-bdr 1 -s 45 -dt 0.01 -tf 0.02 -dtv 0.1
+               -nsk0 1 -nsk1 0 -lt 1e-6
+               ${MPIEXEC_POSTFLAGS})
+   endif()
+endif()
