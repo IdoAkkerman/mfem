@@ -379,6 +379,8 @@ TEST_CASE("CEED time-dependent operator, L-vector maps", "[CEED][CeedTimeDep]")
    Vector r(n);
    r = 0.0;
    plain.AddMult(t, dt, xm, km, r);
+   r.HostRead();   // r may have been written on the device
+   y0.HostReadWrite();
    for (int i = 0; i < n; i++) { y0(i) += (2.0 + (i % 2))*r(i); }
    mapped.AddMult(t, dt, x, k, y1);
    const real_t res_err = RelDiff(y0, y1);
