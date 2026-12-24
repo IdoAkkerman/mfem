@@ -169,6 +169,7 @@ static void WriteKnotValues(const ParGridFunction &U, const KDParams &par,
    ParFiniteElementSpace *fes = U.ParFESpace();
    ParMesh *pmesh = fes->GetParMesh();
    const int dim = pmesh->Dimension(), nv = dim + 2;
+   U.HostRead();   // device runs: the values are read on the host
    vector<double> loc;   // (flat index, values)
    Vector x, val;
    const int nc = (dim == 2) ? 4 : 8;
@@ -482,6 +483,7 @@ int main(int argc, char *argv[])
       Vector X1(X), noise(X.Size());
       noise.Randomize(7);
       noise -= 0.5;
+      X1.HostReadWrite(); noise.HostRead();   // host loops below
       const int n = X.Size()/nf;
       for (int i = n; i < X.Size(); i++) { X1(i) = 0.2*noise(i); }
       for (int i = 0; i < n; i++) { X1(i) += 0.01*noise(i); }
@@ -581,6 +583,7 @@ int main(int argc, char *argv[])
       Vector X1(X), noise(X.Size());
       noise.Randomize(7);
       noise -= 0.5;
+      X1.HostReadWrite(); noise.HostRead();   // host loops below
       const int n = X.Size()/nf;
       for (int i = n; i < X.Size(); i++) { X1(i) = 0.2*noise(i); }
       for (int i = 0; i < n; i++) { X1(i) += 0.01*noise(i); }

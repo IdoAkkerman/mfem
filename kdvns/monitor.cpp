@@ -31,6 +31,7 @@ Stats Monitor::Compute() const
    ParMesh *pmesh = fes->GetParMesh();
    const int dim = pmesh->Dimension(), nf = dim + 1;
    MFEM_VERIFY(fes->GetVDim() == nf, "U must have vdim = dim + 1");
+   U.HostRead();   // device runs: the values are read on the host
    // local sums: E, Ekin, mass, mom (3); E is NaN as soon as rho leaves (0,1)
    double loc[6] = {0, 0, 0, 0, 0, 0};
    double lmin[3] = {std::numeric_limits<double>::max(),

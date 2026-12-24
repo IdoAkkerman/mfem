@@ -206,9 +206,10 @@ public:
    void BlockNorms(const Vector &v, real_t &nc, real_t &nm) const
    {
       const int n = v.Size()/nf;
+      const real_t *d = v.HostRead();   // device runs: read on the host
       double loc[2] = {0.0, 0.0}, glob[2];
-      for (int i = 0; i < n; i++) { loc[0] += v(i)*v(i); }
-      for (int i = n; i < v.Size(); i++) { loc[1] += v(i)*v(i); }
+      for (int i = 0; i < n; i++) { loc[0] += d[i]*d[i]; }
+      for (int i = n; i < v.Size(); i++) { loc[1] += d[i]*d[i]; }
       MPI_Allreduce(loc, glob, 2, MPI_DOUBLE, MPI_SUM, GetComm());
       nc = sqrt(glob[0]); nm = sqrt(glob[1]);
    }

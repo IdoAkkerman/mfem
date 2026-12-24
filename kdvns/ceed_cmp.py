@@ -48,17 +48,15 @@ def main():
         print(f"  first residual of each solve: max rel. diff {max(first):.2e}")
     if allr:
         print(f"  all Newton lines: max rel. diff {max(allr):.2e}")
-        # Lines that are not converged-level (relative to the solve's first)
-        big = []
-        r0 = None
+        # Differences scaled by the first residual of the solve (per block)
+        r0, sc = None, []
         for i in range(m):
             if na[i][0] == 0:
                 r0 = na[i]
-            if r0 and (na[i][1] > 1e-6*r0[1] or na[i][2] > 1e-6*r0[2]):
-                big.append(allr[i])
-        if big:
-            print(f"  lines above 1e-6 of the solve's first residual: max rel. "
-                  f"diff {max(big):.2e}")
+            sc.append(max(abs(na[i][j] - nb[i][j])/r0[j] if r0[j] > 0 else 0.0
+                          for j in (1, 2)))
+        print(f"  all Newton lines: max |diff|/(first residual of the solve) "
+              f"{max(sc):.2e}")
     ha, ra = stats(a)
     hb, rb = stats(b)
     print(f"steps: {len(ra) - 1} vs {len(rb) - 1}")
@@ -81,6 +79,28 @@ def main():
             worst, wcol = d, c
     print(f"statistics: max rel. diff (column-scaled) {worst:.2e} in {wcol}")
     print("  " + ", ".join(per))
+    print("  momentum (exactly conserved, starts at 0): max abs. diff " +
+          ", ".join(f"{c} {max(abs(ra[k][ha.index(c)] - rb[k][ha.index(c)]) for k in range(m)):.1e}"
+                    for c in ("mom_x", "mom_y", "mom_z")))
+    knots(a, b)
+
+
+def knots(a, b):
+    """Final knot values (2D only): rho, u, p."""
+    try:
+        A = [l.split() for l in open(a + "_knots_final.dat") if not l.startswith("#")]
+        B = [l.split() for l in open(b + "_knots_final.dat") if not l.startswith("#")]
+    except OSError:
+        return
+    nv = len(A[0])
+    names = ["rho", "u_1", "u_2", "p"]
+    d = [0.0]*4
+    for ra, rb in zip(A, B):
+        for j in range(4):
+            x, y = float(ra[nv - 4 + j]), float(rb[nv - 4 + j])
+            d[j] = max(d[j], abs(x - y))
+    print("final knot values: max abs. diff " +
+          ", ".join(f"{n} {v:.1e}" for n, v in zip(names, d)))
 
 
 if __name__ == "__main__":
