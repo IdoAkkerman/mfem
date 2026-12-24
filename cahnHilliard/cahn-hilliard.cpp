@@ -27,6 +27,11 @@
 //   mpirun -np 4 cahn-hilliard -n 32 -a 3000 -cb 0.63 -tf 1e-5
 //   mpirun -np 4 cahn-hilliard -n 16 -a 300 -fixed -dt 1e-6 -ms 20
 //   mpirun -np 2 cahn-hilliard -n 8 -a 300 -check-jac
+// libCEED path (residual and Jacobian action of the integrator through
+// libCEED, matrix-free Jacobian, no preconditioner):
+//   mpirun -np 2 cahn-hilliard -n 16 -a 300 -ms 10 -dev ceed-cpu -ceed -pc 0
+//   cahn-hilliard -n 16 -a 300 -ms 10 -dev ceed-cuda:/gpu/cuda/ref -ceed -pc 0
+//   mpirun -np 2 cahn-hilliard -n 8 -a 300 -dev ceed-cpu -check-ceed
 
 #include "mfem.hpp"
 #include "integrator.hpp"
@@ -38,6 +43,7 @@
 #include <sstream>
 #include <memory>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 using namespace std;
@@ -290,6 +296,10 @@ int main(int argc, char *argv[])
    bool shape_cache = true;
    bool reject_nonconv = true;
    real_t max_wall = 0.0;     // > 0: stop after this many seconds
+   // Device and libCEED (the defaults keep the CPU path)
+   const char *device_config = "cpu";
+   bool use_ceed = false;
+   bool check_ceed = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&dim, "-d", "--dim", "Space dimension (2 or 3).");
@@ -351,7 +361,31 @@ int main(int argc, char *argv[])
                   "Reject an adaptive attempt with a non-converged Newton solve.");
    args.AddOption(&max_wall, "-wall", "--max-wall",
                   "Stop after this many seconds of wall time (0: no limit).");
+   args.AddOption(&device_config, "-dev", "--device",
+                  "Device configuration string, e.g. cpu, ceed-cpu "
+                  "(libCEED /cpu/self) or ceed-cuda[:/gpu/cuda/{ref,shared,"
+                  "gen}] (see Device::Configure()).");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed", "--no-libceed",
+                  "Evaluate the residual and the Jacobian action of the "
+                  "integrator with libCEED (needs a ceed device and -pc 0).");
+   args.AddOption(&check_ceed, "-check-ceed", "--check-ceed",
+                  "-no-check-ceed", "--no-check-ceed",
+                  "Compare the libCEED residual and Jacobian action with the "
+                  "CPU integrator at the initial condition, then exit (needs "
+                  "a ceed device).");
    args.ParseCheck();
+   Device device(device_config);
+   if (root && strcmp(device_config, "cpu") != 0) { device.Print(); }
+   if (use_ceed || check_ceed)
+   {
+      MFEM_VERIFY(DeviceCanUseCeed(), "-ceed and -check-ceed need a ceed "
+                  "device (-dev ceed-cpu or ceed-cuda)");
+   }
+   if (use_ceed)
+   {
+      MFEM_VERIFY(prec == 0, "-ceed needs -pc 0 (the libCEED Jacobian is "
+                  "matrix-free)");
+   }
 
    if (Nc <= 0) { Nc = N; }
    MFEM_VERIFY(dim == 2 || dim == 3, "dim must be 2 or 3");
@@ -372,7 +406,11 @@ int main(int argc, char *argv[])
                 << "/dir\n  time: " << (adaptive ? "adaptive" : "fixed")
                 << " generalized-alpha rho_inf " << rho_inf << ", dt0 " << dt
                 << ", tol " << tol << ", rho_s " << rho_s << ", start: "
-                << (consistent_start ? "consistent" : "zero") << endl;
+                << (consistent_start ? "consistent" : "zero")
+                << "\n  integrator: " << (use_ceed ? "libCEED" : "CPU")
+                << ", device " << device_config << ", preconditioner "
+                << (prec == 0 ? "none" : prec == 1 ? "BoomerAMG" : "Jacobi")
+                << endl;
    }
 
    // 1. Meshes and spaces. Coarse (serial) space for the initial condition,
@@ -415,6 +453,51 @@ int main(int argc, char *argv[])
    integ->SetCache(shape_cache);
    ParTimeDepNonlinearForm form(&fes);
    form.AddTimeDepDomainIntegrator(integ);
+   if (use_ceed) { form.UseCeed(); }
+
+   if (check_ceed)
+   {
+      // libCEED vs CPU integrator: residual and Jacobian action at the IC,
+      // random rates and directions, for several dt
+      auto *cinteg = new CahnHilliardIntegrator(alpha, theta, dim, nq);
+      ParTimeDepNonlinearForm cform(&fes);
+      cform.AddTimeDepDomainIntegrator(cinteg);
+      form.UseCeed();
+      int fails = 0;
+      auto rel = [&](const Vector &a, const Vector &b)
+      {
+         Vector d(a);
+         d -= b;
+         return sqrt(InnerProduct(MPI_COMM_WORLD, d, d)/
+                     InnerProduct(MPI_COMM_WORLD, a, a));
+      };
+      for (real_t dtc : {0.0, 1e-6, 1e-3, 1.0})
+      {
+         Vector k(X.Size()), v(X.Size()), r1(X.Size()), r2(X.Size());
+         k.Randomize(seed + 1); k -= 0.5; k *= 10.0;
+         v.Randomize(seed + 2); v -= 0.5;
+         for (ParTimeDepNonlinearForm *f : {&form, &cform})
+         {
+            f->SetTimeAndStep(0.0, dtc);
+            f->SetInitialSolution(X);
+         }
+         cform.Mult(k, r1);
+         form.Mult(k, r2);
+         const real_t er = rel(r1, r2);
+         cform.GetGradient(k).Mult(v, r1);
+         form.GetGradient(k).Mult(v, r2);
+         const real_t ej = rel(r1, r2);
+         if (root)
+         {
+            mfem::out << "libCEED vs CPU, dt = " << dtc
+                      << ": residual rel. diff " << er
+                      << ", Jacobian action rel. diff " << ej << endl;
+         }
+         if (!(er < 1e-12 && ej < 1e-12)) { fails++; }
+      }
+      if (root) { mfem::out << (fails ? "FAILED" : "PASSED") << endl; }
+      return fails ? 1 : 0;
+   }
 
    unique_ptr<Solver> pc;
    if (prec == 1)

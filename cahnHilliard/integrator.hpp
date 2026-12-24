@@ -43,6 +43,8 @@ protected:
    bool use_cache = true;
    std::vector<std::vector<real_t>> cache;
    std::vector<real_t> work;
+   /// QFunction context of the libCEED path (CHCeedContext)
+   std::vector<char> ceed_ctx;
 
    const IntegrationRule &GetRule(const FiniteElement &el,
                                   ElementTransformation &Tr) const;
@@ -74,6 +76,14 @@ public:
                             const Vector &elfun,
                             const Vector &elrate,
                             DenseMatrix &elmat) override;
+
+   /** libCEED path (TimeDepNonlinearForm::UseCeed()): QFunctions of
+       qf_cahn_hilliard_ceed.h (the same pointwise functions), value,
+       gradient and Hessian of the state and the direction, the rate value,
+       test with the value, gradient and Laplacian (Hessian test), and the
+       integration rule of GetRule(). */
+   bool GetCeedInfo(const FiniteElementSpace &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
 };
 
 /// Gauss rule with @a nq points per direction on @a geom.

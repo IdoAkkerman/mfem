@@ -22,6 +22,7 @@ if (MFEM_USE_MPI)
     MAIN cahn-hilliard.cpp
     EXTRA_SOURCES integrator.cpp monitor.cpp
     EXTRA_HEADERS integrator.hpp monitor.hpp qf_cahn_hilliard.h
+      qf_cahn_hilliard_ceed.h
     LIBRARIES mfem)
 
   set(CH_SCRIPTS run_common.sh run_ch1.sh run_ch2.sh run_ch3.sh run_ch45.sh run_ch8.sh
@@ -48,5 +49,20 @@ if (MFEM_USE_MPI)
       ${MPIEXEC_POSTFLAGS})
     set_tests_properties(cahn-hilliard-smoke_np${MFEM_MPI_NP} PROPERTIES
       PASS_REGULAR_EXPRESSION "monotone decay")
+    if (MFEM_USE_CEED)
+      # libCEED path on /cpu/self: residual and Jacobian action vs. the CPU
+      # integrator, and a short run (matrix-free Jacobian, no preconditioner)
+      add_test(NAME cahn-hilliard-ceed-check_np2
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:cahn-hilliard> -n 8 -a 300 -dev ceed-cpu -check-ceed
+        ${MPIEXEC_POSTFLAGS})
+      add_test(NAME cahn-hilliard-ceed-smoke_np2
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:cahn-hilliard> -n 16 -a 300 -ms 10 -no-pv
+        -out ch_ceed_smoke -spd 0 -dev ceed-cpu -ceed -pc 0
+        ${MPIEXEC_POSTFLAGS})
+      set_tests_properties(cahn-hilliard-ceed-smoke_np2 PROPERTIES
+        PASS_REGULAR_EXPRESSION "monotone decay")
+    endif()
   endif()
 endif()
