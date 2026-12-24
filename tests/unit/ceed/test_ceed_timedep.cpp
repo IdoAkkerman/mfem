@@ -408,3 +408,62 @@ TEST_CASE("CEED time-dependent operator, L-vector maps", "[CEED][CeedTimeDep]")
    REQUIRE(RelDiff(y0, ym) > 1e-3);
 #endif
 }
+
+// Stored linearization (TimeDepIntegratorInfo::n_qdata): a Jacobian that
+// reads the linearization state from quadrature-point data written at
+// SetLinearizationPoint() equals the recomputing Jacobian, also after the
+// linearization point has changed.
+TEST_CASE("CEED time-dependent operator, stored linearization",
+          "[CEED][CeedTimeDep]")
+{
+#ifdef MFEM_USE_CEED
+   const bool hess = GENERATE(false, true);
+   const bool nurbs = GENERATE(false, true);
+   Mesh mesh = nurbs ? Mesh("../../data/disc-nurbs.mesh", 1, 1) :
+               Mesh::MakeCartesian2D(3, 2, Element::QUADRILATERAL, true);
+   if (!nurbs) { Curve(mesh); }
+   FiniteElementCollection *fec = nurbs ?
+                                  (FiniteElementCollection *) new NURBSFECollection(2) :
+                                  (FiniteElementCollection *) new H1_FECollection(2, 2);
+   FiniteElementSpace fes(&mesh, fec);
+   Array<FiniteElementSpace *> spaces({&fes});
+   Array<int> off({0, fes.GetVSize()});
+   const int n = off.Last();
+
+   TDScalarIntegrator integ(hess);
+   ceed::TimeDepIntegratorInfo info;
+   REQUIRE(integ.GetCeedInfo(fes, info));
+   ceed::TimeDepOperator plain(spaces, off, info);
+   info.n_qdata = TDSCALAR_NQD;
+   info.linearize_qf = tdscalar_lin_qf;
+   info.linearize_loc = tdscalar_lin_qf_loc;
+   info.jacobian_qf = tdscalar_jacq_qf;
+   info.jacobian_loc = tdscalar_jacq_qf_loc;
+   ceed::TimeDepOperator stored(spaces, off, info);
+
+   const real_t t = 0.3, dt = 0.1;
+   Vector x(n), k(n), d(n), y0(n), y1(n);
+   real_t err = 0.0;
+   for (int pass = 0; pass < 2; pass++)
+   {
+      x.Randomize(1 + pass); k.Randomize(3 + pass); d.Randomize(5 + pass);
+      x -= 0.5; k -= 0.5; d -= 0.5;
+      plain.SetLinearizationPoint(t, dt, x, k);
+      stored.SetLinearizationPoint(t, dt, x, k);
+      // a residual evaluation in between must not affect the Jacobian
+      y0 = 0.0;
+      stored.AddMult(t, dt, k, x, y0);
+      for (int rep = 0; rep < 2; rep++)
+      {
+         d.Randomize(7 + rep);
+         y0 = 0.0; y1 = 0.0;
+         plain.AddMultJacobian(d, y0);
+         stored.AddMultJacobian(d, y1);
+         err = std::max(err, RelDiff(y0, y1));
+      }
+   }
+   mfem::out << "  stored linearization: Jacobian diff = " << err << '\n';
+   REQUIRE(err < 1e-14);
+   delete fec;
+#endif
+}

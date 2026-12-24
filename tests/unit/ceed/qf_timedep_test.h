@@ -376,4 +376,94 @@ CEED_QFUNCTION(tdscalar_jac_qf)(void *ctx_, const CeedInt Q,
    return 0;
 }
 
+// ---------------------------------------------------------------------------
+// Stored linearization (TimeDepIntegratorInfo::n_qdata) for the scalar
+// variant: the linearization QFunction stores the state quantities at the
+// point (u, grad u, hess u, k, grad k: 14 values); the Jacobian QFunction
+// reads them from "qd" instead of the stacked state.
+// ---------------------------------------------------------------------------
+
+#define TDSCALAR_NQD 14
+
+CEED_QFUNCTION_HELPER void tdscalar_state(const TDTestContext *ctx, int Q,
+                                          int q, const CeedScalar *const *in,
+                                          CeedTDGeo *G, CeedTDField *fu,
+                                          double *q0, double *q1,
+                                          TDScalarPoint<double> *s,
+                                          TDScalarPoint<double> *d)
+{
+   const int dim = ctx->hdr.dim, nh = (dim*(dim+1))/2;
+   CeedTDCursor c; c.in = in; c.i = 0;
+   const CeedScalar *geo = in[c.i++];
+   const CeedScalar *qcp = in[c.i++];
+   ceedtd_geo(dim, ctx->hdr.hess_geo, geo, Q, q, G);
+   *q0 = qcp[q]; *q1 = qcp[Q + q];
+   const int rat = ctx->hdr.rational & 1;
+   ceedtd_take_field(&c, ceedtd_ncomp(1, 1, rat), ctx->hess, fu);
+   CeedTDValues v;
+   ceedtd_eval(dim, fu, CEEDTD_X(1), 1, rat, Q, q, G, &v);
+   s->u = v.v[0];
+   for (int j = 0; j < 3; j++) { s->gu[j] = (j < dim) ? v.g[0][j] : 0.0; }
+   for (int h = 0; h < 6; h++) { s->hu[h] = (h < nh) ? v.h[0][h] : 0.0; }
+   ceedtd_eval(dim, fu, CEEDTD_K(1), 1, rat, Q, q, G, &v);
+   s->k = v.v[0];
+   for (int j = 0; j < 3; j++) { s->gk[j] = (j < dim) ? v.g[0][j] : 0.0; }
+   ceedtd_eval(dim, fu, CEEDTD_D(1), 1, rat, Q, q, G, &v);
+   d->k = v.v[0];
+   for (int j = 0; j < dim; j++) { d->gk[j] = v.g[0][j]; }
+   for (int h = 0; h < nh; h++) { d->hu[h] = v.h[0][h]; }
+}
+
+CEED_QFUNCTION(tdscalar_lin_qf)(void *ctx_, const CeedInt Q,
+                                const CeedScalar *const *in,
+                                CeedScalar *const *out)
+{
+   const TDTestContext *ctx = (const TDTestContext *) ctx_;
+   for (CeedInt q = 0; q < Q; q++)
+   {
+      CeedTDGeo G; CeedTDField fu; double q0, q1;
+      TDScalarPoint<double> s, d;
+      tdscalar_state(ctx, Q, q, in, &G, &fu, &q0, &q1, &s, &d);
+      double *qd = out[0];
+      qd[0*Q + q] = s.u;
+      for (int j = 0; j < 3; j++) { qd[(1 + j)*Q + q] = s.gu[j]; }
+      for (int h = 0; h < 6; h++) { qd[(4 + h)*Q + q] = s.hu[h]; }
+      qd[10*Q + q] = s.k;
+      for (int j = 0; j < 3; j++) { qd[(11 + j)*Q + q] = s.gk[j]; }
+   }
+   return 0;
+}
+
+CEED_QFUNCTION(tdscalar_jacq_qf)(void *ctx_, const CeedInt Q,
+                                 const CeedScalar *const *in,
+                                 CeedScalar *const *out)
+{
+   const TDTestContext *ctx = (const TDTestContext *) ctx_;
+   const int dim = ctx->hdr.dim;
+   const int rat = ctx->hdr.rational & 1;
+   // "qd" follows geo, qc and the field inputs (2, or 4 with Hessians)
+   const CeedScalar *qd = in[2 + (ctx->hess ? 4 : 2)];
+   for (CeedInt q = 0; q < Q; q++)
+   {
+      CeedTDGeo G; CeedTDField fu; double q0, q1;
+      TDScalarPoint<double> s, d;
+      tdscalar_state(ctx, Q, q, in, &G, &fu, &q0, &q1, &s, &d);
+      // the state from the stored linearization
+      s.u = qd[0*Q + q];
+      for (int j = 0; j < 3; j++) { s.gu[j] = qd[(1 + j)*Q + q]; }
+      for (int h = 0; h < 6; h++) { s.hu[h] = qd[(4 + h)*Q + q]; }
+      s.k = qd[10*Q + q];
+      for (int j = 0; j < 3; j++) { s.gk[j] = qd[(11 + j)*Q + q]; }
+      TDScalarResidual<double> r;
+      tdscalar_jvp(ctx, dim, q0, q1, s, d, r);
+      int o = 0;
+      double *ov, *og;
+      ceedtd_take_test(out, &o, 1, 1, rat, &ov, &og);
+      double rg[1][CEEDTD_MAX_DIM];
+      for (int j = 0; j < dim; j++) { rg[0][j] = r.rg[j]; }
+      ceedtd_write_test(dim, 1, Q, q, &G, &fu, rat, &r.rv, rg, ov, og);
+   }
+   return 0;
+}
+
 #endif // MFEM_QF_TIMEDEP_TEST_H

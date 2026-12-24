@@ -57,7 +57,22 @@ struct TimeDepIntegratorInfo
 #ifdef MFEM_USE_CEED
    /// QFunctions for the CPU backends.
    CeedQFunctionUser residual_qf = nullptr, jacobian_qf = nullptr;
+   /// Linearization QFunction (CPU backends), see n_qdata.
+   CeedQFunctionUser linearize_qf = nullptr;
 #endif
+
+   /** @name Optional stored linearization (quadrature-point data)
+       If @a n_qdata > 0, SetLinearizationPoint() applies the linearization
+       QFunction once: it has the inputs of the Jacobian QFunction (the
+       direction components of the stacked fields are not valid yet) and one
+       output "qd" with @a n_qdata values per point (CEED_EVAL_NONE, layout
+       [value][point]). The Jacobian QFunction then has "qd" as an additional
+       input after the stacked fields. For pointwise tangents that are too
+       expensive to recompute in every Jacobian action. */
+   ///@{
+   int n_qdata = 0;
+   std::string linearize_loc;  ///< "file:function" (JIT backends)
+   ///@}
 
    /// Per field: quantities of the state x = x0 + dt*k.
    std::vector<TimeDepFieldUse> state;
@@ -132,7 +147,7 @@ class TimeDepOperator
 #ifdef MFEM_USE_CEED
    struct Group;
    std::vector<Group*> groups;
-   CeedQFunction res_qf = nullptr, jac_qf = nullptr;
+   CeedQFunction res_qf = nullptr, jac_qf = nullptr, lin_qf = nullptr;
    CeedQFunctionContext ctx = nullptr;
    CeedVector zr_ceed = nullptr, zj_ceed = nullptr, y_ceed = nullptr;
 #endif
@@ -164,6 +179,8 @@ class TimeDepOperator
    void UpdateContext(real_t t, real_t dt) const;
    void UpdateQCoeff(real_t t);
    void Apply(bool jacobian, Vector &y);
+   /// Apply the linearization QFunction (n_qdata > 0) at the packed zj.
+   void Linearize();
    /// Apply() followed by the optional output map; adds to @a y.
    void ApplyMapped(bool jacobian, Vector &y);
 

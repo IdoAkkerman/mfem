@@ -140,6 +140,10 @@ struct TimeDepOperator::Group
    CeedVector geo = nullptr, qc = nullptr;
    CeedOperator op[2] = {nullptr, nullptr};
    std::vector<real_t> qc_host;
+   // Stored linearization (n_qdata > 0)
+   CeedOperator op_lin = nullptr;
+   CeedElemRestriction qd_r = nullptr;
+   CeedVector qd = nullptr;
 
    ~Group()
    {
@@ -158,6 +162,9 @@ struct TimeDepOperator::Group
       if (qc_r) { CeedElemRestrictionDestroy(&qc_r); }
       if (geo) { CeedVectorDestroy(&geo); }
       if (qc) { CeedVectorDestroy(&qc); }
+      if (op_lin) { CeedOperatorDestroy(&op_lin); }
+      if (qd_r) { CeedElemRestrictionDestroy(&qd_r); }
+      if (qd) { CeedVectorDestroy(&qd); }
    }
 };
 
@@ -187,6 +194,7 @@ TimeDepOperator::~TimeDepOperator()
    for (Group *g : groups) { delete g; }
    if (res_qf) { CeedQFunctionDestroy(&res_qf); }
    if (jac_qf) { CeedQFunctionDestroy(&jac_qf); }
+   if (lin_qf) { CeedQFunctionDestroy(&lin_qf); }
    if (ctx) { CeedQFunctionContextDestroy(&ctx); }
    for (CeedVector *v : {&zr_ceed, &zj_ceed, &y_ceed})
    {
@@ -350,14 +358,21 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
    PCeedChk(CeedQFunctionContextSetData(ctx, CEED_MEM_HOST, CEED_COPY_VALUES,
                                         info.ctx_size, ctx_data.data()));
 
-   // QFunctions
+   // QFunctions (j = 0 residual, 1 Jacobian, 2 linearization)
    const int QD = CEEDTD_GEO_SIZE(dim, hess_geo);
-   for (int j = 0; j < 2; j++)
+   const int nqd = info.n_qdata;
+   MFEM_VERIFY(nqd == 0 || info.linearize_qf || !info.linearize_loc.empty(),
+               "TimeDepIntegratorInfo: n_qdata > 0 needs a linearization "
+               "QFunction");
+   for (int j = 0; j < (nqd > 0 ? 3 : 2); j++)
    {
-      CeedQFunction &qf = j ? jac_qf : res_qf;
-      PCeedChk(CeedQFunctionCreateInterior(
-                  ceed, 1, j ? info.jacobian_qf : info.residual_qf,
-                  (j ? info.jacobian_loc : info.residual_loc).c_str(), &qf));
+      CeedQFunction &qf = (j == 0) ? res_qf : (j == 1 ? jac_qf : lin_qf);
+      CeedQFunctionUser f = (j == 0) ? info.residual_qf :
+                            (j == 1 ? info.jacobian_qf : info.linearize_qf);
+      const std::string &loc = (j == 0) ? info.residual_loc :
+                               (j == 1 ? info.jacobian_loc : info.linearize_loc);
+      const int js = j ? 1 : 0; // stacking of the fields
+      PCeedChk(CeedQFunctionCreateInterior(ceed, 1, f, loc.c_str(), &qf));
       PCeedChk(CeedQFunctionAddInput(qf, "geo", QD, CEED_EVAL_NONE));
       if (info.n_qcoeff > 0)
       {
@@ -366,7 +381,7 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
       }
       for (int s = 0; s < nf; s++)
       {
-         const int nc = nct[j][s];
+         const int nc = nct[js][s];
          const std::string n = "z" + Num(s);
          PCeedChk(CeedQFunctionAddInput(qf, n.c_str(), nc, CEED_EVAL_INTERP));
          PCeedChk(CeedQFunctionAddInput(qf, ("g" + n).c_str(), nc*dim,
@@ -379,13 +394,24 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
                                            CEED_EVAL_GRAD));
          }
       }
-      for (int s = 0; s < nf; s++)
+      if (j == 1 && nqd > 0)
       {
-         const int vdim = fes[s]->GetVDim();
-         const bool tg = info.test_grad[s];
-         const bool tv = info.test_value[s] || (frat[s] && tg);
-         if (tv) { PCeedChk(CeedQFunctionAddOutput(qf, ("v" + Num(s)).c_str(), vdim, CEED_EVAL_INTERP)); }
-         if (tg) { PCeedChk(CeedQFunctionAddOutput(qf, ("gv" + Num(s)).c_str(), vdim*dim, CEED_EVAL_GRAD)); }
+         PCeedChk(CeedQFunctionAddInput(qf, "qd", nqd, CEED_EVAL_NONE));
+      }
+      if (j == 2)
+      {
+         PCeedChk(CeedQFunctionAddOutput(qf, "qd", nqd, CEED_EVAL_NONE));
+      }
+      else
+      {
+         for (int s = 0; s < nf; s++)
+         {
+            const int vdim = fes[s]->GetVDim();
+            const bool tg = info.test_grad[s];
+            const bool tv = info.test_value[s] || (frat[s] && tg);
+            if (tv) { PCeedChk(CeedQFunctionAddOutput(qf, ("v" + Num(s)).c_str(), vdim, CEED_EVAL_INTERP)); }
+            if (tg) { PCeedChk(CeedQFunctionAddOutput(qf, ("gv" + Num(s)).c_str(), vdim*dim, CEED_EVAL_GRAD)); }
+         }
       }
       PCeedChk(CeedQFunctionSetContext(qf, ctx));
    }
@@ -543,11 +569,23 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
          g.qc_host.resize((size_t) ne*Q*nq);
       }
 
-      // Operators
-      for (int j = 0; j < 2; j++)
+      if (nqd > 0)
       {
-         CeedOperator &op = g.op[j];
-         PCeedChk(CeedOperatorCreate(ceed, j ? jac_qf : res_qf, NULL, NULL,
+         const CeedInt qs[3] = {1, Q, Q*nqd};
+         PCeedChk(CeedElemRestrictionCreateStrided(ceed, ne, Q, nqd,
+                                                   (CeedSize) ne*Q*nqd, qs,
+                                                   &g.qd_r));
+         PCeedChk(CeedVectorCreate(ceed, (CeedSize) ne*Q*nqd, &g.qd));
+         PCeedChk(CeedVectorSetValue(g.qd, 0.0));
+      }
+
+      // Operators (j = 0 residual, 1 Jacobian, 2 linearization)
+      for (int j = 0; j < (nqd > 0 ? 3 : 2); j++)
+      {
+         CeedOperator &op = (j < 2) ? g.op[j] : g.op_lin;
+         const int js = j ? 1 : 0;
+         PCeedChk(CeedOperatorCreate(ceed, j == 0 ? res_qf :
+                                     (j == 1 ? jac_qf : lin_qf), NULL, NULL,
                                      &op));
          PCeedChk(CeedOperatorSetField(op, "geo", g.geo_r, CEED_BASIS_NONE,
                                        g.geo));
@@ -556,21 +594,32 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
             PCeedChk(CeedOperatorSetField(op, "qc", g.qc_r, CEED_BASIS_NONE,
                                           g.qc));
          }
-         CeedVector z = j ? zj_ceed : zr_ceed;
+         CeedVector z = js ? zj_ceed : zr_ceed;
          for (int s = 0; s < nf; s++)
          {
             const std::string n = "z" + Num(s);
-            PCeedChk(CeedOperatorSetField(op, n.c_str(), g.RZ[j][s],
-                                          g.B[j][s], z));
-            PCeedChk(CeedOperatorSetField(op, ("g" + n).c_str(), g.RZ[j][s],
-                                          g.B[j][s], z));
+            PCeedChk(CeedOperatorSetField(op, n.c_str(), g.RZ[js][s],
+                                          g.B[js][s], z));
+            PCeedChk(CeedOperatorSetField(op, ("g" + n).c_str(), g.RZ[js][s],
+                                          g.B[js][s], z));
             if (fhess[s])
             {
                PCeedChk(CeedOperatorSetField(op, ("ha" + n).c_str(),
-                                             g.RZ[j][s], g.HA[j][s], z));
+                                             g.RZ[js][s], g.HA[js][s], z));
                PCeedChk(CeedOperatorSetField(op, ("hb" + n).c_str(),
-                                             g.RZ[j][s], g.HB[j][s], z));
+                                             g.RZ[js][s], g.HB[js][s], z));
             }
+         }
+         if (j == 1 && nqd > 0)
+         {
+            PCeedChk(CeedOperatorSetField(op, "qd", g.qd_r, CEED_BASIS_NONE,
+                                          g.qd));
+         }
+         if (j == 2)
+         {
+            PCeedChk(CeedOperatorSetField(op, "qd", g.qd_r, CEED_BASIS_NONE,
+                                          CEED_VECTOR_ACTIVE));
+            continue;
          }
          for (int s = 0; s < nf; s++)
          {
@@ -699,6 +748,21 @@ void TimeDepOperator::Apply(bool jacobian, Vector &y)
    }
 }
 
+void TimeDepOperator::Linearize()
+{
+   const bool dev = CeedOnDevice();
+   const CeedMemType mem = dev ? CEED_MEM_DEVICE : CEED_MEM_HOST;
+   const CeedScalar *zp = mfem::Read(zj.GetMemory(), zj.Size(), dev);
+   PCeedChk(CeedVectorSetArray(zj_ceed, mem, CEED_USE_POINTER,
+                               const_cast<CeedScalar*>(zp)));
+   for (Group *g : groups)
+   {
+      PCeedChk(CeedOperatorApply(g->op_lin, CEED_VECTOR_NONE, g->qd,
+                                 CEED_REQUEST_IMMEDIATE));
+   }
+   PCeedChk(CeedVectorTakeArray(zj_ceed, mem, const_cast<CeedScalar**>(&zp)));
+}
+
 void TimeDepOperator::ApplyMapped(bool jacobian, Vector &y)
 {
    if (!info.map_out) { Apply(jacobian, y); return; }
@@ -746,6 +810,12 @@ void TimeDepOperator::SetLinearizationPoint(real_t t, real_t dt,
    }
    Pack(*xp, wts, zj_x, zj, CeedOnDevice());
    Pack(*kp, wts, zj_k, zj, CeedOnDevice());
+   if (info.n_qdata > 0)
+   {
+      UpdateQCoeff(t);
+      UpdateContext(t, dt);
+      Linearize();
+   }
    lin_set = true;
 }
 
