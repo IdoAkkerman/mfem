@@ -219,6 +219,46 @@ mpirun -np 4 rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 4 -o 1 \
 -dt 1 -tf 4 -dtv 100
 ```
 
+### Pointwise physics and libCEED (H(div) solvers)
+
+The physics of `rbvms-ls-hdiv`, `rbvms-ls-hdiv-split` and
+`rbvms-ls-hdiv-sharp` (RBVMS momentum with SUPG and grad-div, Galerkin
+continuity, level-set SUPG, the Nitsche tangential condition, the fluid
+properties) is written once, as pointwise functions in `qf_rbvms_ls_hdiv.h`.
+The CPU integrators (`integrator_hdiv.cpp`, `integrator_hdiv_sharp.cpp`) and
+the libCEED QFunctions (`qf_rbvms_ls_hdiv_ceed.h`) both call these functions.
+`rbvms_ls_hdiv_test` checks the pointwise tangents against finite differences
+and the element residuals and Jacobians against a frozen copy of the original
+code (`test/ref_integrator_hdiv*`).
+
+Options of `rbvms-ls-hdiv` (the defaults keep the original behaviour):
+
+- `-d <device>`: device, e.g. `ceed-cpu` or `ceed-cuda:/gpu/cuda/ref`.
+- `-ceed`: evaluate the interior integrator (residual and matrix-free
+  Jacobian action) with libCEED. Needs a ceed device and `-pc 0`. The weak
+  boundary condition, the redistancing and volume correction (`dist_solver`)
+  stay on the CPU. 2D only: in 3D the operator needs 17 QFunction fields,
+  above the 16 of libCEED 1.1.2 (the run stops with a clear message).
+- `-cc`: with `-ceed`, compare the libCEED residual and Jacobian action with
+  a CPU copy of the form before every step (exit code 2 above 1e-10).
+- `-jac 0|1`: legacy (original) or exact tangent; also in `-split` and
+  `-sharp`.
+- `-pc 1|0`: block lower triangular preconditioner (default) or none.
+- `-kd <n>`: FGMRES restart length (default 50).
+
+`rbvms_ls_hdiv_ceed_test -d ceed-cpu` (or a CUDA device) compares the libCEED
+residual and Jacobian action with the CPU form. A short dambreak with the
+libCEED path:
+```
+rbvms-ls-hdiv -m ../../data/square-nurbs.mesh -r 2 -o 1 -l dambreak.so \
+--slip-bdr 1 -s 45 -dt 0.01 -tf 0.03 -nsk0 1 -pc 0 -lt 1e-8 -li 3000 \
+-kd 3000 -d ceed-cuda:/gpu/cuda/ref -ceed -cc
+```
+The split and sharp solvers have no libCEED option: the sharp solver uses
+element-dependent cut rules (not one rule per element group), and the split
+level set (an element-based space on a NURBS mesh) has not been tried with
+the libCEED operator.
+
 ---
 ## Split linear level set: `rbvms-ls-hdiv-split`
 
