@@ -26,6 +26,10 @@
 //  - Block lower triangular preconditioner with a scaled pressure mass matrix
 //    for the Schur complement (--schur-scaling).
 //
+// The physics is in qf_rbvms_ls_hdiv.h (pointwise, shared with libCEED). With
+// -d ceed-cpu or -d ceed-cuda and -ceed -pc 0, the interior integrator is
+// evaluated with libCEED (BlockTimeDepNonlinearForm::UseCeed()).
+//
 // Sample runs: see README.md.
 
 #include "mfem.hpp"
@@ -113,6 +117,33 @@ public:
       if (final) { total_its += it; }
    }
 };
+
+/** Compare the residual and the Jacobian action of @a form_a and @a form_b
+    (the libCEED and the CPU evaluation) at the rate @a k in a random
+    direction (zero on @a ess_tdofs). Returns the relative differences in
+    @a res and @a jac. */
+void CompareForms(ParBlockTimeDepNonlinearForm &form_a,
+                  ParBlockTimeDepNonlinearForm &form_b, const Vector &k,
+                  const Array<int> &ess_tdofs, real_t &res, real_t &jac)
+{
+   const int n = k.Size();
+   Vector d(n), ra(n), rb(n);
+   d.Randomize(3 + Mpi::WorldRank());
+   d -= 0.5;
+   for (int i = 0; i < ess_tdofs.Size(); i++) { d(ess_tdofs[i]) = 0.0; }
+   auto rel = [](Vector &a, const Vector &b)
+   {
+      const real_t nb = sqrt(InnerProduct(MPI_COMM_WORLD, b, b));
+      a -= b;
+      return sqrt(InnerProduct(MPI_COMM_WORLD, a, a))/nb;
+   };
+   form_a.Mult(k, ra);
+   form_b.Mult(k, rb);
+   res = rel(ra, rb);
+   form_a.GetGradient(k).Mult(d, ra);
+   form_b.GetGradient(k).Mult(d, rb);
+   jac = rel(ra, rb);
+}
 
 int main(int argc, char *argv[])
 {
@@ -232,6 +263,35 @@ int main(int argc, char *argv[])
                   "Relative tolerance for the CG solver of M_p(c).");
    args.AddOption(&Schur_MaxIter, "-sli", "--schur-linear-itermax",
                   "Maximum iteration count for the CG solver of M_p(c).");
+   int GMRES_KDim = 50;
+   args.AddOption(&GMRES_KDim, "-kd", "--krylov-dim",
+                  "Krylov dimension (restart length) of the FGMRES solver.");
+
+   // Device, libCEED and Jacobian options (the defaults keep the original
+   // behaviour)
+   const char *device_config = "cpu";
+   bool use_ceed = false;
+   bool ceed_check = false;
+   int jacobian = 0;
+   int precond = 1;
+   args.AddOption(&device_config, "-d", "--device",
+                  "Device configuration string, e.g. cpu, ceed-cpu or "
+                  "ceed-cuda (see Device::Configure()).");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed",
+                  "--no-libceed",
+                  "Evaluate the interior integrator with libCEED (needs a\n\t"
+                  "ceed device and -pc 0). The weak boundary condition and\n\t"
+                  "the redistancing stay on the CPU.");
+   args.AddOption(&ceed_check, "-cc", "--ceed-check", "-no-cc",
+                  "--no-ceed-check",
+                  "With -ceed: before each step, compare the residual and\n\t"
+                  "the Jacobian action with a CPU copy of the form (exit\n\t"
+                  "code 2 if a relative difference exceeds 1e-10).");
+   args.AddOption(&jacobian, "-jac", "--jacobian",
+                  "Tangent of the Jacobian: 0 legacy (original), 1 exact.");
+   args.AddOption(&precond, "-pc", "--preconditioner",
+                  "Preconditioner of FGMRES: 1 block lower triangular\n\t"
+                  "(default), 0 none.");
 
    // Redistancing formulation parameters
    real_t Redist_Lambda = 1.0;
@@ -299,6 +359,10 @@ int main(int argc, char *argv[])
                "Unknown momentum preconditioner " << Mom_Prec);
    MFEM_VERIFY(Schur_Scaling == 0 || Schur_Scaling == 1,
                "Unknown Schur complement scaling " << Schur_Scaling);
+   MFEM_VERIFY(jacobian == 0 || jacobian == 1, "Unknown -jac " << jacobian);
+   MFEM_VERIFY(!use_ceed || precond == 0, "-ceed needs -pc 0");
+   Device device(device_config);
+   if (Mpi::Root() && strcmp(device_config, "cpu") != 0) { device.Print(); }
 
    // Read the mesh from the given mesh file.
    Mesh mesh(mesh_file, 1, 1);
@@ -421,6 +485,7 @@ int main(int argc, char *argv[])
       x_u.GetTrueDofs(xp.GetBlock(0));
       x_p.GetTrueDofs(xp.GetBlock(1));
       x_phi.GetTrueDofs(xp.GetBlock(2));
+      xp.SyncFromBlocks();
 
       x_phi_start = x_phi;
 
@@ -442,7 +507,22 @@ int main(int argc, char *argv[])
       new RBVMS_HDiv::RBVMSIntegrator(force, fluid);
    interior_int->SetInconsistentDC(NavSto_kdc0);
    interior_int->SetConsistentDC(NavSto_kdc1);
+   interior_int->SetJacobianType(jacobian);
    form.AddTimeDepDomainIntegrator(interior_int);
+   if (use_ceed) { form.UseCeed(); }
+
+   // CPU copy of the form for -cc
+   unique_ptr<ParBlockTimeDepNonlinearForm> form_cpu;
+   RBVMS_HDiv::RBVMSIntegrator *cpu_int = nullptr;
+   if (use_ceed && ceed_check)
+   {
+      form_cpu.reset(new ParBlockTimeDepNonlinearForm(spaces));
+      cpu_int = new RBVMS_HDiv::RBVMSIntegrator(force, fluid);
+      cpu_int->SetInconsistentDC(NavSto_kdc0);
+      cpu_int->SetConsistentDC(NavSto_kdc1);
+      cpu_int->SetJacobianType(jacobian);
+      form_cpu->AddTimeDepDomainIntegrator(cpu_int);
+   }
 
    Array<int> weak_marker(pmesh.bdr_attributes.Max());
    weak_marker = 0;
@@ -452,7 +532,16 @@ int main(int argc, char *argv[])
       RBVMS_HDiv::WeakBCIntegrator *weak_int =
          new RBVMS_HDiv::WeakBCIntegrator(sol_u, fluid);
       weak_int->SetPenalty(Weak_Penalty);
+      weak_int->SetJacobianType(jacobian);
       form.AddTimeDepBdrFaceIntegrator(weak_int, weak_marker);
+      if (form_cpu)
+      {
+         RBVMS_HDiv::WeakBCIntegrator *w2 =
+            new RBVMS_HDiv::WeakBCIntegrator(sol_u, fluid);
+         w2->SetPenalty(Weak_Penalty);
+         w2->SetJacobianType(jacobian);
+         form_cpu->AddTimeDepBdrFaceIntegrator(w2, weak_marker);
+      }
    }
 
    // Normal velocity strong on all boundaries
@@ -464,6 +553,9 @@ int main(int argc, char *argv[])
    Array<Vector*> rhs(3);
    rhs = nullptr;
    form.SetEssentialBC(marker, rhs);
+   if (form_cpu) { form_cpu->SetEssentialBC(marker, rhs); }
+   Array<int> ess_tdofs;
+   u_space.GetEssentialTrueDofs(normal_marker, ess_tdofs);
 
    // Set up the preconditioner
    Solver *pc_mom;
@@ -495,9 +587,10 @@ int main(int argc, char *argv[])
    gmres.iterative_mode = false;
    gmres.SetRelTol(GMRES_RelTol);
    gmres.SetMaxIter(GMRES_MaxIter);
+   gmres.SetKDim(GMRES_KDim);
    gmres.SetPrintLevel(-1);
    gmres.SetMonitor(j_monitor);
-   gmres.SetPreconditioner(jac_prec);
+   if (precond) { gmres.SetPreconditioner(jac_prec); }
 
    // Set up the Newton solver
    NewtonSystemSolver newton_solver(MPI_COMM_WORLD, bOffsets);
@@ -531,6 +624,7 @@ int main(int argc, char *argv[])
    const real_t vol_init = dist_solver.ComputeVolume(x_phi);
 
    // Loop till final time reached
+   bool ceed_check_failed = false;
    while (t < t_final)
    {
       // Print header
@@ -546,12 +640,39 @@ int main(int argc, char *argv[])
          line(80);
       }
 
+      // libCEED against CPU at the start state, at a random rate
+      if (form_cpu)
+      {
+         interior_int->SetTimeStep(dt);
+         cpu_int->SetTimeStep(dt);
+         form.SetTimeAndStep(t, dt);
+         form.SetInitialSolution(xp);
+         form_cpu->SetTimeAndStep(t, dt);
+         form_cpu->SetInitialSolution(xp);
+         Vector k(xp.Size());
+         k.Randomize(11 + Mpi::WorldRank());
+         k -= 0.5;
+         for (int i = 0; i < ess_tdofs.Size(); i++) { k(ess_tdofs[i]) = 0.0; }
+         real_t er, ej;
+         CompareForms(form, *form_cpu, k, ess_tdofs, er, ej);
+         if (!(er < 1e-10 && ej < 1e-10)) { ceed_check_failed = true; }
+         if (Mpi::Root())
+         {
+            cout << std::scientific << std::setprecision(3)
+                 << " libCEED check: residual rel diff = " << er
+                 << ", Jacobian action rel diff = " << ej << endl
+                 << std::defaultfloat << std::setprecision(4);
+         }
+      }
+
       // Actual time step
       xp0 = xp;
       x_phi_start.SetFromTrueDofs(xp.GetBlock(2));
       j_monitor.total_its = 0;
       evo.SetTime(t);
       ode_solver->Step(xp, t, dt);
+      xp.SyncToBlocks();
+      xp0.SyncToBlocks();
       const int newton_its = newton_solver.GetNumIterations();
 
       // Redistance and correct the volume
@@ -568,6 +689,7 @@ int main(int argc, char *argv[])
       }
       const real_t vol_corr = dist_solver.ComputeVolume(x_phi);
       x_phi.GetTrueDofs(xp.GetBlock(2));
+      xp.SyncFromBlocks();
 
       // Divergence of the velocity
       x_u.SetFromTrueDofs(xp.GetBlock(0));
@@ -634,6 +756,12 @@ int main(int argc, char *argv[])
    {
       cout<<std::scientific<<std::setprecision(6);
       cout<<" ||u_h - sol_u|| = "<<err_u<<endl;
+   }
+
+   if (ceed_check_failed)
+   {
+      if (Mpi::Root()) { cout << " libCEED check FAILED (> 1e-10)" << endl; }
+      return 2;
    }
 
    return 0;

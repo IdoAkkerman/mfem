@@ -247,6 +247,9 @@ int main(int argc, char *argv[])
                   "Relative tolerance for the CG solver of M_p(c).");
    args.AddOption(&Schur_MaxIter, "-sli", "--schur-linear-itermax",
                   "Maximum iteration count for the CG solver of M_p(c).");
+   int jacobian = 0;
+   args.AddOption(&jacobian, "-jac", "--jacobian",
+                  "Tangent of the Jacobian: 0 legacy (original), 1 exact.");
 
    // Sharp interface parameters
    bool interface_jac = true;
@@ -445,6 +448,7 @@ int main(int argc, char *argv[])
       new RBVMS_HDiv::SharpRBVMSIntegrator(force, fluid);
    interior_int->SetInconsistentDC(NavSto_kdc0);
    interior_int->SetConsistentDC(NavSto_kdc1);
+   interior_int->SetJacobianType(jacobian);
    interior_int->UseInterfaceJacobian(interface_jac);
    interior_int->GetCutRules().UseCache(cut_cache);
    form.AddTimeDepDomainIntegrator(interior_int);
@@ -457,6 +461,7 @@ int main(int argc, char *argv[])
       RBVMS_HDiv::SharpWeakBCIntegrator *weak_int =
          new RBVMS_HDiv::SharpWeakBCIntegrator(sol_u, fluid);
       weak_int->SetPenalty(Weak_Penalty);
+      weak_int->SetJacobianType(jacobian);
       weak_int->UseInterfaceJacobian(interface_jac);
       weak_int->GetCutRules().UseCache(cut_cache);
       form.AddTimeDepBdrFaceIntegrator(weak_int, weak_marker);
