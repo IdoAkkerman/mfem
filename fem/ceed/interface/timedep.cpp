@@ -140,6 +140,13 @@ struct TimeDepOperator::Group
    CeedVector geo = nullptr, qc = nullptr;
    CeedOperator op[2] = {nullptr, nullptr};
    std::vector<real_t> qc_host;
+   /** Do not destroy the operators: CeedOperatorDestroy() of libCEED 1.1.2
+       loops over its input_fields and output_fields arrays (CEED_FIELD_MAX =
+       16 entries each) up to the total number of fields, inputs plus
+       outputs, and reads past the arrays when that total exceeds 16 (crash
+       or invalid frees). Such operators are left alive (a leak when the form
+       is destroyed, usually at the end of the program). */
+   bool keep_ops = false;
 
    ~Group()
    {
@@ -150,7 +157,7 @@ struct TimeDepOperator::Group
             for (CeedBasis &b : *v) { if (b) { CeedBasisDestroy(&b); } }
          }
          for (CeedElemRestriction &r : RZ[j]) { if (r) { CeedElemRestrictionDestroy(&r); } }
-         if (op[j]) { CeedOperatorDestroy(&op[j]); }
+         if (op[j] && !keep_ops) { CeedOperatorDestroy(&op[j]); }
       }
       for (CeedBasis &b : BO) { if (b) { CeedBasisDestroy(&b); } }
       for (CeedElemRestriction &r : R) { if (r) { CeedElemRestrictionDestroy(&r); } }
@@ -352,6 +359,17 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
 
    // QFunctions
    const int QD = CEEDTD_GEO_SIZE(dim, hess_geo);
+   // Total number of QFunction fields (inputs and outputs), see
+   // Group::keep_ops
+   int n_qf_fields = 1 + (info.n_qcoeff > 0 ? 1 : 0);
+   for (int s = 0; s < nf; s++)
+   {
+      n_qf_fields += fhess[s] ? 4 : 2;
+      const bool tg = info.test_grad[s];
+      n_qf_fields += (info.test_value[s] || (frat[s] && tg)) ? 1 : 0;
+      n_qf_fields += tg ? 1 : 0;
+   }
+   const bool keep_ops = (n_qf_fields > 16);
    for (int j = 0; j < 2; j++)
    {
       CeedQFunction &qf = j ? jac_qf : res_qf;
@@ -399,6 +417,7 @@ void TimeDepOperator::Setup(const Array<int> *elem_marker)
    for (Group *gp : groups)
    {
       Group &g = *gp;
+      g.keep_ops = keep_ops;
       const int Q = g.Q, ne = (int) g.elems.size();
       const IntegrationRule &ir = *g.ir;
       const CeedElemTopology topo = GetTopology(g.geom);
