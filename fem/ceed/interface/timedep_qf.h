@@ -58,7 +58,7 @@
 
 #define CEEDTD_MAX_DIM 3
 #define CEEDTD_MAX_NH 6
-#define CEEDTD_MAX_COMP 3
+#define CEEDTD_MAX_COMP 4
 
 /// Number of geometry values per point.
 #define CEEDTD_GEO_SIZE(dim, hess) \
