@@ -778,6 +778,7 @@ int main(int argc, char *argv[])
    {
       FunctionCoefficient xc([d](const Vector &x) { return x(d); });
       proj.Project(xc, gc[d]);
+      gc[d].HostRead();   // read entry-wise below (device runs)
    }
 
    // 2. Boundary conditions
@@ -822,6 +823,9 @@ int main(int argc, char *argv[])
       FunctionCoefficient yc([&](const Vector &x) { return -1.0/pb.theta0(x); });
       proj.Project(yc, tmp);
       X.GetBlock(dim + 1) = tmp;
+      // Device runs: the blocks were written through aliases (no-op on the
+      // host)
+      X.SyncFromBlocks();
    }
    // Dirichlet values (u = 0 or u.n = 0, Y5 data) on the boundary dofs
    if (!pb.periodic)
@@ -895,11 +899,13 @@ int main(int argc, char *argv[])
       BlockVector k(offsets), R(offsets);
       k = 0.0;
       form.Mult(k, R);
+      R.SyncToBlocks();
       Vector b(R.GetBlock(nf - 1));
       b.Neg();
       Vector V0;
       proj.Solve(b, V0);
       X.GetBlock(nf - 1) = V0;
+      X.SyncFromBlocks();
    }
 
    if (strlen(load_file))
@@ -909,7 +915,8 @@ int main(int argc, char *argv[])
       int sz = 0;
       in.read((char *) &sz, sizeof(int));
       MFEM_VERIFY(sz == X.Size(), "size mismatch in " << load_file);
-      in.read((char *) X.GetData(), sizeof(real_t)*sz);
+      in.read((char *) X.HostWrite(), sizeof(real_t)*sz);
+      X.SyncToBlocks();
    }
 
    // 6. Solvers
@@ -1128,7 +1135,9 @@ int main(int argc, char *argv[])
       }
       if (pv)
       {
-         for (int i = 0; i < theta_gf.Size(); i++) { theta_gf(i) = -1.0/(*Y[dim + 1])(i); }
+         const real_t *y5 = Y[dim + 1]->HostRead();
+         real_t *th = theta_gf.HostWrite();
+         for (int i = 0; i < theta_gf.Size(); i++) { th[i] = -1.0/y5[i]; }
          pv->SetCycle(cycle);
          pv->SetTime(t);
          pv->Save();
@@ -1165,10 +1174,12 @@ int main(int argc, char *argv[])
    {
       Vold = X.GetBlock(nf - 1);
       ode->Step(X, t, pb.dt);
+      X.SyncToBlocks();   // device runs: X may have changed on the device
       // V lives at n+1/2: x holds 2 V_{n+1/2} - V_n after the step.
       Vector &Vb = X.GetBlock(nf - 1);
       Vb += Vold;
       Vb *= 0.5;
+      X.SyncFromBlocks();
       t = step*pb.dt;   // no accumulated round-off in t
       const bool conv = newton.GetConverged();
       update_fields();
@@ -1276,7 +1287,7 @@ int main(int argc, char *argv[])
       ofstream o(string(save_file) + "." + to_string(myid), ios::binary);
       const int sz = X.Size();
       o.write((const char *) &sz, sizeof(int));
-      o.write((const char *) X.GetData(), sizeof(real_t)*sz);
+      o.write((const char *) X.HostRead(), sizeof(real_t)*sz);
    }
    if (strlen(ref_file))
    {
@@ -1289,6 +1300,7 @@ int main(int argc, char *argv[])
       in.read((char *) Xr.GetData(), sizeof(real_t)*sz);
       BlockVector D(offsets);
       subtract(X, Xr, D);
+      D.SyncToBlocks();
       real_t err[VAPOR_MAX_NF];
       Vector MD(fes.GetTrueVSize());
       for (int f = 0; f < nf; f++)
