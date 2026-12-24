@@ -1,0 +1,16 @@
+S3 U crows=1 np=4 ceed-cpu: res 1.9e-14 jac 8.3e-15 (k=0: res 2.3e-14 jac 5.0e-01) check-ceed PASSED
+S3 U crows=0 np=4 ceed-cpu: res 1.9e-14 jac 8.3e-15 (k=0: res 2.3e-14 jac 5.0e-01) check-ceed PASSED
+S3 p crows=1 np=4 ceed-cpu: res 1.5e-14 jac 5.5e-15 (k=0: res 7.2e-15 jac 3.7e-01) check-ceed PASSED
+S3 p crows=0 np=4 ceed-cpu: res 1.5e-14 jac 5.5e-15 (k=0: res 7.2e-15 jac 3.7e-01) check-ceed PASSED
+S5 U crows=1 np=4 ceed-cpu: res 4.0e-15 jac 1.4e-14 (k=0: res 1.7e-15 jac 3.6e-01) check-ceed PASSED
+S5 U crows=0 np=4 ceed-cpu: res 2.8e-15 jac 1.4e-14 (k=0: res 1.2e-15 jac 3.6e-01) check-ceed PASSED
+S5 p crows=1 np=4 ceed-cpu: res 1.0e-14 jac 7.8e-15 (k=0: res 2.2e-15 jac 5.5e-01) check-ceed PASSED
+S5 p crows=0 np=4 ceed-cpu: res 1.0e-14 jac 7.8e-15 (k=0: res 2.2e-15 jac 5.5e-01) check-ceed PASSED
+S7 U crows=1 np=4 ceed-cpu: res 3.4e-14 jac 4.5e-13 (k=0: res 1.4e-14 jac 5.5e-01) check-ceed PASSED
+S7 U crows=0 np=4 ceed-cpu: res 3.1e-14 jac 4.5e-13 (k=0: res 1.2e-14 jac 5.5e-01) check-ceed PASSED
+S7 p crows=1 np=4 ceed-cpu: res 1.0e-14 jac 1.2e-14 (k=0: res 1.2e-14 jac 3.7e-01) check-ceed PASSED
+S7 p crows=0 np=4 ceed-cpu: res 1.0e-14 jac 1.2e-14 (k=0: res 1.2e-14 jac 3.7e-01) check-ceed PASSED
+H1b U crows=1 np=4 ceed-cpu: res 1.3e-14 jac 3.3e-15 (k=0: res 9.2e-11 jac 1.0e-15) check-ceed PASSED
+H1b U crows=0 np=4 ceed-cpu: res 2.3e-14 jac 3.1e-15 (k=0: res 9.0e-11 jac 1.4e-15) check-ceed PASSED
+H1b p crows=1 np=4 ceed-cpu: res 4.1e-14 jac 3.0e-15 (k=0: res 5.2e-11 jac 5.4e-16) check-ceed PASSED
+H1b p crows=0 np=4 ceed-cpu: res 4.1e-14 jac 3.0e-15 (k=0: res 5.2e-11 jac 5.4e-16) check-ceed PASSED

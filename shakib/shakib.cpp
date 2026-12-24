@@ -520,6 +520,30 @@ int main(int argc, char *argv[])
          fc->GetGradient(k).Mult(d, yc);
          fg->GetGradient(k).Mult(d, yg);
          const double ej = reldiff(yc, yg);
+         if (myid == 0 && ej > 1e-12)
+         {
+            // location of the largest local difference (diagnostic)
+            int im = 0;
+            double dm = -1.0;
+            for (int i = 0; i < yc.Size(); i++)
+            {
+               if (fabs(yc(i) - yg(i)) > dm) { dm = fabs(yc(i) - yg(i)); im = i; }
+            }
+            int b = 0;
+            while (im >= toff[b+1]) { b++; }
+            const int ti = im - toff[b];
+            const int node = (b == 1) ? ti/2 : ti;   // byVDIM (serial numbering)
+            const int ld = fes_s.GetLocalTDofNumber(node) == node ? node : -1;
+            cout << "   largest Jacobian difference: block " << b << ", true dof "
+                 << ti << ", |diff| " << dm << ", CPU value " << yc(im);
+            if (ld >= 0)
+            {
+               Vector xx = node_x(ld);
+               cout << ", node (" << xx[0] << ", " << xx[1] << ")"
+                    << (cons.Has(ld) ? " constrained" : "");
+            }
+            cout << endl;
+         }
          // k = 0 (a uniform state is a point where the DC nu is not
          // continuous in grad Y): information only, see the report
          if (kz)

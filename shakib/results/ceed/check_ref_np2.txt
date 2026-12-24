@@ -1,0 +1,12 @@
+S2 V crows=1 np=2 ceed-cuda:/gpu/cuda/ref: res 2.8e-14 jac 1.1e-14 (k=0: res 1.0e-12 jac 3.5e-01) check-ceed PASSED
+S2 V crows=0 np=2 ceed-cuda:/gpu/cuda/ref: res 2.8e-14 jac 1.1e-14 (k=0: res 1.0e-12 jac 3.5e-01) check-ceed PASSED
+S2 U crows=1 np=2 ceed-cuda:/gpu/cuda/ref: res 2.4e-14 jac 1.3e-14 (k=0: res 9.7e-13 jac 9.6e-01) check-ceed PASSED
+S2 U crows=0 np=2 ceed-cuda:/gpu/cuda/ref: res 2.4e-14 jac 1.3e-14 (k=0: res 9.7e-13 jac 9.6e-01) check-ceed PASSED
+S5 V crows=1 np=2 ceed-cuda:/gpu/cuda/ref: res 9.7e-15 jac 1.4e-14 (k=0: res 1.3e-14 jac 3.7e-01) check-ceed PASSED
+S5 V crows=0 np=2 ceed-cuda:/gpu/cuda/ref: res 9.7e-15 jac 1.4e-14 (k=0: res 1.3e-14 jac 3.7e-01) check-ceed PASSED
+S5 U crows=1 np=2 ceed-cuda:/gpu/cuda/ref: res 5.3e-15 jac 1.2e-14 (k=0: res 2.0e-15 jac 5.2e-01) check-ceed PASSED
+S5 U crows=0 np=2 ceed-cuda:/gpu/cuda/ref: res 3.6e-15 jac 1.2e-14 (k=0: res 2.3e-15 jac 5.2e-01) check-ceed PASSED
+H1 V crows=1 np=2 ceed-cuda:/gpu/cuda/ref: res 3.0e-14 jac 1.1e-15 (k=0: res 2.1e-09 jac 3.1e-15) check-ceed PASSED
+H1 V crows=0 np=2 ceed-cuda:/gpu/cuda/ref: res 3.0e-14 jac 1.1e-15 (k=0: res 2.1e-09 jac 3.1e-15) check-ceed PASSED
+H1 U crows=1 np=2 ceed-cuda:/gpu/cuda/ref: res 2.9e-14 jac 1.4e-15 (k=0: res 1.4e-09 jac 7.3e-16) check-ceed PASSED
+H1 U crows=0 np=2 ceed-cuda:/gpu/cuda/ref: res 2.8e-14 jac 1.5e-15 (k=0: res 2.2e-09 jac 1.3e-15) check-ceed PASSED

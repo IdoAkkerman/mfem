@@ -1,0 +1,9 @@
+S2: S2_hist.txt:same S2_nodes.txt:same log-diff-lines=3
+S3: S3_hist.txt:same S3_nodes.txt:same log-diff-lines=3
+S4p: S4p_hist.txt:same S4p_nodes.txt:same log-diff-lines=3
+H1U0: H1U0_hist.txt:same H1U0_nodes.txt:same H1U0_wall.txt:same log-diff-lines=3
+H2U: H2U_hist.txt:same H2U_nodes.txt:same log-diff-lines=3
+S5: S5_hist.txt:same S5_nodes.txt:same S5_wall.txt:same log-diff-lines=3
+H4rho: H4rho_hist.txt:same H4rho_nodes.txt:same H4rho_wall.txt:same log-diff-lines=3
+S6: S6_hist.txt:same S6_nodes.txt:same log-diff-lines=3
+H3paper: H3paper_hist.txt:same H3paper_nodes.txt:same log-diff-lines=3
