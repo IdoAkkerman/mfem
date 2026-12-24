@@ -30,6 +30,11 @@
 // Sample runs (see the run scripts run_k*.sh for the paper cases):
 //   mpirun -np 4 kdvns -ic 1 -n 32 -tf 1
 //   mpirun -np 2 kdvns -ic 1 -n 8 -check-jac
+// libCEED path (residual and Jacobian action of the integrator through
+// libCEED, matrix-free Jacobian, no preconditioner):
+//   mpirun -np 2 kdvns -ic 1 -n 16 -ms 10 -dev ceed-cpu -ceed -pc 0
+//   kdvns -ic 1 -n 16 -ms 10 -dev ceed-cuda:/gpu/cuda/gen -ceed -pc 0
+//   mpirun -np 2 kdvns -ic 1 -n 8 -dev ceed-cpu -check-ceed
 
 #include "mfem.hpp"
 #include "integrator.hpp"
@@ -41,6 +46,7 @@
 #include <sstream>
 #include <memory>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <array>
 #include <vector>
@@ -266,6 +272,10 @@ int main(int argc, char *argv[])
    bool reject_nonconv = true;
    real_t max_wall = 0.0;
    real_t ekin_stop = 0.0;    // > 0: stop when Ekin < ekin_stop and t > 1
+   // Device and libCEED (the defaults keep the CPU path)
+   const char *device_config = "cpu";
+   bool use_ceed = false;
+   bool check_ceed = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&ic, "-ic", "--initial-condition",
@@ -331,7 +341,31 @@ int main(int argc, char *argv[])
    args.AddOption(&ekin_stop, "-ekin", "--ekin-stop",
                   "If > 0: stop when the kinetic energy drops below this "
                   "value (after t = 1).");
+   args.AddOption(&device_config, "-dev", "--device",
+                  "Device configuration string, e.g. cpu, ceed-cpu "
+                  "(libCEED /cpu/self) or ceed-cuda[:/gpu/cuda/{ref,shared,"
+                  "gen}] (see Device::Configure()).");
+   args.AddOption(&use_ceed, "-ceed", "--libceed", "-no-ceed", "--no-libceed",
+                  "Evaluate the residual and the Jacobian action of the "
+                  "integrator with libCEED (needs a ceed device and -pc 0).");
+   args.AddOption(&check_ceed, "-check-ceed", "--check-ceed",
+                  "-no-check-ceed", "--no-check-ceed",
+                  "Compare the libCEED residual and Jacobian action with the "
+                  "CPU integrator at the initial condition (with a random "
+                  "velocity), then exit (needs a ceed device).");
    args.ParseCheck();
+   Device device(device_config);
+   if (root && strcmp(device_config, "cpu") != 0) { device.Print(); }
+   if (use_ceed || check_ceed)
+   {
+      MFEM_VERIFY(DeviceCanUseCeed(), "-ceed and -check-ceed need a ceed "
+                  "device (-dev ceed-cpu or ceed-cuda)");
+   }
+   if (use_ceed)
+   {
+      MFEM_VERIFY(prec == 0, "-ceed needs -pc 0 (the libCEED Jacobian is "
+                  "matrix-free)");
+   }
 
    int dim = 2;
    {
@@ -355,7 +389,8 @@ int main(int argc, char *argv[])
                 << (consistent_start ? "consistent" : "zero") << "\n  Newton: "
                 << "R^C and R^M to " << newton_rtol << " of initial; GMRES("
                 << kdim << ") " << lin_rtol << ", preconditioner " << prec
-                << endl;
+                << "\n  integrator: " << (use_ceed ? "libCEED" : "CPU")
+                << ", device " << device_config << endl;
    }
 
    // 1. Mesh and spaces: C^{p-1} periodic B-splines; scalar space (rho, IC)
@@ -432,6 +467,64 @@ int main(int argc, char *argv[])
    integ->SetCache(shape_cache);
    ParTimeDepNonlinearForm form(&fes);
    form.AddTimeDepDomainIntegrator(integ);
+   if (use_ceed) { form.UseCeed(); }
+
+   if (check_ceed)
+   {
+      // libCEED vs CPU integrator: residual and Jacobian action at the IC
+      // density with a random velocity (as -check-jac), random rates and
+      // directions, for several dt
+      auto *cinteg = new KdvnsIntegrator(Ca, Re, theta, dim, nq);
+      cinteg->SetCache(shape_cache);
+      ParTimeDepNonlinearForm cform(&fes);
+      cform.AddTimeDepDomainIntegrator(cinteg);
+      form.UseCeed();
+      Vector X1(X), noise(X.Size());
+      noise.Randomize(7);
+      noise -= 0.5;
+      const int n = X.Size()/nf;
+      for (int i = n; i < X.Size(); i++) { X1(i) = 0.2*noise(i); }
+      for (int i = 0; i < n; i++) { X1(i) += 0.01*noise(i); }
+      int fails = 0;
+      auto rel = [&](const Vector &a, const Vector &b)
+      {
+         Vector d(a);
+         d -= b;
+         return sqrt(InnerProduct(MPI_COMM_WORLD, d, d)/
+                     InnerProduct(MPI_COMM_WORLD, a, a));
+      };
+      for (real_t dtc : {0.0, 1e-6, 1e-3, 1e-1, 1.0})
+      {
+         Vector k(X.Size()), v(X.Size()), r1(X.Size()), r2(X.Size());
+         k.Randomize(11); k -= 0.5;
+         v.Randomize(12); v -= 0.5;
+         for (ParTimeDepNonlinearForm *f : {&form, &cform})
+         {
+            f->SetTimeAndStep(0.0, dtc);
+            f->SetInitialSolution(X1);
+         }
+         cform.Mult(k, r1);
+         form.Mult(k, r2);
+         const real_t er = rel(r1, r2);
+         cform.GetGradient(k).Mult(v, r1);
+         form.GetGradient(k).Mult(v, r2);
+         const real_t ej = rel(r1, r2);
+         if (root)
+         {
+            mfem::out << "libCEED vs CPU, dt = " << dtc
+                      << ": residual rel. diff " << er
+                      << ", Jacobian action rel. diff " << ej << endl;
+         }
+         if (!(er < 1e-12 && ej < 1e-12)) { fails++; }
+      }
+      if (root)
+      {
+         mfem::out << "libCEED element groups: "
+                   << form.GetCeedOperator(0)->GetNumGroups() << endl;
+         mfem::out << (fails ? "FAILED" : "PASSED") << endl;
+      }
+      return fails ? 1 : 0;
+   }
 
    unique_ptr<Solver> pc;
    if (prec == 1)

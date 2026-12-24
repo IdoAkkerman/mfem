@@ -22,10 +22,11 @@ if (MFEM_USE_MPI)
     MAIN kdvns.cpp
     EXTRA_SOURCES integrator.cpp monitor.cpp
     EXTRA_HEADERS integrator.hpp monitor.hpp solvers.hpp qf_kdvns.h
+      qf_kdvns_ceed.h
     LIBRARIES mfem)
 
   set(KD_SCRIPTS run_common.sh run_k0.sh run_k1.sh run_k2.sh run_k34.sh
-      kd_post.py)
+      kd_post.py ceed_cmp.sh ceed_cmp.py)
   foreach(FILE_ ${KD_SCRIPTS})
     if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${FILE_})
       configure_file(${FILE_} ${FILE_} COPYONLY)
@@ -47,5 +48,21 @@ if (MFEM_USE_MPI)
       ${MPIEXEC_POSTFLAGS})
     set_tests_properties(kdvns-smoke_np${MFEM_MPI_NP} PROPERTIES
       PASS_REGULAR_EXPRESSION "monotone decay")
+    if (MFEM_USE_CEED)
+      # libCEED path on /cpu/self: residual and Jacobian action vs. the CPU
+      # integrator, then a short run (matrix-free Jacobian, no
+      # preconditioner)
+      add_test(NAME kdvns-ceed-check_np2
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:kdvns> -ic 1 -n 8 -dev ceed-cpu -check-ceed
+        ${MPIEXEC_POSTFLAGS})
+      add_test(NAME kdvns-ceed-smoke_np2
+        COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:kdvns> -ic 1 -n 16 -ms 8 -no-pv -spd 0
+        -out kd_ceed_smoke -dev ceed-cpu -ceed -pc 0
+        ${MPIEXEC_POSTFLAGS})
+      set_tests_properties(kdvns-ceed-smoke_np2 PROPERTIES
+        PASS_REGULAR_EXPRESSION "monotone decay")
+    endif()
   endif()
 endif()

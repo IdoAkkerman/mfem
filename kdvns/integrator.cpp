@@ -10,6 +10,9 @@
 // CONTRIBUTING.md for details.
 
 #include "integrator.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_kdvns_ceed.h"
+#endif
 
 namespace mfem
 {
@@ -264,6 +267,39 @@ void KdvnsIntegrator::AssembleElementGrad(const FiniteElement &el,
       Mult(Tc, Bk, TB);
       AddMultAtB(Bout, TB, elmat);
    }
+}
+
+bool KdvnsIntegrator::GetCeedInfo(const FiniteElementSpace &fes,
+                                  ceed::TimeDepIntegratorInfo &info)
+{
+#ifdef MFEM_USE_CEED
+   MFEM_VERIFY(fes.GetVDim() == par.dim + 1, "space with vdim = dim + 1 "
+               "expected");
+   ceed_ctx.assign(sizeof(KDCeedContext), 0);
+   KDCeedContext &c = *reinterpret_cast<KDCeedContext *>(ceed_ctx.data());
+   c.prm = par;
+   info.residual_loc = kd_res_qf_loc;
+   info.jacobian_loc = kd_jac_qf_loc;
+   info.residual_qf = kd_res_qf;
+   info.jacobian_qf = kd_jac_qf;
+   info.state.resize(1); info.rate.resize(1); info.dir.resize(1);
+   info.state[0].value = info.state[0].grad = info.state[0].hess = true;
+   info.rate[0].value = true;
+   info.dir[0] = info.state[0];
+   info.test_value.assign(1, true);
+   info.test_grad.assign(1, true);
+   info.test_hess.assign(1, true);
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   info.rule = [this](const Array<const FiniteElement *> &fe,
+                      ElementTransformation &) -> const IntegrationRule &
+   {
+      return GetRule(*fe[0]);
+   };
+   return true;
+#else
+   return false;
+#endif
 }
 
 } // namespace kdvns
