@@ -192,7 +192,8 @@ public:
     The physics is in the pointwise functions of qf_rbvms_ls.h; this class
     evaluates the fields at the quadrature points, calls them and tests with
     the shape functions. The element Jacobian is assembled from the pointwise
-    tangent. */
+    tangent. The same functions are used by the libCEED path, see
+    GetCeedInfo(). */
 class RBVMSIntegrator: public BlockTimeDepNonlinearFormIntegrator
 {
 private:
@@ -225,6 +226,10 @@ private:
    DenseMatrix elf_u, elf_du, elv_u;
    Vector sh_u, sh_p, sh_phi;
    DenseMatrix shg_u, shg_p, shg_phi;
+
+   /// QFunction context of the libCEED path (RBVMSLSCeedContext)
+   std::vector<char> ceed_ctx;
+   Vector ceed_f;
 
    /// Parameters of the pointwise functions
    void GetParams(RBVMSLSParams &prm) const;
@@ -277,6 +282,12 @@ public:
                             const Array<const Vector *> &elsol,
                             const Array<const Vector *> &elrate,
                             const Array2D<DenseMatrix *> &elmats) override;
+
+   /** libCEED path (BlockTimeDepNonlinearForm::UseCeed()): QFunctions of
+       qf_rbvms_ls_ceed.h, the force as a pointwise coefficient, the same
+       integration rule. Needs SetLegacyForce(false). */
+   bool GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                    ceed::TimeDepIntegratorInfo &info) override;
 };
 
 

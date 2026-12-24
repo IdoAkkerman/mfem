@@ -7,6 +7,9 @@
 
 #include "integrator.hpp"
 #include "dist_solver.hpp"
+#ifdef MFEM_USE_CEED
+#include "qf_rbvms_ls_ceed.h"
+#endif
 
 using namespace mfem;
 using namespace RBVMS;
@@ -1797,6 +1800,59 @@ void RBVMSIntegrator::AssembleElementGrad(
       }
    }
 }
+
+bool RBVMSIntegrator::GetCeedInfo(const Array<FiniteElementSpace *> &fes,
+                                  ceed::TimeDepIntegratorInfo &info)
+{
+#ifdef MFEM_USE_CEED
+   MFEM_VERIFY(!legacy_force, "the libCEED path of RBVMSIntegrator needs "
+               "SetLegacyForce(false)");
+   MFEM_VERIFY(fes.Size() == 3 && fes[0]->GetVDim() == dim &&
+               fes[1]->GetVDim() == 1 && fes[2]->GetVDim() == 1,
+               "invalid spaces");
+   if (fes[0]->GetNE() == 0) { return false; }
+
+   ceed_ctx.assign(sizeof(RBVMSLSCeedContext), 0);
+   RBVMSLSCeedContext &c =
+      *reinterpret_cast<RBVMSLSCeedContext *>(ceed_ctx.data());
+   GetParams(c.prm);
+
+   info.residual_loc = rbvmsls_res_qf_loc;
+   info.jacobian_loc = rbvmsls_jac_qf_loc;
+   info.residual_qf = rbvmsls_res_qf;
+   info.jacobian_qf = rbvmsls_jac_qf;
+   info.state.resize(3); info.rate.resize(3); info.dir.resize(3);
+   for (int s = 0; s < 3; s++)
+   {
+      info.state[s].value = info.state[s].grad = true;
+      info.dir[s] = info.state[s];
+   }
+   info.rate[0].value = true;
+   info.rate[2].value = true;
+   info.test_value.assign(3, true);
+   info.test_grad.assign(3, true);
+   info.ctx = ceed_ctx.data();
+   info.ctx_size = ceed_ctx.size();
+   info.n_qcoeff = dim;
+   ceed_f.SetSize(dim);
+   info.qcoeff = [this](ElementTransformation &T, const IntegrationPoint &ip,
+                        real_t *out)
+   {
+      c_force.Eval(ceed_f, T, ip);
+      for (int i = 0; i < dim; i++) { out[i] = ceed_f(i); }
+   };
+   info.qcoeff_set_time = [this](real_t t) { SetTime(t); };
+   info.rule = [](const Array<const FiniteElement *> &fe,
+                  ElementTransformation &) -> const IntegrationRule &
+   {
+      return IntRules.Get(fe[0]->GetGeomType(), 2*fe[0]->GetOrder());
+   };
+   return true;
+#else
+   return false;
+#endif
+}
+
 
 OutflowIntegrator::OutflowIntegrator(VectorCoefficient &sol_u)
    : c_sol_u(sol_u)

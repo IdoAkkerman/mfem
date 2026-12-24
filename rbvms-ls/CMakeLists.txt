@@ -12,7 +12,7 @@
 add_mfem_miniapp(rbvms-ls
   MAIN rbvms-ls.cpp
   EXTRA_SOURCES integrator.cpp dist_solver.cpp
-  EXTRA_HEADERS integrator.hpp dist_solver.hpp qf_rbvms_ls.h
+  EXTRA_HEADERS integrator.hpp dist_solver.hpp qf_rbvms_ls.h qf_rbvms_ls_ceed.h
                 ../tudship-util.hpp
   LIBRARIES mfem)
 
@@ -92,6 +92,14 @@ add_mfem_miniapp(rbvms_ls_test
                 test/ref_integrator.hpp
   LIBRARIES mfem)
 
+# libCEED path vs CPU path: residual and Jacobian action at random states
+add_mfem_miniapp(rbvms_ls_ceed_test
+  MAIN test/rbvms_ls_ceed_test.cpp
+  EXTRA_SOURCES integrator.cpp dist_solver.cpp
+  EXTRA_HEADERS integrator.hpp dist_solver.hpp qf_rbvms_ls.h
+                qf_rbvms_ls_ceed.h
+  LIBRARIES mfem)
+
 # Case library of the dambreak (used by the sample run)
 add_library(rbvms-ls-dambreak SHARED dambreak_lib.cpp)
 set_target_properties(rbvms-ls-dambreak PROPERTIES OUTPUT_NAME dambreak PREFIX "")
@@ -101,6 +109,11 @@ add_dependencies(rbvms-ls rbvms-ls-dambreak)
 if (MFEM_ENABLE_TESTING)
    add_test(NAME rbvms_ls_test
             COMMAND $<TARGET_FILE:rbvms_ls_test> -d ${PROJECT_SOURCE_DIR}/data)
+   if (MFEM_USE_CEED)
+      add_test(NAME rbvms_ls_ceed_test
+               COMMAND $<TARGET_FILE:rbvms_ls_ceed_test> -d ceed-cpu
+               -dd ${PROJECT_SOURCE_DIR}/data)
+   endif()
    if (MFEM_USE_MPI)
       # Short dambreak (README case, 2 steps on a coarser mesh)
       add_test(NAME rbvms-ls-dambreak_np${MFEM_MPI_NP}
