@@ -1,0 +1,108 @@
+== np 1 -p bubbles -n 64
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 1.05869e-14, Jacobian action rel. diff 3.24108e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 1.08513e-14, Jacobian action rel. diff 3.45972e-15
+libCEED vs CPU, dt = 1: residual rel. diff 1.08704e-14, Jacobian action rel. diff 3.38552e-15
+PASSED
+== np 1 -p mms -n 50
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 4.39304e-15, Jacobian action rel. diff 5.96175e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.66239e-15, Jacobian action rel. diff 4.98259e-15
+libCEED vs CPU, dt = 1: residual rel. diff 3.66994e-15, Jacobian action rel. diff 4.18887e-15
+PASSED
+== np 1 -p boil -n 8 -We 2000
+libCEED operator groups: 9
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.7936e-15, Jacobian action rel. diff 4.33645e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 4.28022e-15, Jacobian action rel. diff 4.72571e-16
+libCEED vs CPU, dt = 1: residual rel. diff 4.233e-15, Jacobian action rel. diff 6.08369e-16
+PASSED
+== np 1 -p evap0.80 -n 8 -We 500
+libCEED operator groups: 9
+libCEED vs CPU, dt = 0.001: residual rel. diff 2.83983e-15, Jacobian action rel. diff 4.12356e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 1.56619e-14, Jacobian action rel. diff 4.41728e-16
+libCEED vs CPU, dt = 1: residual rel. diff 1.56686e-14, Jacobian action rel. diff 7.58455e-16
+PASSED
+== np 1 -p tgrad -n 8 -We 1000
+libCEED operator groups: 9
+libCEED vs CPU, dt = 0.001: residual rel. diff 2.79064e-15, Jacobian action rel. diff 4.24343e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 2.41542e-14, Jacobian action rel. diff 5.19865e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.54854e-14, Jacobian action rel. diff 6.87445e-16
+PASSED
+== np 2 -p bubbles -n 64
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 1.23589e-14, Jacobian action rel. diff 8.42682e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 1.29137e-14, Jacobian action rel. diff 8.77856e-15
+libCEED vs CPU, dt = 1: residual rel. diff 1.2936e-14, Jacobian action rel. diff 8.76638e-15
+PASSED
+== np 2 -p mms -n 50
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 4.38743e-15, Jacobian action rel. diff 5.6709e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.55128e-15, Jacobian action rel. diff 4.81011e-15
+libCEED vs CPU, dt = 1: residual rel. diff 3.53313e-15, Jacobian action rel. diff 4.68392e-15
+PASSED
+== np 2 -p boil -n 8 -We 2000
+libCEED operator groups: 6
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.1177e-15, Jacobian action rel. diff 2.80036e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 4.99346e-15, Jacobian action rel. diff 4.66663e-16
+libCEED vs CPU, dt = 1: residual rel. diff 5.03317e-15, Jacobian action rel. diff 6.68783e-16
+PASSED
+== np 2 -p evap0.80 -n 8 -We 500
+libCEED operator groups: 6
+libCEED vs CPU, dt = 0.001: residual rel. diff 2.29394e-15, Jacobian action rel. diff 4.33211e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 1.51824e-14, Jacobian action rel. diff 5.15622e-16
+libCEED vs CPU, dt = 1: residual rel. diff 1.56927e-14, Jacobian action rel. diff 7.25987e-16
+PASSED
+== np 2 -p tgrad -n 8 -We 1000
+libCEED operator groups: 6
+libCEED vs CPU, dt = 0.001: residual rel. diff 2.898e-15, Jacobian action rel. diff 4.22383e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 2.37318e-14, Jacobian action rel. diff 5.18386e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.40165e-14, Jacobian action rel. diff 7.26718e-16
+PASSED
+== np 4 -p bubbles -n 64
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 1.11466e-14, Jacobian action rel. diff 5.37265e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 1.14821e-14, Jacobian action rel. diff 5.73716e-15
+libCEED vs CPU, dt = 1: residual rel. diff 1.1477e-14, Jacobian action rel. diff 5.73029e-15
+PASSED
+== np 4 -p mms -n 50
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 6.35576e-15, Jacobian action rel. diff 7.1672e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 4.69201e-15, Jacobian action rel. diff 6.39406e-15
+libCEED vs CPU, dt = 1: residual rel. diff 4.70527e-15, Jacobian action rel. diff 6.44625e-15
+PASSED
+== np 4 -p boil -n 8 -We 2000
+libCEED operator groups: 6
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.12223e-15, Jacobian action rel. diff 3.36527e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 4.74122e-15, Jacobian action rel. diff 4.243e-16
+libCEED vs CPU, dt = 1: residual rel. diff 4.6304e-15, Jacobian action rel. diff 6.7695e-16
+PASSED
+== np 4 -p evap0.80 -n 8 -We 500
+libCEED operator groups: 4
+libCEED vs CPU, dt = 0.001: residual rel. diff 2.50548e-15, Jacobian action rel. diff 4.29273e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 1.4862e-14, Jacobian action rel. diff 5.43034e-16
+libCEED vs CPU, dt = 1: residual rel. diff 1.61542e-14, Jacobian action rel. diff 8.46148e-16
+PASSED
+== np 4 -p tgrad -n 8 -We 1000
+libCEED operator groups: 4
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.22227e-15, Jacobian action rel. diff 4.25012e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 2.26232e-14, Jacobian action rel. diff 5.24636e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.32031e-14, Jacobian action rel. diff 7.95213e-16
+PASSED
+== np 2 -p bubbles -n 64 -nq 4
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 8.78538e-15, Jacobian action rel. diff 2.95864e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 9.15257e-15, Jacobian action rel. diff 3.00212e-15
+libCEED vs CPU, dt = 1: residual rel. diff 9.13612e-15, Jacobian action rel. diff 3.00811e-15
+PASSED
+== np 2 -p boil -n 8 -We 2000 -nq 4
+libCEED operator groups: 6
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.01976e-15, Jacobian action rel. diff 2.84091e-16
+libCEED vs CPU, dt = 0.1: residual rel. diff 3.02803e-15, Jacobian action rel. diff 4.32611e-16
+libCEED vs CPU, dt = 1: residual rel. diff 2.68494e-15, Jacobian action rel. diff 4.67881e-16
+PASSED
+== np 2 -p mms -n 50 -o 3
+libCEED operator groups: 1
+libCEED vs CPU, dt = 0.001: residual rel. diff 3.87125e-15, Jacobian action rel. diff 5.29251e-15
+libCEED vs CPU, dt = 0.1: residual rel. diff 2.87666e-15, Jacobian action rel. diff 3.97369e-15
+libCEED vs CPU, dt = 1: residual rel. diff 2.86634e-15, Jacobian action rel. diff 3.8152e-15
+PASSED

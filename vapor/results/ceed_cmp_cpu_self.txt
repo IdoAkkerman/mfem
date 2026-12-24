@@ -1,0 +1,108 @@
+b1: Newton lines 40 / 40, iteration pattern identical
+  ||r_0|| per solve: max rel diff 0.00e+00
+  ||r|| > 1e-8 ||r_0|| (30 lines): max rel diff 0.00e+00
+  stats rows 11 / 11
+  mass: max diff 0.00e+00 (scale 5.00e-01, rel 0.00e+00)
+  mom_x: max diff 1.42e-16 (scale 4.78e-03, rel 2.97e-14)
+  mom_y: max diff 0.00e+00 (column zero on the CPU path)
+  mom_z: max diff 0.00e+00 (column zero on the CPU path)
+  H: max diff 6.94e-17 (scale 7.30e-02, rel 9.50e-16)
+  E: max diff 1.11e-16 (scale 1.49e-01, rel 7.45e-16)
+  rho_min: max diff 2.22e-16 (scale 5.00e-01, rel 4.44e-16)
+  rho_max: max diff 1.11e-16 (scale 5.31e-01, rel 2.09e-16)
+  theta_min: max diff 4.44e-16 (scale 8.50e-01, rel 5.22e-16)
+  theta_max: max diff 5.55e-16 (scale 8.81e-01, rel 6.30e-16)
+  umax: max diff 4.50e-15 (scale 3.09e-01, rel 1.46e-14)
+  newton_its: identical (totals 30 / 30)
+  linear_its: DIFFERENT (totals 26286 / 26284)
+  final solution, L2 difference to the reference at t = 0.1: 6.77373e-17 2.55661e-15 4.26148e-16 8.48295e-13
+b2: Newton lines 68 / 68, iteration pattern identical
+  ||r_0|| per solve: max rel diff 0.00e+00
+  ||r|| > 1e-8 ||r_0|| (60 lines): max rel diff 7.02e-06
+  stats rows 21 / 21
+  mass: max diff 2.22e-16 (scale 3.87e-01, rel 5.73e-16)
+  mom_x: max diff 4.15e-16 (scale 3.63e-16, rel 1.15e+00)
+  mom_y: max diff 0.00e+00 (column zero on the CPU path)
+  mom_z: max diff 0.00e+00 (column zero on the CPU path)
+  H: max diff 4.12e-17 (scale 3.99e-03, rel 1.03e-14)
+  E: max diff 2.22e-16 (scale 1.43e-01, rel 1.55e-15)
+  rho_min: max diff 1.03e-15 (scale 1.34e-01, rel 7.69e-15)
+  rho_max: max diff 6.55e-15 (scale 6.00e-01, rel 1.09e-14)
+  theta_min: max diff 7.77e-16 (scale 9.50e-01, rel 8.18e-16)
+  theta_max: max diff 7.77e-16 (scale 9.50e-01, rel 8.18e-16)
+  umax: max diff 3.59e-14 (scale 1.02e-01, rel 3.50e-13)
+  newton_its: identical (totals 48 / 48)
+  linear_its: DIFFERENT (totals 142953 / 142937)
+  final solution, L2 difference to the reference at t = 0.2: 1.49053e-15 3.63417e-14 5.70284e-16 1.3008e-13
+b3: Newton lines 15 / 15, iteration pattern identical
+  ||r_0|| per solve: max rel diff 0.00e+00
+  ||r|| > 1e-8 ||r_0|| (15 lines): max rel diff 0.00e+00
+  stats rows 6 / 6
+  mass: max diff 1.11e-16 (scale 4.95e-01, rel 2.24e-16)
+  mom_x: max diff 6.94e-18 (scale 9.95e-18, rel 6.98e-01)
+  mom_y: max diff 3.24e-18 (scale 1.52e-17, rel 2.13e-01)
+  mom_z: max diff 0.00e+00 (column zero on the CPU path)
+  H: max diff 2.78e-17 (scale 9.92e-02, rel 2.80e-16)
+  E: max diff 0.00e+00 (scale 1.04e-01, rel 0.00e+00)
+  rho_min: max diff 0.00e+00 (scale 1.10e-01, rel 0.00e+00)
+  rho_max: max diff 7.77e-16 (scale 6.08e-01, rel 1.28e-15)
+  theta_min: max diff 2.22e-16 (scale 8.02e-01, rel 2.77e-16)
+  theta_max: max diff 1.44e-15 (scale 8.57e-01, rel 1.68e-15)
+  umax: max diff 1.06e-15 (scale 2.37e-02, rel 4.47e-14)
+  newton_its: identical (totals 10 / 10)
+  linear_its: DIFFERENT (totals 13919 / 13917)
+  final solution, L2 difference to the reference at t = 0.05: 3.30318e-16 2.00191e-15 2.1684e-15 1.03509e-15 6.38694e-15
+b4: Newton lines 15 / 15, iteration pattern identical
+  ||r_0|| per solve: max rel diff 0.00e+00
+  ||r|| > 1e-8 ||r_0|| (15 lines): max rel diff 0.00e+00
+  stats rows 6 / 6
+  mass: max diff 1.11e-16 (scale 5.32e-01, rel 2.09e-16)
+  mom_x: max diff 2.14e-18 (scale 7.05e-18, rel 3.04e-01)
+  mom_y: max diff 8.00e-18 (scale 1.83e-04, rel 4.38e-14)
+  mom_z: max diff 0.00e+00 (column zero on the CPU path)
+  H: max diff 0.00e+00 (scale 1.19e-01, rel 0.00e+00)
+  E: max diff 0.00e+00 (scale 1.01e-01, rel 0.00e+00)
+  rho_min: max diff 0.00e+00 (scale 1.03e-01, rel 0.00e+00)
+  rho_max: max diff 4.44e-16 (scale 6.01e-01, rel 7.39e-16)
+  theta_min: max diff 2.22e-16 (scale 8.50e-01, rel 2.61e-16)
+  theta_max: max diff 0.00e+00 (scale 8.67e-01, rel 0.00e+00)
+  umax: max diff 6.42e-16 (scale 2.69e-02, rel 2.38e-14)
+  newton_its: identical (totals 10 / 10)
+  linear_its: DIFFERENT (totals 18221 / 18220)
+  final solution, L2 difference to the reference at t = 0.05: 1.79268e-16 8.4909e-16 6.13482e-16 3.04357e-16 3.34377e-15
+boil: Newton lines 15 / 15, iteration pattern identical
+  ||r_0|| per solve: max rel diff 0.00e+00
+  ||r|| > 1e-8 ||r_0|| (10 lines): max rel diff 0.00e+00
+  stats rows 6 / 6
+  mass: max diff 0.00e+00 (scale 2.42e-01, rel 0.00e+00)
+  mom_x: max diff 3.39e-20 (scale 1.16e-06, rel 2.92e-14)
+  mom_y: max diff 7.05e-19 (scale 3.09e-04, rel 2.28e-15)
+  mom_z: max diff 0.00e+00 (column zero on the CPU path)
+  H: max diff 1.39e-17 (scale 8.19e-02, rel 1.69e-16)
+  E: max diff 1.04e-17 (scale 2.31e-02, rel 4.50e-16)
+  rho_min: max diff 0.00e+00 (scale 6.59e-02, rel 0.00e+00)
+  rho_max: max diff 0.00e+00 (scale 6.67e-01, rel 0.00e+00)
+  theta_min: max diff 0.00e+00 (scale 7.73e-01, rel 0.00e+00)
+  theta_max: max diff 2.22e-16 (scale 9.28e-01, rel 2.39e-16)
+  umax: max diff 1.04e-17 (scale 1.23e-02, rel 8.48e-16)
+  newton_its: identical (totals 10 / 10)
+  linear_its: identical (totals 20312 / 20312)
+  final solution, L2 difference to the reference at t = 0.005: 5.22697e-18 3.41683e-17 4.303e-17 1.59697e-16 9.51216e-17
+adiab: Newton lines 15 / 15, iteration pattern identical
+  ||r_0|| per solve: max rel diff 0.00e+00
+  ||r|| > 1e-8 ||r_0|| (15 lines): max rel diff 2.75e-06
+  stats rows 6 / 6
+  mass: max diff 2.22e-16 (scale 5.27e-01, rel 4.21e-16)
+  mom_x: max diff 6.59e-18 (scale 5.88e-18, rel 1.12e+00)
+  mom_y: max diff 8.54e-18 (scale 8.06e-18, rel 1.06e+00)
+  mom_z: max diff 0.00e+00 (column zero on the CPU path)
+  H: max diff 9.71e-17 (scale 1.13e-01, rel 8.63e-16)
+  E: max diff 1.11e-16 (scale 1.05e-01, rel 1.06e-15)
+  rho_min: max diff 9.71e-17 (scale 1.09e-01, rel 8.95e-16)
+  rho_max: max diff 1.55e-15 (scale 6.00e-01, rel 2.59e-15)
+  theta_min: max diff 7.77e-16 (scale 8.50e-01, rel 9.14e-16)
+  theta_max: max diff 6.66e-16 (scale 8.54e-01, rel 7.80e-16)
+  umax: max diff 1.18e-15 (scale 1.86e-02, rel 6.34e-14)
+  newton_its: identical (totals 10 / 10)
+  linear_its: DIFFERENT (totals 13779 / 13782)
+  final solution, L2 difference to the reference at t = 0.05: 2.78935e-16 5.27061e-16 5.55125e-16 7.90948e-16 3.74231e-15

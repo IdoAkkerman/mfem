@@ -1,0 +1,87 @@
+== -p bubbles -n 64
+-- CPU
+   --max-steps -1
+  periodic, dt 0.001, t_f 10 (10000 steps), ODE 32
+  eps 0.001  |FD - Jv|/|Jv| = 1.60635e-10
+  eps 0.0001  |FD - Jv|/|Jv| = 1.64746e-09  ratio 0.0975047
+  eps 1e-05  |FD - Jv|/|Jv| = 1.59402e-08  ratio 0.103353
+  eps 1e-06  |FD - Jv|/|Jv| = 1.79246e-07  ratio 0.0889289
+  eps 1e-07  |FD - Jv|/|Jv| = 1.64255e-06  ratio 0.109126
+  eps 0.001  |FD - Jv|/|Jv| = 7.60391e-10
+  eps 0.0001  |FD - Jv|/|Jv| = 1.63542e-11  ratio 46.4952
+  eps 1e-05  |FD - Jv|/|Jv| = 1.66154e-10  ratio 0.0984281
+  eps 1e-06  |FD - Jv|/|Jv| = 1.70878e-09  ratio 0.0972353
+  eps 1e-07  |FD - Jv|/|Jv| = 1.66651e-08  ratio 0.102537
+PASSED
+-- libCEED
+   --max-steps -1
+  periodic, dt 0.001, t_f 10 (10000 steps), ODE 32
+  eps 0.001  |FD - Jv|/|Jv| = 1.56891e-10
+  eps 0.0001  |FD - Jv|/|Jv| = 1.49439e-09  ratio 0.104987
+  eps 1e-05  |FD - Jv|/|Jv| = 1.59513e-08  ratio 0.0936846
+  eps 1e-06  |FD - Jv|/|Jv| = 1.73938e-07  ratio 0.0917067
+  eps 1e-07  |FD - Jv|/|Jv| = 1.70704e-06  ratio 0.101894
+  eps 0.001  |FD - Jv|/|Jv| = 7.60399e-10
+  eps 0.0001  |FD - Jv|/|Jv| = 1.68328e-11  ratio 45.1736
+  eps 1e-05  |FD - Jv|/|Jv| = 1.62005e-10  ratio 0.103903
+  eps 1e-06  |FD - Jv|/|Jv| = 1.54078e-09  ratio 0.105145
+  eps 1e-07  |FD - Jv|/|Jv| = 1.65795e-08  ratio 0.092933
+PASSED
+== -p boil -n 16 -We 2000
+-- CPU
+   --max-steps -1
+  slip walls, dt 0.0001, t_f 35 (350000 steps), ODE 32
+  eps 0.001  |FD - Jv|/|Jv| = 3.53498e-11
+  eps 0.0001  |FD - Jv|/|Jv| = 3.55456e-10  ratio 0.0994493
+  eps 1e-05  |FD - Jv|/|Jv| = 3.06028e-09  ratio 0.116152
+  eps 1e-06  |FD - Jv|/|Jv| = 3.27507e-08  ratio 0.0934416
+  eps 1e-07  |FD - Jv|/|Jv| = 3.53658e-07  ratio 0.0926055
+  eps 0.001  |FD - Jv|/|Jv| = 9.12079e-09
+  eps 0.0001  |FD - Jv|/|Jv| = 9.2722e-11  ratio 98.367
+  eps 1e-05  |FD - Jv|/|Jv| = 1.58622e-10  ratio 0.584547
+  eps 1e-06  |FD - Jv|/|Jv| = 1.80357e-09  ratio 0.0879489
+  eps 1e-07  |FD - Jv|/|Jv| = 1.5653e-08  ratio 0.115222
+PASSED
+-- libCEED
+   --max-steps -1
+  slip walls, dt 0.0001, t_f 35 (350000 steps), ODE 32
+  eps 0.001  |FD - Jv|/|Jv| = 3.75011e-11
+  eps 0.0001  |FD - Jv|/|Jv| = 3.54146e-10  ratio 0.105892
+  eps 1e-05  |FD - Jv|/|Jv| = 3.57595e-09  ratio 0.0990355
+  eps 1e-06  |FD - Jv|/|Jv| = 3.48499e-08  ratio 0.10261
+  eps 1e-07  |FD - Jv|/|Jv| = 3.41589e-07  ratio 0.102023
+  eps 0.001  |FD - Jv|/|Jv| = 9.12081e-09
+  eps 0.0001  |FD - Jv|/|Jv| = 9.29391e-11  ratio 98.1375
+  eps 1e-05  |FD - Jv|/|Jv| = 1.82462e-10  ratio 0.509361
+  eps 1e-06  |FD - Jv|/|Jv| = 1.67161e-09  ratio 0.109154
+  eps 1e-07  |FD - Jv|/|Jv| = 1.70841e-08  ratio 0.0978458
+PASSED
+== -p evap0.80 -n 8 -We 500
+-- CPU
+   --max-steps -1
+  no-slip walls, dt 0.001, t_f 200 (200000 steps), ODE 32
+  eps 0.001  |FD - Jv|/|Jv| = 2.84469e-11
+  eps 0.0001  |FD - Jv|/|Jv| = 2.82875e-10  ratio 0.100564
+  eps 1e-05  |FD - Jv|/|Jv| = 2.46625e-09  ratio 0.114699
+  eps 1e-06  |FD - Jv|/|Jv| = 2.4986e-08  ratio 0.0987051
+  eps 1e-07  |FD - Jv|/|Jv| = 3.23669e-07  ratio 0.0771961
+  eps 0.001  |FD - Jv|/|Jv| = 3.16462e-09
+  eps 0.0001  |FD - Jv|/|Jv| = 3.26218e-11  ratio 97.0096
+  eps 1e-05  |FD - Jv|/|Jv| = 9.75579e-11  ratio 0.334383
+  eps 1e-06  |FD - Jv|/|Jv| = 8.95871e-10  ratio 0.108897
+  eps 1e-07  |FD - Jv|/|Jv| = 9.20747e-09  ratio 0.0972982
+PASSED
+-- libCEED
+   --max-steps -1
+  no-slip walls, dt 0.001, t_f 200 (200000 steps), ODE 32
+  eps 0.001  |FD - Jv|/|Jv| = 2.86829e-11
+  eps 0.0001  |FD - Jv|/|Jv| = 3.01171e-10  ratio 0.0952378
+  eps 1e-05  |FD - Jv|/|Jv| = 2.40174e-09  ratio 0.125397
+  eps 1e-06  |FD - Jv|/|Jv| = 2.69247e-08  ratio 0.0892021
+  eps 1e-07  |FD - Jv|/|Jv| = 3.00807e-07  ratio 0.0895085
+  eps 0.001  |FD - Jv|/|Jv| = 3.1646e-09
+  eps 0.0001  |FD - Jv|/|Jv| = 3.2685e-11  ratio 96.8212
+  eps 1e-05  |FD - Jv|/|Jv| = 9.19167e-11  ratio 0.355594
+  eps 1e-06  |FD - Jv|/|Jv| = 9.40734e-10  ratio 0.0977074
+  eps 1e-07  |FD - Jv|/|Jv| = 9.16191e-09  ratio 0.102679
+PASSED
