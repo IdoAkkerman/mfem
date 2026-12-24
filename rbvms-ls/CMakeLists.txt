@@ -113,11 +113,20 @@ add_mfem_miniapp(rbvms_ls_hdiv_test
                 test/ref_integrator_hdiv.hpp test/ref_integrator_hdiv_sharp.hpp
   LIBRARIES mfem)
 
+# libCEED path of rbvms-ls-hdiv vs CPU path: residual and Jacobian action
+add_mfem_miniapp(rbvms_ls_hdiv_ceed_test
+  MAIN test/rbvms_ls_hdiv_ceed_test.cpp
+  EXTRA_SOURCES integrator_hdiv.cpp dist_solver.cpp
+  EXTRA_HEADERS integrator_hdiv.hpp dist_solver.hpp qf_rbvms_ls_hdiv.h
+                qf_rbvms_ls_hdiv_ceed.h
+  LIBRARIES mfem)
+
 # Case library of the dambreak (used by the sample run)
 add_library(rbvms-ls-dambreak SHARED dambreak_lib.cpp)
 set_target_properties(rbvms-ls-dambreak PROPERTIES OUTPUT_NAME dambreak PREFIX "")
 target_link_libraries(rbvms-ls-dambreak m)
 add_dependencies(rbvms-ls rbvms-ls-dambreak)
+add_dependencies(rbvms-ls-hdiv rbvms-ls-dambreak)
 
 if (MFEM_ENABLE_TESTING)
    add_test(NAME rbvms_ls_test
@@ -128,6 +137,17 @@ if (MFEM_ENABLE_TESTING)
       add_test(NAME rbvms_ls_ceed_test
                COMMAND $<TARGET_FILE:rbvms_ls_ceed_test> -d ceed-cpu
                -dd ${PROJECT_SOURCE_DIR}/data)
+      add_test(NAME rbvms_ls_hdiv_ceed_test
+               COMMAND $<TARGET_FILE:rbvms_ls_hdiv_ceed_test> -d ceed-cpu
+               -dd ${PROJECT_SOURCE_DIR}/data)
+      # Short H(div) dambreak with the libCEED path (/cpu/self), checked
+      # against the CPU path before every step (-cc, exit code 2 if not)
+      add_test(NAME rbvms-ls-hdiv-dambreak-ceed
+               COMMAND $<TARGET_FILE:rbvms-ls-hdiv>
+               -l $<TARGET_FILE:rbvms-ls-dambreak>
+               -m ${PROJECT_SOURCE_DIR}/data/square-nurbs.mesh -r 2 -o 1
+               --slip-bdr 1 -s 45 -dt 0.01 -tf 0.02 -dtv 0.1 -nsk0 1
+               -pc 0 -lt 1e-8 -li 1000 -kd 1000 -d ceed-cpu -ceed -cc)
       # Short dambreak with the libCEED path (/cpu/self)
       add_test(NAME rbvms-ls-dambreak-ceed
                COMMAND $<TARGET_FILE:rbvms-ls>
@@ -146,6 +166,14 @@ if (MFEM_ENABLE_TESTING)
                -m ${PROJECT_SOURCE_DIR}/data/square-nurbs.mesh -r 3 -o 1
                --normal-bdr 1 -s 45 -dt 0.01 -tf 0.02 -dtv 0.1
                -nsk0 1 -nsk1 0 -lt 1e-6
+               ${MPIEXEC_POSTFLAGS})
+      # Short H(div) dambreak (README case, 2 steps on a coarser mesh)
+      add_test(NAME rbvms-ls-hdiv-dambreak_np${MFEM_MPI_NP}
+               COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+               ${MPIEXEC_PREFLAGS} $<TARGET_FILE:rbvms-ls-hdiv>
+               -l $<TARGET_FILE:rbvms-ls-dambreak>
+               -m ${PROJECT_SOURCE_DIR}/data/square-nurbs.mesh -r 3 -o 1
+               --slip-bdr 1 -s 45 -dt 0.01 -tf 0.02 -dtv 0.1 -nsk0 1
                ${MPIEXEC_POSTFLAGS})
    endif()
 endif()
