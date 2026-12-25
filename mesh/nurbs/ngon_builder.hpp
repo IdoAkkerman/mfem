@@ -56,6 +56,13 @@ public:
        than the degree are graded into this part, so the cap (the last q
        spans, design 2.3) is small. 0: uniform knots. */
    void SetCapSize(real_t c) { cap = c; }
+   /** How the interior control points of the n-gon cells are chosen (the
+       cell boundaries are fixed): minimise the parametric Dirichlet energy
+       of the map in the smooth space (Harmonic, default: smooth and, in the
+       tests, always with a positive Jacobian), or its parametric L2 distance
+       to the C0 bilinear split of the blocks (LeastSquares). */
+   enum class Fit { Harmonic, LeastSquares };
+   void SetFit(Fit f) { fit = f; }
    /// Number of knot spans of the edges without SetEdgeSpans() (default 2).
    void SetDefaultSpans(int n) { default_spans = n; }
 
@@ -95,6 +102,7 @@ private:
    int degree = 2;
    real_t cap = 0.25;
    int default_spans = 2;
+   Fit fit = Fit::Harmonic;
    std::vector<Vector> verts;
    std::vector<Array<int>> cells;
    std::vector<int> cell_attr;

@@ -32,6 +32,36 @@ namespace mfem
 namespace nurbs
 {
 
+/** Gram matrix of the @a d-th derivatives of the basis of @a k:
+    G(i, j) = int N_i^(d) N_j^(d) du (Gauss, exact). */
+static void Gram1D(const Knots &k, int d, SparseMatrix &G)
+{
+   const int p = k.Degree();
+   const int n = k.NumBasis();
+   SparseMatrix Gs(n, n);
+   const IntegrationRule &ir = IntRules.Get(Geometry::SEGMENT, 2*p + 1);
+   DenseMatrix ders;
+   for (int e = 0; e < k.NumSpans(); e++)
+   {
+      const int s = k.SpanIndex(e);
+      const real_t a = k[s], h = k[s + 1] - k[s];
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(q);
+         k.EvalDerivs(s, a + ip.x*h, d, ders);
+         for (int i = 0; i <= p; i++)
+         {
+            for (int j = 0; j <= p; j++)
+            {
+               Gs.Add(s - p + i, s - p + j, ip.weight*h*ders(d, i)*ders(d, j));
+            }
+         }
+      }
+   }
+   Gs.Finalize();
+   G.Swap(Gs);
+}
+
 namespace
 {
 
@@ -759,32 +789,42 @@ Mesh *NGonMeshBuilder::Build2D()
    }
    else
    {
-      // parametric mass matrix of the C0 DOFs
+      // the fit: minimise the parametric Dirichlet energy (harmonic fit,
+      // default) or the parametric L2 distance to the C0 bilinear split
       SparseMatrix M(ndofs, ndofs);
-      for (int p = 0; p < np; p++)
+      auto add_kron = [&](int p, const SparseMatrix &A0, const SparseMatrix &A1)
       {
-         SparseMatrix M0, M1;
-         MassMatrix1D(sext.PatchKnots(p, 0), M0);
-         MassMatrix1D(sext.PatchKnots(p, 1), M1);
          const Array<int> &map = sext.PatchDofMap(p);
-         const int n0 = M0.Height();
-         for (int j = 0; j < M1.Height(); j++)
+         const int n0 = A0.Height();
+         for (int j = 0; j < A1.Height(); j++)
          {
-            for (int jj = 0; jj < M1.RowSize(j); jj++)
+            for (int jj = 0; jj < A1.RowSize(j); jj++)
             {
-               const int j2 = M1.GetRowColumns(j)[jj];
-               const real_t m1 = M1.GetRowEntries(j)[jj];
+               const int j2 = A1.GetRowColumns(j)[jj];
+               const real_t a1 = A1.GetRowEntries(j)[jj];
                for (int i = 0; i < n0; i++)
                {
-                  for (int ii = 0; ii < M0.RowSize(i); ii++)
+                  for (int ii = 0; ii < A0.RowSize(i); ii++)
                   {
-                     const int i2 = M0.GetRowColumns(i)[ii];
+                     const int i2 = A0.GetRowColumns(i)[ii];
                      M.Add(map[i + n0*j], map[i2 + n0*j2],
-                           m1*M0.GetRowEntries(i)[ii]);
+                           a1*A0.GetRowEntries(i)[ii]);
                   }
                }
             }
          }
+      };
+      for (int p = 0; p < np; p++)
+      {
+         SparseMatrix M0, M1;
+         Gram1D(sext.PatchKnots(p, 0), 0, M0);
+         Gram1D(sext.PatchKnots(p, 1), 0, M1);
+         if (fit == Fit::LeastSquares) { add_kron(p, M0, M1); continue; }
+         SparseMatrix K0, K1;
+         Gram1D(sext.PatchKnots(p, 0), 1, K0);
+         Gram1D(sext.PatchKnots(p, 1), 1, K1);
+         add_kron(p, K0, M1);
+         add_kron(p, M0, K1);
       }
       M.Finalize();
       SparseMatrix S(nt, tfree.Size());
@@ -801,7 +841,8 @@ Mesh *NGonMeshBuilder::Build2D()
          R.Mult(x0[d], y);
          for (int k = 0; k < tfree.Size(); k++) { y(tfree[k]) = 0.0; }
          P.Mult(y, r);
-         subtract(x0[d], r, r);
+         if (fit == Fit::LeastSquares) { subtract(x0[d], r, r); }
+         else { r.Neg(); }
          M.Mult(r, Mr);
          PF->MultTranspose(Mr, b);
          Ainv.Mult(b, yf);
