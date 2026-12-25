@@ -529,6 +529,74 @@ Mesh *Mixed(int q, int spans)
    return b.Build();
 }
 
+// A regular polygon with n corners (or, with @a arcs, the unit disc as an
+// n-gon with circular-arc edges: rational quadratic, one span each).
+Mesh *RegularPolygon(int n, int q, int spans, bool arcs = false)
+{
+   nurbs::NGonMeshBuilder b(2);
+   b.SetDegree(q);
+   b.SetDefaultSpans(spans);
+   Array<int> v(n);
+   const real_t t0 = arcs ? 0.0 : 0.1;
+   for (int i = 0; i < n; i++)
+   {
+      const real_t t = 2*M_PI*i/n + t0;
+      v[i] = b.AddVertex(std::cos(t), std::sin(t));
+   }
+   b.AddPolygon(v);
+   for (int i = 0; arcs && i < n; i++)
+   {
+      const real_t a0 = 2*M_PI*i/n, a1 = 2*M_PI*(i + 1)/n;
+      const real_t h = 0.5*(a1 - a0), w = std::cos(h), am = 0.5*(a0 + a1);
+      DenseMatrix cp(3, 3);
+      const real_t X[3][2] = {{std::cos(a0), std::sin(a0)},
+         {std::cos(am)/w, std::sin(am)/w}, {std::cos(a1), std::sin(a1)}
+      };
+      const real_t W[3] = {1.0, w, 1.0};
+      for (int j = 0; j < 3; j++)
+      {
+         cp(0, j) = W[j]*X[j][0];
+         cp(1, j) = W[j]*X[j][1];
+         cp(2, j) = W[j];
+      }
+      b.SetEdgeCurve(v[i], v[(i + 1) % n],
+                     nurbs::Knots(2, Vector({0.0, 0.0, 0.0, 1.0, 1.0, 1.0})),
+                     cp);
+   }
+   return b.Build();
+}
+
+// A hexagon with a quadrilateral, a triangle and a pentagon on three of its
+// edges.
+Mesh *Poly(int q, int spans)
+{
+   nurbs::NGonMeshBuilder b(2);
+   b.SetDegree(q);
+   b.SetDefaultSpans(spans);
+   std::vector<std::array<real_t, 2>> X;
+   for (int i = 0; i < 6; i++)
+   {
+      X.push_back({std::cos(M_PI*i/3), std::sin(M_PI*i/3)});
+   }
+   auto out = [&](int a, int c, real_t s, real_t h)
+   {
+      const real_t dx = X[c][0] - X[a][0], dy = X[c][1] - X[a][1];
+      return std::array<real_t, 2> {X[a][0] + s*dx + h*dy, X[a][1] + s*dy - h*dx};
+   };
+   X.push_back(out(0, 1, 0.0, 0.8));
+   X.push_back(out(0, 1, 1.0, 0.8));
+   X.push_back(out(2, 3, 0.5, 0.9));
+   X.push_back(out(4, 5, -0.1, 0.5));
+   X.push_back(out(4, 5, 0.5, 1.0));
+   X.push_back(out(4, 5, 1.1, 0.5));
+   for (auto &x : X) { b.AddVertex(x[0], x[1]); }
+   b.AddPolygon({0, 1, 2, 3, 4, 5});
+   b.AddPolygon({0, 6, 7, 1});
+   b.AddPolygon({2, 8, 3});
+   b.AddPolygon({4, 9, 10, 11, 5});
+   return b.Build();
+}
+
 // Smooth exact solution of -Delta u + u = f with natural boundary data.
 real_t U(const Vector &x) { return std::sin(2*x(0) + 1)*std::cos(3*x(1)); }
 void GradU(const Vector &x, Vector &g)
@@ -541,7 +609,8 @@ real_t F(const Vector &x) { return 14*U(x); }
 
 // Solve -Delta u + u = f, natural boundary conditions; return the L2 and H1
 // errors. With @a linear, u = 1 + x + 2 y (patch test).
-void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1)
+void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1,
+           int extra_quad = 0)
 {
    std::unique_ptr<FiniteElementCollection> fec(
       mesh.NewNaturalFECollection(order));
@@ -559,7 +628,7 @@ void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1)
    Coefficient &f = linear ? (Coefficient&) u_lin : (Coefficient&) f_s;
    VectorCoefficient &g = linear ? (VectorCoefficient&) g_lin :
                           (VectorCoefficient&) g_s;
-   const int qo = 2*order + 6;
+   const int qo = 2*order + 6 + extra_quad;
    const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, qo);
    const IntegrationRule &irb = IntRules.Get(Geometry::SEGMENT, qo);
    LinearForm b(&fes);
@@ -850,4 +919,158 @@ TEST_CASE("NGon Poisson convergence", "[NURBSNew][NGon]")
       CHECK(rl2 > c.p + 1 - 0.25);
       CHECK(rh1 > c.p - 0.15);
    }
+}
+
+TEST_CASE("NGon polygons", "[NURBSNew][NGon]")
+{
+   // pentagon, hexagon, octagon (n divisible by 4: the halves are not
+   // unique), hexagon + quad + triangle + pentagon
+   for (int k = 0; k < 4; k++)
+   {
+      for (int q = 2; q <= 3; q++)
+      {
+         CAPTURE(k, q);
+         auto make = [&]() -> Mesh*
+         {
+            return (k < 3) ? RegularPolygon(k == 0 ? 5 : k == 1 ? 6 : 8, q, 4)
+            : Poly(q, 4);
+         };
+         std::unique_ptr<Mesh> m(make());
+         CHECK(m->NURBSNGonGeometryError() < 1e-12);
+         for (int p = q; p <= q + 1; p++)
+         {
+            real_t l2, h1;
+            Solve(*m, p, true, l2, h1);
+            CHECK(l2 < 1e-10);
+            CHECK(h1 < 1e-9);
+         }
+         // P 1 = 1, P >= 0, R P = I
+         std::unique_ptr<FiniteElementCollection> fec(m->NewNaturalFECollection(q));
+         FiniteElementSpace fes(m.get(), fec.get());
+         const SparseMatrix &P = *fes.GetConformingProlongation();
+         Vector one(P.Width()), y(P.Height());
+         one = 1.0;
+         P.Mult(one, y);
+         y -= 1.0;
+         CHECK(y.Normlinf() < 1e-13);
+         std::unique_ptr<SparseMatrix> RP(Mult(*fes.GetConformingRestriction(), P));
+         SparseMatrix I(RP->Height());
+         for (int i = 0; i < RP->Height(); i++) { I.Set(i, i, 1.0); }
+         I.Finalize();
+         RP->Add(-1.0, I);
+         CHECK(RP->MaxNorm() < 1e-12);
+      }
+   }
+   // convergence on the mixed mesh
+   for (int p = 2; p <= 3; p++)
+   {
+      CAPTURE(p);
+      std::unique_ptr<Mesh> m(Poly(p, 4));
+      real_t l2o = 0, h1o = 0, rl2 = 0, rh1 = 0;
+      for (int l = 0; l <= 3; l++)
+      {
+         if (l) { m->UniformRefinement(); }
+         real_t l2, h1;
+         Solve(*m, p, false, l2, h1);
+         if (l) { rl2 = std::log2(l2o/l2); rh1 = std::log2(h1o/h1); }
+         l2o = l2;
+         h1o = h1;
+      }
+      CHECK(rl2 > p + 1 - 0.25);
+      CHECK(rh1 > p - 0.15);
+   }
+}
+
+TEST_CASE("NGon rational disc", "[NURBSNew][NGon]")
+{
+   for (int n : {3, 5})
+   {
+      CAPTURE(n);
+      std::unique_ptr<Mesh> m(RegularPolygon(n, 2, 4, true));
+      CHECK(m->NURBSNGonGeometryError() < 1e-12);
+      // exact boundary and area
+      real_t rmax = 0.0, mom[6];
+      Vector x;
+      for (int be = 0; be < m->GetNBE(); be++)
+      {
+         ElementTransformation *T = m->GetBdrElementTransformation(be);
+         const IntegrationRule &ir = IntRules.Get(Geometry::SEGMENT, 8);
+         for (int i = 0; i < ir.GetNPoints(); i++)
+         {
+            T->Transform(ir.IntPoint(i), x);
+            rmax = std::max(rmax, std::abs(x.Norml2() - 1.0));
+         }
+      }
+      CHECK(rmax < 1e-14);
+      Moments(*m, mom);
+      CHECK(std::abs(mom[0] - M_PI) < 1e-12);
+      // the geometry stays exact under refinement
+      m->UniformRefinement();
+      real_t mom1[6];
+      Moments(*m, mom1);
+      for (int k = 0; k < 6; k++) { CHECK(std::abs(mom1[k] - mom[k]) < 1e-12); }
+      // patch test (Neumann data on the rational boundary) and rates
+      for (int p = 2; p <= 3; p++)
+      {
+         real_t l2, h1;
+         Solve(*m, p, true, l2, h1, 8);
+         CHECK(l2 < 1e-10);
+         CHECK(h1 < 1e-9);
+      }
+      std::unique_ptr<Mesh> c(RegularPolygon(n, 2, 4, true));
+      real_t l2o = 0, h1o = 0, rl2 = 0, rh1 = 0;
+      for (int l = 0; l <= 3; l++)
+      {
+         if (l) { c->UniformRefinement(); }
+         real_t l2, h1;
+         Solve(*c, 2, false, l2, h1);
+         if (l) { rl2 = std::log2(l2o/l2); rh1 = std::log2(h1o/h1); }
+         l2o = l2;
+         h1o = h1;
+      }
+      CHECK(rl2 > 3 - 0.25);
+      CHECK(rh1 > 2 - 0.15);
+   }
+}
+
+TEST_CASE("New core rational boundary integrators", "[NURBSNew]")
+{
+   // The boundary linear-form integrators use the rational basis u_hat / W
+   // on the new core: with the DOFs e of the constant 1 (homogeneous DOFs:
+   // the weights), e.b = int_boundary x.n ds = 2 |Omega| for
+   // BoundaryNormalLFIntegrator and the length of the boundary for
+   // BoundaryLFIntegrator.
+   Mesh m("../../data/disc-nurbs.mesh", 1, 1);
+   REQUIRE(m.GetNURBSCore() != nullptr);
+   std::unique_ptr<FiniteElementCollection> fec(m.NewNaturalFECollection(2));
+   FiniteElementSpace fes(&m, fec.get());
+   real_t mom[6];
+   Moments(m, mom);
+   VectorFunctionCoefficient X(2, [](const Vector &x, Vector &y) { y = x; });
+   ConstantCoefficient one(1.0);
+   const IntegrationRule &irb = IntRules.Get(Geometry::SEGMENT, 16);
+   LinearForm b(&fes), c(&fes);
+   auto *bn = new BoundaryNormalLFIntegrator(X);
+   bn->SetIntRule(&irb);
+   b.AddBoundaryIntegrator(bn);
+   b.Assemble();
+   auto *bl = new BoundaryLFIntegrator(one);
+   bl->SetIntRule(&irb);
+   c.AddBoundaryIntegrator(bl);
+   c.Assemble();
+   real_t len = 0.0;
+   for (int be = 0; be < m.GetNBE(); be++)
+   {
+      ElementTransformation *T = m.GetBdrElementTransformation(be);
+      for (int i = 0; i < irb.GetNPoints(); i++)
+      {
+         T->SetIntPoint(&irb.IntPoint(i));
+         len += irb.IntPoint(i).weight*T->Weight();
+      }
+   }
+   GridFunction e(&fes);
+   e.ProjectCoefficient(one);
+   CHECK(e.ComputeL2Error(one) < 1e-12);
+   CHECK((e*b) == MFEM_Approx(2*mom[0], 0.0, 1e-8)); // quadrature of rational terms
+   CHECK((e*c) == MFEM_Approx(len, 0.0, 1e-8));
 }

@@ -24,15 +24,19 @@
 //              (no essential conditions).
 
 #include "mfem.hpp"
+#include <array>
+#include <cmath>
+#include <vector>
 #include <fstream>
 #include <iostream>
 
 using namespace std;
 using namespace mfem;
 
-// Boundary lines a.x + b = 0 of the domain (polygonal domains); empty: unit
-// disc (B = 1 - |x|^2).
+// Boundary lines a.x + b = 0 of the domain, and whether the unit circle is
+// part of the boundary: B = (1 - |x|^2)^circle prod_i (a_i.x + b_i).
 static vector<array<real_t, 3>> lines;
+static bool circle = false;
 
 static real_t S(const Vector &x) { return sin(x(0) + 1.0)*cos(2.0*x(1)) + 1.5; }
 static void GradS(const Vector &x, Vector &g)
@@ -46,18 +50,27 @@ static real_t LapS(const Vector &x)
    return -5.0*sin(x(0) + 1.0)*cos(2.0*x(1));
 }
 
+// The product of the lines: value, gradient, Laplacian
+static void Lfun(const Vector &x, real_t &B, Vector &gB, real_t &lB);
+
 // B, grad B, Laplacian of B
 static void Bfun(const Vector &x, real_t &B, Vector &gB, real_t &lB)
 {
+   Lfun(x, B, gB, lB);
+   if (!circle) { return; }
+   const real_t C = 1.0 - x*x, lC = -4.0;
+   Vector gC(2);
+   gC(0) = -2.0*x(0);
+   gC(1) = -2.0*x(1);
+   lB = C*lB + 2.0*(gC*gB) + B*lC;
+   gB *= C;
+   gB.Add(B, gC);
+   B *= C;
+}
+
+static void Lfun(const Vector &x, real_t &B, Vector &gB, real_t &lB)
+{
    gB.SetSize(2);
-   if (lines.empty())
-   {
-      B = 1.0 - x*x;
-      gB(0) = -2.0*x(0);
-      gB(1) = -2.0*x(1);
-      lB = -4.0;
-      return;
-   }
    const int n = static_cast<int>(lines.size());
    vector<real_t> l(n);
    for (int i = 0; i < n; i++)
@@ -130,6 +143,7 @@ static Mesh *MakeMesh(const string &name, int q, int spans, real_t cap,
    b.SetCapSize(cap);
    b.SetDefaultSpans(spans);
    lines.clear();
+   circle = false;
    auto Line = [&](real_t x0, real_t y0, real_t x1, real_t y1)
    {
       // a.x + b = 0 through the two points
@@ -164,6 +178,108 @@ static Mesh *MakeMesh(const string &name, int q, int spans, real_t cap,
          Line(X[a][0], X[a][1], X[c][0], X[c][1]);
       }
    }
+   else if (name == "pent" || name == "hex" || name == "oct")
+   {
+      // a regular polygon
+      const int n = (name == "pent") ? 5 : (name == "hex") ? 6 : 8;
+      Array<int> v(n);
+      for (int i = 0; i < n; i++)
+      {
+         const real_t t = 2*M_PI*i/n + 0.1;
+         v[i] = b.AddVertex(std::cos(t), std::sin(t));
+      }
+      b.AddPolygon(v);
+      for (int i = 0; i < n; i++)
+      {
+         const real_t t0 = 2*M_PI*i/n + 0.1, t1 = 2*M_PI*(i + 1)/n + 0.1;
+         Line(std::cos(t0), std::sin(t0), std::cos(t1), std::sin(t1));
+      }
+   }
+   else if (name == "poly")
+   {
+      // a hexagon with a quadrilateral, a triangle and a pentagon on three
+      // of its edges
+      std::vector<std::array<real_t, 2>> X;
+      for (int i = 0; i < 6; i++)
+      {
+         const real_t t = M_PI*i/3;
+         X.push_back({std::cos(t), std::sin(t)});
+      }
+      auto out = [&](int a, int c, real_t s, real_t h)
+      {
+         // the point at fraction s along edge (a, c), pushed out by h
+         const real_t dx = X[c][0] - X[a][0], dy = X[c][1] - X[a][1];
+         return std::array<real_t, 2> {X[a][0] + s*dx + h*dy,
+                                       X[a][1] + s*dy - h*dx
+                                      };
+      };
+      X.push_back(out(0, 1, 0.0, 0.8));  // 6  quad on edge (0, 1)
+      X.push_back(out(0, 1, 1.0, 0.8));  // 7
+      X.push_back(out(2, 3, 0.5, 0.9));  // 8  triangle on edge (2, 3)
+      X.push_back(out(4, 5, -0.1, 0.5)); // 9  pentagon on edge (4, 5)
+      X.push_back(out(4, 5, 0.5, 1.0));  // 10
+      X.push_back(out(4, 5, 1.1, 0.5));  // 11
+      for (auto &x : X) { b.AddVertex(x[0], x[1]); }
+      b.AddPolygon({0, 1, 2, 3, 4, 5});
+      b.AddPolygon({0, 6, 7, 1});
+      b.AddPolygon({2, 8, 3});
+      b.AddPolygon({4, 9, 10, 11, 5});
+      const int outline[12] = {0, 6, 7, 1, 2, 8, 3, 4, 9, 10, 11, 5};
+      for (int i = 0; i < 12; i++)
+      {
+         const int a = outline[i], c = outline[(i + 1) % 12];
+         Line(X[a][0], X[a][1], X[c][0], X[c][1]);
+      }
+   }
+   else if (name == "disc" || name == "disc5" || name == "sector")
+   {
+      // the unit disc as a triangle (pentagon) with circular-arc edges, or
+      // the quarter disc as a triangle with one arc: rational quadratic
+      // arcs, one span each (exact geometry)
+      circle = true;
+      auto Arc = [&](int v0, int v1, real_t t0, real_t t1)
+      {
+         const real_t h = 0.5*(t1 - t0), w = std::cos(h), tm = 0.5*(t0 + t1);
+         DenseMatrix cp(3, 3);
+         const real_t X[3][2] = {{std::cos(t0), std::sin(t0)},
+            {std::cos(tm)/w, std::sin(tm)/w}, {std::cos(t1), std::sin(t1)}
+         };
+         const real_t W[3] = {1.0, w, 1.0};
+         for (int j = 0; j < 3; j++)
+         {
+            cp(0, j) = W[j]*X[j][0];
+            cp(1, j) = W[j]*X[j][1];
+            cp(2, j) = W[j];
+         }
+         Vector k({0.0, 0.0, 0.0, 1.0, 1.0, 1.0});
+         b.SetEdgeCurve(v0, v1, nurbs::Knots(2, k), cp);
+      };
+      if (name == "sector")
+      {
+         b.AddVertex(0.0, 0.0);
+         b.AddVertex(1.0, 0.0);
+         b.AddVertex(0.0, 1.0);
+         b.AddPolygon({0, 1, 2});
+         Arc(1, 2, 0.0, 0.5*M_PI);
+         Line(0, 0, 1, 0);
+         Line(0, 1, 0, 0);
+      }
+      else
+      {
+         const int n = (name == "disc") ? 3 : 5;
+         Array<int> v(n);
+         for (int i = 0; i < n; i++)
+         {
+            const real_t t = 2*M_PI*i/n;
+            v[i] = b.AddVertex(std::cos(t), std::sin(t));
+         }
+         b.AddPolygon(v);
+         for (int i = 0; i < n; i++)
+         {
+            Arc(v[i], v[(i + 1) % n], 2*M_PI*i/n, 2*M_PI*(i + 1)/n);
+         }
+      }
+   }
    else
    {
       MFEM_ABORT("unknown mesh " << name);
@@ -184,9 +300,13 @@ int main(int argc, char *argv[])
    string prob = "d";
    bool print_mesh = false;
    bool visualization = false;
+   int qorder = -1;
 
    OptionsParser args(argc, argv);
-   args.AddOption(&mesh_name, "-m", "--mesh", "Mesh: tri, mixed.");
+   args.AddOption(&mesh_name, "-m", "--mesh",
+                  "Mesh: tri, mixed (triangle + 3 quads), pent, hex, oct (regular "
+                  "polygons), poly (hexagon + quad + triangle + pentagon), disc, disc5 (unit disc "
+                  "as a triangle/pentagon with arcs), sector (quarter disc).");
    args.AddOption(&order, "-o", "--order", "Order p of the space.");
    args.AddOption(&q, "-q", "--geometry-degree", "Degree of the geometry.");
    args.AddOption(&spans, "-s", "--spans", "Knot spans per edge.");
@@ -197,6 +317,8 @@ int main(int argc, char *argv[])
                   "l: linear patch test (Neumann, exact in the space).");
    args.AddOption(&print_mesh, "-pm", "--print-mesh", "-no-pm",
                   "--no-print-mesh", "Save the coarse mesh (ngon.mesh).");
+   args.AddOption(&qorder, "-qo", "--quadrature-order",
+                  "Quadrature order (default: the integrators' choice).");
    args.AddOption(&visualization, "-vis", "--visualization", "-no-vis",
                   "--no-visualization", "Enable or disable GLVis "
                   "visualization (not available yet: GLVis cannot read "
@@ -212,9 +334,44 @@ int main(int argc, char *argv[])
 
    string report;
    Mesh *mesh = MakeMesh(mesh_name, q, spans, cap, report);
+   // the patch test is exact only with accurate quadrature (the default
+   // rule of the integrators is too low on distorted blocks)
+   // (rational geometries need more points)
+   if (linear && qorder < 0) { qorder = 2*order + 4 + (circle ? 8 : 0); }
    cout << report;
    cout << "geometry in the smooth space: " << mesh->NURBSNGonGeometryError()
         << '\n';
+   {
+      // the boundary is exact: B = 0 on it (B vanishes on the boundary
+      // lines and the unit circle); and the area
+      real_t bmax = 0.0, area = 0.0;
+      Vector xp, gB;
+      for (int be = 0; be < mesh->GetNBE(); be++)
+      {
+         ElementTransformation *T = mesh->GetBdrElementTransformation(be);
+         const IntegrationRule &ir = IntRules.Get(Geometry::SEGMENT, 10);
+         for (int i = 0; i < ir.GetNPoints(); i++)
+         {
+            T->Transform(ir.IntPoint(i), xp);
+            real_t B, lB;
+            Lfun(xp, B, gB, lB);
+            if (circle) { B *= 1.0 - (xp*xp); }
+            bmax = max(bmax, std::abs(B));
+         }
+      }
+      for (int e = 0; e < mesh->GetNE(); e++)
+      {
+         ElementTransformation *T = mesh->GetElementTransformation(e);
+         const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, 16);
+         for (int i = 0; i < ir.GetNPoints(); i++)
+         {
+            T->SetIntPoint(&ir.IntPoint(i));
+            area += ir.IntPoint(i).weight*T->Weight();
+         }
+      }
+      cout << "max |B| on the boundary: " << bmax << ", area: "
+           << setprecision(15) << area << setprecision(6) << '\n';
+   }
    if (print_mesh)
    {
       ofstream os("ngon.mesh");
@@ -256,18 +413,24 @@ int main(int argc, char *argv[])
          fes.GetEssentialTrueDofs(ess_bdr, ess_tdof_list);
       }
       LinearForm b(&fes);
-      b.AddDomainIntegrator(new DomainLFIntegrator(f));
+      const IntegrationRule *ir = (qorder > 0) ?
+                                  &IntRules.Get(Geometry::SQUARE, qorder) : nullptr;
+      const IntegrationRule *irb = (qorder > 0) ?
+                                   &IntRules.Get(Geometry::SEGMENT, qorder) : nullptr;
+      b.AddDomainIntegrator(new DomainLFIntegrator(f, ir));
       if (!dirichlet)
       {
-         b.AddBoundaryIntegrator(new BoundaryNormalLFIntegrator(gu));
+         auto *bn = new BoundaryNormalLFIntegrator(gu);
+         if (irb) { bn->SetIntRule(irb); }
+         b.AddBoundaryIntegrator(bn);
       }
       b.Assemble();
       GridFunction x(&fes);
       x = 0.0;
       BilinearForm a(&fes);
-      a.AddDomainIntegrator(new DiffusionIntegrator);
+      a.AddDomainIntegrator(new DiffusionIntegrator(ir));
       ConstantCoefficient one(1.0);
-      if (!dirichlet) { a.AddDomainIntegrator(new MassIntegrator(one)); }
+      if (!dirichlet) { a.AddDomainIntegrator(new MassIntegrator(one, ir)); }
       a.Assemble();
       OperatorPtr A;
       Vector B, X;
@@ -292,8 +455,10 @@ int main(int argc, char *argv[])
 #endif
       a.RecoverFEMSolution(X, b, x);
 
-      const real_t l2 = x.ComputeL2Error(u);
-      const real_t h1 = x.ComputeGradError(&gu);
+      const IntegrationRule *irs[Geometry::NumGeom] = {};
+      irs[Geometry::SQUARE] = ir;
+      const real_t l2 = x.ComputeL2Error(u, ir ? irs : nullptr);
+      const real_t h1 = x.ComputeGradError(&gu, ir ? irs : nullptr);
       cout << setw(5) << l << setw(11) << fes.GetTrueVSize() << "  "
            << scientific << setprecision(3) << l2 << "  ";
       if (l > 0) { cout << fixed << setprecision(2) << log2(l2_old/l2); }
