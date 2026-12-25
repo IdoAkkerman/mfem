@@ -425,6 +425,8 @@ real_t Mesh::NURBSNGonGeometryError() const
 {
    MFEM_VERIFY(HasNURBSNGons() && NURBSCoreNodes(), "not a NURBS mesh with "
                "n-gon cells");
+   // the DG mode: no smooth space, the geometry is in the space trivially
+   if (!nurbs_core->GetNGonData()->NeedsSmoothSpace()) { return 0.0; }
    const FiniteElementSpace &nfes = *Nodes->FESpace();
    const FiniteElementSpace &wfes = *nurbs_weights->FESpace();
    const SparseMatrix *P = nfes.GetConformingProlongation();

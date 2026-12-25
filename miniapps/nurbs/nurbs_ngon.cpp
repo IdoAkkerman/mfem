@@ -9,6 +9,9 @@
 //    nurbs_ngon -m tri -o 3 -q 2 -r 1 -prob l
 //    nurbs_ngon -m mixed -ez 2 -o 2 -r 2
 //    nurbs_ngon -m poly -ez 1 -o 2 -r 1 -prob l
+//    nurbs_ngon -m square2 -o 2 -r 2
+//    nurbs_ngon -m mixed -dg -o 2 -r 2
+//    nurbs_ngon -m tet -prob n -o 2 -r 1
 //
 // Description: Builds a NURBS mesh with triangular or polygonal patches with
 //              the n-gon generator of the new NURBS core
@@ -28,7 +31,17 @@
 //              -ez N extrudes the 2D mesh into N layers over 0 <= z <= 1
 //              (prisms, extruded polygons and hexahedra,
 //              nurbs::ExtrudeNGonMesh); the exact solutions then also depend
-//              on z, and B has the factor z (1 - z).
+//              on z, and B has the factor z (1 - z). The meshes tet (a
+//              tetrahedron) and hpt (a hexahedron, a prism and a
+//              tetrahedron) are 3D cells of the generator (-prob n and l).
+//
+//              DG interfaces: the mesh square2 (two triangles whose cuts of
+//              the shared edge differ) has a DG composite interface; -dg is
+//              the DG mode (Mesh::DetachNURBSInterfaces: every interface
+//              between blocks DG). The DG interfaces get symmetric interior
+//              penalty terms. In H1 the DG coupling of a composite
+//              interface is a stopgap, not the desired result, and needs
+//              further research.
 
 #include "mfem.hpp"
 #include <array>
@@ -318,6 +331,56 @@ static Mesh *MakeMesh(const string &name, int q, int spans, real_t cap,
          }
       }
    }
+   else if (name == "square2")
+   {
+      // the unit square as two triangles; the halves put the cut of the
+      // diagonal at different points on the two sides: a DG composite
+      const real_t X[4][2] = {{0, 0}, {1, 1}, {0, 1}, {1, 0}};
+      for (auto &x : X) { b.AddVertex(x[0], x[1]); }
+      b.AddPolygon({0, 1, 2});
+      b.AddPolygon({1, 0, 3});
+      const int s1 = std::max(1, spans/3);
+      b.SetEdgeSpans(0, 1, 3*s1);
+      b.SetEdgeSpans(1, 2, 3*s1);
+      b.SetEdgeSpans(2, 0, 2*s1);
+      b.SetEdgeSpans(0, 3, 3*s1);
+      b.SetEdgeSpans(3, 1, 2*s1);
+      Line(0, 0, 1, 0);
+      Line(1, 0, 1, 1);
+      Line(1, 1, 0, 1);
+      Line(0, 1, 0, 0);
+   }
+   else if (name == "tet" || name == "hpt")
+   {
+      MFEM_VERIFY(!dirichlet, "the 3D cells support -prob n and -prob l");
+      nurbs::NGonMeshBuilder b3(3);
+      b3.SetDegree(q);
+      b3.SetCapSize(cap);
+      b3.SetDefaultSpans(spans);
+      if (name == "tet")
+      {
+         b3.AddVertex(0.0, 0.0, 0.0);
+         b3.AddVertex(1.2, 0.0, 0.0);
+         b3.AddVertex(0.3, 1.0, 0.0);
+         b3.AddVertex(0.4, 0.3, 1.1);
+         b3.AddTet(Array<int>({0, 1, 2, 3}));
+      }
+      else
+      {
+         const real_t X[11][3] =
+         {
+            {0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1},
+            {1, 1, 1}, {0, 1, 1}, {2, 0.5, 0}, {2, 0.5, 1}, {1.5, 0.5, 1.8}
+         };
+         for (auto &x : X) { b3.AddVertex(x[0], x[1], x[2]); }
+         b3.AddHex(Array<int>({0, 1, 2, 3, 4, 5, 6, 7}));
+         b3.AddPrism(Array<int>({1, 8, 2, 5, 9, 6}));
+         b3.AddTet(Array<int>({9, 6, 5, 10}));
+      }
+      Mesh *mesh = b3.Build();
+      report = b3.Report();
+      return mesh;
+   }
    else
    {
       MFEM_ABORT("unknown mesh " << name);
@@ -341,12 +404,15 @@ int main(int argc, char *argv[])
    int qorder = -1;
    int layers = 0;
    int zspans = 2;
+   bool dg_mode = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_name, "-m", "--mesh",
                   "Mesh: tri, mixed (triangle + 3 quads), pent, hex, hept, oct (regular "
                   "polygons), poly (hexagon + quad + triangle + pentagon), disc, disc5 (unit disc "
-                  "as a triangle/pentagon with arcs), sector (quarter disc).");
+                  "as a triangle/pentagon with arcs), sector (quarter disc), square2 (two "
+                  "triangles, DG composite interface), tet, hpt (3D: tetrahedron; "
+                  "hexahedron + prism + tetrahedron).");
    args.AddOption(&order, "-o", "--order", "Order p of the space.");
    args.AddOption(&q, "-q", "--geometry-degree", "Degree of the geometry.");
    args.AddOption(&spans, "-s", "--spans", "Knot spans per edge.");
@@ -357,6 +423,8 @@ int main(int argc, char *argv[])
                   "(0: 2D).");
    args.AddOption(&zspans, "-es", "--extrude-spans",
                   "Knot spans in z per layer.");
+   args.AddOption(&dg_mode, "-dg", "--dg-mode", "-no-dg", "--no-dg-mode",
+                  "DG mode: every interface between blocks DG coupled.");
    args.AddOption(&prob, "-prob", "--problem",
                   "d: Dirichlet Poisson, n: Neumann reaction-diffusion, "
                   "l: linear patch test (Neumann, exact in the space).");
@@ -389,6 +457,11 @@ int main(int argc, char *argv[])
       delete mesh;
       mesh = m3;
       report += "extruded into " + to_string(layers) + " layers\n";
+   }
+   if (dg_mode)
+   {
+      mesh->DetachNURBSInterfaces();
+      report += "DG mode: every interface between blocks is DG coupled\n";
    }
    const int dim = mesh->Dimension();
    const Geometry::Type egeom = (dim == 3) ? Geometry::CUBE : Geometry::SQUARE;
@@ -448,6 +521,7 @@ int main(int argc, char *argv[])
       if (l > 0) { mesh->UniformRefinement(); }
       FiniteElementCollection *fec = mesh->NewNaturalFECollection(order);
       FiniteElementSpace fes(mesh, fec);
+      if (fes.GetConformingProlongation()) // not in the DG mode
       {
          // check: the geometry lies in the smooth space of order p (exact
          // transfer into the C0 space, then x = P R x)
@@ -492,6 +566,14 @@ int main(int argc, char *argv[])
       a.AddDomainIntegrator(new DiffusionIntegrator(ir));
       ConstantCoefficient one(1.0);
       if (!dirichlet) { a.AddDomainIntegrator(new MassIntegrator(one, ir)); }
+      if (mesh->GetNumNURBSInterfaceFaces() > 0)
+      {
+         // DG interfaces: symmetric interior penalty
+         const real_t kappa = 2.0*(order + 1)*(order + 1);
+         auto *dg = new DGDiffusionIntegrator(one, -1.0, kappa);
+         if (irb) { dg->SetIntRule(irb); }
+         a.AddInterfaceFaceIntegrator(dg);
+      }
       a.Assemble();
       OperatorPtr A;
       Vector B, X;

@@ -193,6 +193,14 @@ if (MFEM_ENABLE_TESTING)
   add_test(NAME nurbs_ngon_extruded_patch_ser
     COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m poly -s 2 -ez 1 -o 2 -r 0
             -prob l)
+  add_test(NAME nurbs_ngon_dg_composite_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m square2 -o 2 -r 2)
+  add_test(NAME nurbs_ngon_dg_mode_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m mixed -dg -o 2 -r 1)
+  add_test(NAME nurbs_ngon_tet_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m tet -prob n -o 2 -r 1)
+  add_test(NAME nurbs_ngon_hpt_patch_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m hpt -s 4 -o 2 -r 0 -prob l)
   add_test(NAME nurbs_printfunc
     COMMAND $<TARGET_FILE:nurbs_printfunc>)
 
