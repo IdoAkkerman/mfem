@@ -9398,6 +9398,9 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
          }
          case Element::POLYGON:
          {
+            MFEM_VERIFY(v.Size() >= 5, "boundary element " << i << ": "
+                        "3D boundary faces with 3 or 4 vertices must be "
+                        "TRIANGLE or SQUARE elements, not POLYGON");
             int key[3];
             PolygonFaceKey(v.Size(), v, key);
             be_to_face[i] = (*faces_tbl)(key[0], key[1], key[2]);
