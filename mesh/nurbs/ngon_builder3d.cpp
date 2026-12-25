@@ -134,7 +134,7 @@ int NGonMeshBuilder::AddHex(const Array<int> &v, int attr)
       c.faces.push_back(l);
    }
    cells3.push_back(c);
-   return static_cast<int>(cells3.size()) - 1;
+   return NumUserCells3() - 1;
 }
 
 int NGonMeshBuilder::AddTet(const Array<int> &v, int attr)
@@ -153,7 +153,7 @@ int NGonMeshBuilder::AddTet(const Array<int> &v, int attr)
       c.faces.push_back(l);
    }
    cells3.push_back(c);
-   return static_cast<int>(cells3.size()) - 1;
+   return NumUserCells3() - 1;
 }
 
 int NGonMeshBuilder::AddPrism(const Array<int> &v, int attr)
@@ -175,7 +175,27 @@ int NGonMeshBuilder::AddPrism(const Array<int> &v, int attr)
       c.faces.push_back(l);
    }
    cells3.push_back(c);
-   return static_cast<int>(cells3.size()) - 1;
+   return NumUserCells3() - 1;
+}
+
+int NGonMeshBuilder::AddPyramid(const Array<int> &v, int attr)
+{
+   MFEM_VERIFY(dim == 3 && v.Size() == 5, "NGonMeshBuilder::AddPyramid: 3D, "
+               "5 vertices");
+   // two tetrahedra, split along the base diagonal (v0, v2)
+   Pyramid P;
+   v.Copy(P.v);
+   P.attr = attr;
+   const int t1[4] = {v[0], v[1], v[2], v[4]}, t2[4] = {v[0], v[2], v[3], v[4]};
+   P.tet[0] = static_cast<int>(cells3.size());
+   AddTet(Array<int>(const_cast<int*>(t1), 4), attr);
+   P.tet[1] = static_cast<int>(cells3.size());
+   AddTet(Array<int>(const_cast<int*>(t2), 4), attr);
+   const int k = static_cast<int>(pyramids.size());
+   cells3[P.tet[0]].pyramid = k;
+   cells3[P.tet[1]].pyramid = k;
+   pyramids.push_back(P);
+   return NumUserCells3() - 1;
 }
 
 int NGonMeshBuilder::AddPolyhedron(const std::vector<Array<int>> &faces,
@@ -195,7 +215,7 @@ int NGonMeshBuilder::AddPolyhedron(const std::vector<Array<int>> &faces,
       for (int x : f) { if (c.v.Find(x) < 0) { c.v.Append(x); } }
    }
    cells3.push_back(c);
-   return static_cast<int>(cells3.size()) - 1;
+   return NumUserCells3() - 1;
 }
 
 void NGonMeshBuilder::SetBoundaryAttribute(const Array<int> &face, int attr)
@@ -258,6 +278,47 @@ Mesh *NGonMeshBuilder::Build3D()
    {
       MFEM_VERIFY(fc.second.size() <= 2, "NGonMeshBuilder: a face is shared "
                   "by more than two cells");
+   }
+
+   // pyramids (two tets each): the base is on the boundary or the base of
+   // another pyramid split along the same diagonal
+   std::set<std::vector<int>> pyr_base_tri; // base triangles (sorted keys)
+   for (int k = 0; k < (int) pyramids.size(); k++)
+   {
+      const Array<int> &v = pyramids[k].v;
+      std::vector<int> quad = {v[0], v[1], v[2], v[3]};
+      MFEM_VERIFY(!face_cells.count(SortedKey(quad)), "NGonMeshBuilder: the "
+                  "base of pyramid " << k << " is shared with a quadrilateral "
+                  "face; coupling the split base of a pyramid to an unsplit "
+                  "quadrilateral (DG) needs a non-affine overlay and is not "
+                  "implemented (open question)");
+      const std::vector<int> tri[2] = {{v[0], v[1], v[2]}, {v[0], v[2], v[3]}};
+      for (const std::vector<int> &t : tri)
+      {
+         pyr_base_tri.insert(SortedKey(t));
+      }
+      for (int j = 0; j < k; j++)
+      {
+         const Array<int> &w = pyramids[j].v;
+         std::vector<int> qj = {w[0], w[1], w[2], w[3]};
+         if (SortedKey(qj) != SortedKey(quad)) { continue; }
+         const std::vector<int> dk = SortedKey(std::vector<int>({v[0], v[2]}));
+         const std::vector<int> dj = SortedKey(std::vector<int>({w[0], w[2]}));
+         MFEM_VERIFY(dk == dj, "NGonMeshBuilder: pyramids " << j << " and "
+                     << k << " share their base but split it along different "
+                     "diagonals (list the base from the same diagonal)");
+      }
+   }
+   // the boundary attribute of a pyramid base applies to its two triangles
+   for (const Pyramid &P : pyramids)
+   {
+      std::vector<int> quad = {P.v[0], P.v[1], P.v[2], P.v[3]};
+      auto it = bdr_attr3.find(SortedKey(quad));
+      if (it == bdr_attr3.end()) { continue; }
+      const std::vector<int> tri[2] = {{P.v[0], P.v[1], P.v[2]},
+         {P.v[0], P.v[2], P.v[3]}
+      };
+      for (const std::vector<int> &t : tri) { bdr_attr3[SortedKey(t)] = it->second; }
    }
 
    // orientation of the ordinary and prism cells, and tets
@@ -933,14 +994,39 @@ Mesh *NGonMeshBuilder::Build3D()
    }
 
    // 8. The user topology and the n-gon data.
+   // user cells: a pyramid's two tets are one user cell
+   std::vector<int> uel(nc);
+   int nu = 0;
+   for (int c = 0; c < nc; c++)
+   {
+      const int k = cells3[c].pyramid;
+      uel[c] = (k >= 0 && pyramids[k].tet[1] == c) ? uel[pyramids[k].tet[0]] :
+               nu++;
+   }
    int nbu = 0;
-   for (auto &fc : face_cells) { nbu += (fc.second.size() == 1); }
-   Mesh u3(3, nv, nc, nbu, 3);
+   for (auto &fc : face_cells)
+   {
+      if (fc.second.size() == 1 && !pyr_base_tri.count(fc.first)) { nbu++; }
+   }
+   std::vector<bool> pyr_bdr_base(pyramids.size(), false);
+   for (int k = 0; k < (int) pyramids.size(); k++)
+   {
+      const Array<int> &v = pyramids[k].v;
+      pyr_bdr_base[k] = (face_cells.at(SortedKey(std::vector<int>(
+      {v[0], v[1], v[2]}))).size() == 1);
+      nbu += pyr_bdr_base[k];
+   }
+   Mesh u3(3, nv, nu, nbu, 3);
    for (const Vector &x : verts) { u3.AddVertex(x.GetData()); }
    for (int c = 0; c < nc; c++)
    {
       const Cell3 &C = cells3[c];
-      if (C.geom == Geometry::CUBE) { u3.AddHex(C.v.GetData(), C.attr); }
+      if (C.pyramid >= 0)
+      {
+         const Pyramid &P = pyramids[C.pyramid];
+         if (P.tet[0] == c) { u3.AddPyramid(P.v.GetData(), P.attr); }
+      }
+      else if (C.geom == Geometry::CUBE) { u3.AddHex(C.v.GetData(), C.attr); }
       else if (C.geom == Geometry::TETRAHEDRON) { u3.AddTet(C.v.GetData(), C.attr); }
       else if (C.geom == Geometry::PRISM) { u3.AddWedge(C.v.GetData(), C.attr); }
       else
@@ -954,9 +1040,20 @@ Mesh *NGonMeshBuilder::Build3D()
          u3.AddElement(new Polyhedron(fs, fv, C.attr));
       }
    }
+   for (int k = 0; k < (int) pyramids.size(); k++)
+   {
+      if (!pyr_bdr_base[k]) { continue; }
+      // the base, outward: reversed MFEM base order
+      const Array<int> &v = pyramids[k].v;
+      std::vector<int> quad = {v[0], v[1], v[2], v[3]};
+      auto it = bdr_attr3.find(SortedKey(quad));
+      const int attr = (it == bdr_attr3.end()) ? 1 : it->second;
+      const int b[4] = {v[0], v[3], v[2], v[1]};
+      u3.AddBdrQuad(b, attr);
+   }
    for (auto &fc : face_cells)
    {
-      if (fc.second.size() != 1) { continue; }
+      if (fc.second.size() != 1 || pyr_base_tri.count(fc.first)) { continue; }
       const std::vector<int> &l =
          cells3[fc.second[0].first].faces[fc.second[0].second];
       auto it = bdr_attr3.find(fc.first);
@@ -979,13 +1076,17 @@ Mesh *NGonMeshBuilder::Build3D()
       }
    }
    NGonData *nd = new NGonData(u3);
-   for (int c = 0; c < nc; c++) { nd->SetCellPatches(c, cell_patches[c]); }
+   {
+      std::vector<Array<int>> up(nu);
+      for (int c = 0; c < nc; c++) { up[uel[c]].Append(cell_patches[c]); }
+      for (int e = 0; e < nu; e++) { nd->SetCellPatches(e, up[e]); }
+   }
    for (int c = 0; c < nc; c++)
    {
       if (kind[c] == Ord) { continue; }
       const Cell3 &C = cells3[c];
       NGonCell cell;
-      cell.element = c;
+      cell.element = uel[c];
       cell.continuity = q - 1;
       cell_patches[c].Copy(cell.blocks);
       const int nb = cell.blocks.Size();
@@ -1014,6 +1115,12 @@ Mesh *NGonMeshBuilder::Build3D()
          cell.geom = (C.geom == Geometry::TETRAHEDRON) ? Geometry::TETRAHEDRON :
                      Geometry::POLYHEDRON;
          cell.kind = NGonKind::Corner;
+         if (C.pyramid >= 0)
+         {
+            // one of the two tets of a pyramid (ngon/PYRAMID_STUDY.md)
+            cell.geom = Geometry::PYRAMID;
+            cell.kind = NGonKind::Pyramid;
+         }
          cell.nhalves = static_cast<int>(C.faces.size());
          for (int b = 0; b < nb; b++)
          {

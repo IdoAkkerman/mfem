@@ -100,6 +100,16 @@ public:
    /** @brief 3D: a simple polyhedron (three edges at every corner) given by
        its faces, each a vertex loop counterclockwise seen from outside. */
    int AddPolyhedron(const std::vector<Array<int>> &faces, int attr = 1);
+   /** @brief 3D: a pyramid (MFEM order: the base quadrilateral, then the
+       apex). It is built as two tetrahedra, split along the base diagonal
+       (v0, v2) (ngon/PYRAMID_STUDY.md): 8 hex blocks, two n-gon cells of
+       kind NGonKind::Pyramid for one user cell. Its base can be on the
+       boundary, or the base of another pyramid split along the same
+       diagonal. A base shared with any other face (e.g. a hexahedron) is
+       refused: coupling the split base to an unsplit quadrilateral (DG)
+       needs a non-affine overlay of the two parametrizations, which is not
+       implemented (open question). Returns the user cell number. */
+   int AddPyramid(const Array<int> &v, int attr = 1);
    /// 3D: boundary attribute of the boundary face with these vertices.
    void SetBoundaryAttribute(const Array<int> &face, int attr);
 
@@ -147,8 +157,13 @@ private:
       Array<int> v;                       ///< vertices
       std::vector<std::vector<int>> faces; ///< outward vertex loops
       int attr;
+      int pyramid = -1; ///< the pyramid of this tetrahedron, or -1
    };
    std::vector<Cell3> cells3;
+   struct Pyramid { Array<int> v; int tet[2]; int attr; };
+   std::vector<Pyramid> pyramids;
+   int NumUserCells3() const
+   { return static_cast<int>(cells3.size() - pyramids.size()); }
    std::map<std::vector<int>, int> bdr_attr3; // key: sorted face vertices
    Mesh *Build3D();
 };
