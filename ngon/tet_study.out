@@ -1,0 +1,24 @@
+p=2 halves=(2, 2, 2, 2) coarse smooth dofs 151, fit residual 2.0e-15, max distance of face DOFs from the face planes 3.5e-15
+  Jacobian min/max of the C0 trilinear split: 8.824e-02
+  refine x1: smooth dofs    151  L2 5.885e-04  Jacobian min 1.259e-04 min/max 6.518e-03  (C0 space: L2 5.694e-04)
+  refine x2: smooth dofs    647  L2 7.645e-05  rate 2.94  Jacobian min 8.478e-05 min/max 4.246e-03  (C0 space: L2 7.641e-05)
+  refine x3: smooth dofs   1671  L2 2.239e-05  rate 3.03  Jacobian min 7.356e-05 min/max 3.644e-03  (C0 space: L2 2.239e-05)
+  refine x4: smooth dofs   3415  L2 9.409e-06  rate 3.01  Jacobian min 6.839e-05 min/max 3.370e-03  (C0 space: L2 9.408e-06)
+  refine x5: smooth dofs   6071  L2 4.802e-06  rate 3.01  Jacobian min 6.542e-05 min/max 3.213e-03  (C0 space: L2 4.802e-06)
+p=2 halves=(3, 2, 1, 2) coarse smooth dofs 145, fit residual 1.3e-15, max distance of face DOFs from the face planes 1.3e-14
+  Jacobian min/max of the C0 trilinear split: -7.690e-03
+  refine x1: smooth dofs    145  L2 1.245e-03  Jacobian min 1.021e-04 min/max 2.969e-03
+  refine x2: smooth dofs    599  L2 1.583e-04  rate 2.98  Jacobian min 6.922e-05 min/max 1.949e-03
+  refine x3: smooth dofs   1527  L2 4.636e-05  rate 3.03  Jacobian min 6.018e-05 min/max 1.676e-03
+  refine x4: smooth dofs   3097  L2 1.954e-05  rate 3.00  Jacobian min 5.601e-05 min/max 1.552e-03
+p=3 halves=(3, 3, 3, 3) coarse smooth dofs 563, fit residual 1.2e-14, max distance of face DOFs from the face planes 2.7e-14
+  Jacobian min/max of the C0 trilinear split: 8.012e-02
+  refine x1: smooth dofs    563  L2 2.214e-05  Jacobian min 7.656e-06 min/max 1.290e-03  (C0 space: L2 2.136e-05)
+  refine x2: smooth dofs   2357  L2 1.562e-06  rate 3.83  Jacobian min 4.327e-06 min/max 7.184e-04  (C0 space: L2 1.555e-06)
+  refine x3: smooth dofs   5987  L2 2.997e-07  rate 4.07  Jacobian min 3.471e-06 min/max 5.735e-04  (C0 space: L2 2.992e-07)
+p=3 halves=(2, 3, 2, 3) coarse smooth dofs 426, fit residual 9.7e-15, max distance of face DOFs from the face planes 1.2e-14
+  Jacobian min/max of the C0 trilinear split: 5.563e-02
+  refine x1: smooth dofs    426  L2 4.904e-05  Jacobian min 1.648e-05 min/max 1.291e-03
+  refine x2: smooth dofs   1591  L2 3.801e-06  rate 3.69  Jacobian min 9.218e-06 min/max 7.101e-04
+  refine x3: smooth dofs   3846  L2 7.391e-07  rate 4.04  Jacobian min 7.361e-06 min/max 5.639e-04
+done
