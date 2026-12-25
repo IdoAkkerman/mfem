@@ -166,6 +166,18 @@ if (MFEM_ENABLE_TESTING)
   add_test(NAME nurbs_lagrange_3d_ser
     COMMAND $<TARGET_FILE:nurbs_lagrange> -no-vis
     -m ${PROJECT_SOURCE_DIR}/data/beam-hex-nurbs.mesh -o 2 -r 1 -a 1)
+  add_test(NAME nurbs_dg_ser
+    COMMAND $<TARGET_FILE:nurbs_dg> -no-vis -r 1 -c 2)
+  add_test(NAME nurbs_dg_nonmatching_ser
+    COMMAND $<TARGET_FILE:nurbs_dg> -no-vis
+    -m ${PROJECT_SOURCE_DIR}/data/square-disc-nurbs.mesh
+    -o 2 -r 1 -p0r 2 -p0o 3 -p0g 3 -c 2)
+  add_test(NAME nurbs_dg_mixed_ser
+    COMMAND $<TARGET_FILE:nurbs_dg> -no-vis -mode 1 -di "8 10" -r 1 -c 2)
+  add_test(NAME nurbs_dg_3d_ser
+    COMMAND $<TARGET_FILE:nurbs_dg> -no-vis
+    -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh
+    -o 2 -r 0 -p0r 2 -p0o 3 -p0g 2 -c 2)
   add_test(NAME nurbs_printfunc
     COMMAND $<TARGET_FILE:nurbs_printfunc>)
 

@@ -761,3 +761,126 @@ TEST_CASE("NURBS DG nonmatching interfaces", "[NURBSDG]")
    }
 }
 
+TEST_CASE("NURBS DG mixed H1 and DG interfaces", "[NURBSDG]")
+{
+   SECTION("every interface marked: the L2-per-patch result")
+   {
+      for (std::string file : {data + "square-disc-nurbs.mesh",
+                               nmeshes + "two-cubes-nurbs-rot.mesh"
+                              })
+      {
+         CAPTURE(file);
+         Mesh m1(file, 1, 1), m2(file, 1, 1);
+         m1.UniformRefinement();
+         m2.UniformRefinement();
+         m1.DetachNURBSInterfaces();
+         // the same faces given as a list (the mixed-mode call)
+         const Mesh &topo = m2.GetNURBSCore()->Topology();
+         Array<int> all;
+         for (int f = 0; f < topo.GetNumFaces(); f++)
+         {
+            int e1, e2;
+            topo.GetFaceElements(f, &e1, &e2);
+            if (e2 >= 0) { all.Append(f); }
+         }
+         m2.DetachNURBSInterfaces(all);
+         SIPGResult r1 = SolveSIPG(m1, 2, false);
+         SIPGResult r2 = SolveSIPG(m2, 2, false);
+         REQUIRE(r1.ndofs == r2.ndofs);
+         r1.x -= r2.x;
+         REQUIRE(r1.x.Normlinf() == MFEM_Approx(0.0, 1e-12));
+         // all interior faces (the face terms vanish inside the patches)
+         SIPGResult r3 = SolveSIPG(m1, 2, false, FaceTerms::Interior);
+         r3.x -= r2.x;
+         REQUIRE(r3.x.Normlinf() < 1e-9*r2.x.Normlinf());
+      }
+   }
+
+   SECTION("no interface marked: the ordinary H1 result")
+   {
+      for (std::string file : {data + "square-disc-nurbs.mesh",
+                               nmeshes + "two-squares-nurbs-rot.mesh",
+                               nmeshes + "two-cubes-nurbs-rot.mesh"
+                              })
+      {
+         CAPTURE(file);
+         Mesh m1(file, 1, 1), m2(file, 1, 1);
+         m1.UniformRefinement();
+         m2.UniformRefinement();
+         Array<int> none;
+         m2.DetachNURBSInterfaces(none);
+         SIPGResult h1 = SolveSIPG(m1, 2, false, FaceTerms::None);
+         SIPGResult r2 = SolveSIPG(m2, 2, false, FaceTerms::Interface);
+         REQUIRE(h1.ndofs == r2.ndofs);
+         Vector d(h1.x);
+         d -= r2.x;
+         REQUIRE(d.Normlinf() == MFEM_Approx(0.0, 1e-12));
+         // interior penalty on every interior face of the H1 space: the
+         // jumps vanish, the same solution up to round-off
+         SIPGResult r3 = SolveSIPG(m1, 2, false, FaceTerms::Interior);
+         d = h1.x;
+         d -= r3.x;
+         REQUIRE(d.Normlinf() < 1e-9*h1.x.Normlinf());
+      }
+   }
+
+   SECTION("some interfaces marked")
+   {
+      // square-disc: two of the four interfaces DG, also nonmatching (the
+      // classes of patch 0 refined, degree 3 there)
+      for (int nm = 0; nm < 2; nm++)
+      {
+         CAPTURE(nm);
+         Mesh mesh(data + "square-disc-nurbs.mesh", 1, 1);
+         mesh.UniformRefinement();
+         Array<int> faces;
+         const Mesh &topo = mesh.GetNURBSCore()->Topology();
+         for (int f = 0; f < topo.GetNumFaces(); f++)
+         {
+            int e1, e2;
+            topo.GetFaceElements(f, &e1, &e2);
+            if (e2 >= 0 && (e1 == 0 || e2 == 0)) { faces.Append(f); }
+         }
+         REQUIRE(faces.Size() == 2);
+         mesh.DetachNURBSInterfaces(faces);
+         if (nm) { RefinePatchClasses(mesh, 0, 2); }
+         REQUIRE(mesh.GetNumNURBSInterfaceFaces() > 0);
+         real_t rl2 = 0.0, rh1 = 0.0;
+         Rates(mesh, 2, 3, rl2, rh1, nm ? 3 : -1);
+         CAPTURE(rl2, rh1);
+         REQUIRE(rl2 > 3 - 0.3);
+         REQUIRE(rh1 > 2 - 0.3);
+      }
+      // ball: the six faces of the central patch DG, the rest conforming;
+      // the errors stay close to those of the H1 space
+      Mesh h1(data + "ball-nurbs.mesh", 1, 1), mixed(data + "ball-nurbs.mesh",
+                                                     1, 1);
+      h1.UniformRefinement();
+      mixed.UniformRefinement();
+      const Mesh &topo = mixed.GetNURBSCore()->Topology();
+      int center = -1;
+      for (int p = 0; p < topo.GetNE() && center < 0; p++)
+      {
+         Array<int> faces, ori;
+         topo.GetElementFaces(p, faces, ori);
+         bool interior = true;
+         for (int f : faces)
+         {
+            int e1, e2;
+            topo.GetFaceElements(f, &e1, &e2);
+            interior = interior && (e2 >= 0);
+         }
+         if (interior) { center = p; }
+      }
+      REQUIRE(center >= 0);
+      Array<int> faces, ori;
+      topo.GetElementFaces(center, faces, ori);
+      mixed.DetachNURBSInterfaces(faces);
+      REQUIRE(mixed.GetNumNURBSInterfaceFaces() == 6*4);
+      SIPGResult rh = SolveSIPG(h1, 2, false, FaceTerms::None);
+      SIPGResult rm = SolveSIPG(mixed, 2, false);
+      CAPTURE(rh.l2, rm.l2, rh.h1, rm.h1);
+      REQUIRE(rm.l2 < 1.5*rh.l2);
+      REQUIRE(rm.h1 < 1.5*rh.h1);
+   }
+}

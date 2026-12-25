@@ -95,6 +95,8 @@ void BuildNURBSSubCore(const Mesh &parent, SubMesh::From from,
                        const Array<int> &attributes, NURBSSubCore &out)
 {
    const nurbs::MeshExtension &pmext = *parent.GetNURBSCore();
+   MFEM_VERIFY(!pmext.HasDetachedFaces(), "SubMesh of a NURBS mesh with "
+               "detached interfaces is not supported");
    const Mesh &ptopo = pmext.Topology();
    const bool bdr = (from == SubMesh::From::Boundary);
    const int pdim = pmext.Dimension();

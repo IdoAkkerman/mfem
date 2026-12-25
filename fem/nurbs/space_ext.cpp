@@ -54,6 +54,10 @@ SpaceExtension::SpaceExtension(const MeshExtension &mext_,
    }
    MFEM_VERIFY(type == SpaceType::L2 || mext.Dimension() >= 2,
                "SpaceExtension: H(div) and H(curl) need dimension 2 or 3");
+   // the stitching of H(div) and H(curl) reads the topology directly
+   MFEM_VERIFY(type == SpaceType::L2 || !mext.HasDetachedFaces(),
+               "SpaceExtension: H(div) and H(curl) spaces on a mesh with "
+               "detached interfaces are not supported");
    MFEM_VERIFY(type != SpaceType::L2 || l2_map_type == FiniteElement::VALUE ||
                l2_map_type == FiniteElement::INTEGRAL,
                "SpaceExtension: L2 map type VALUE or INTEGRAL");
