@@ -597,40 +597,56 @@ Mesh *Poly(int q, int spans)
    return b.Build();
 }
 
-// Smooth exact solution of -Delta u + u = f with natural boundary data.
-real_t U(const Vector &x) { return std::sin(2*x(0) + 1)*std::cos(3*x(1)); }
+// Smooth exact solution of -Delta u + u = f with natural boundary data (in
+// 3D with the factor cos(z)).
+real_t Cz(const Vector &x) { return (x.Size() == 3) ? std::cos(x(2)) : 1.0; }
+real_t U(const Vector &x)
+{
+   return std::sin(2*x(0) + 1)*std::cos(3*x(1))*Cz(x);
+}
 void GradU(const Vector &x, Vector &g)
 {
-   g.SetSize(2);
-   g(0) = 2*std::cos(2*x(0) + 1)*std::cos(3*x(1));
-   g(1) = -3*std::sin(2*x(0) + 1)*std::sin(3*x(1));
+   g.SetSize(x.Size());
+   g(0) = 2*std::cos(2*x(0) + 1)*std::cos(3*x(1))*Cz(x);
+   g(1) = -3*std::sin(2*x(0) + 1)*std::sin(3*x(1))*Cz(x);
+   if (x.Size() == 3)
+   {
+      g(2) = -std::sin(2*x(0) + 1)*std::cos(3*x(1))*std::sin(x(2));
+   }
 }
-real_t F(const Vector &x) { return 14*U(x); }
+real_t F(const Vector &x) { return (x.Size() == 3 ? 15 : 14)*U(x); }
 
 // Solve -Delta u + u = f, natural boundary conditions; return the L2 and H1
-// errors. With @a linear, u = 1 + x + 2 y (patch test).
+// errors. With @a linear, u = 1 + x + 2 y (- z/2 in 3D) (patch test).
 void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1,
            int extra_quad = 0)
 {
+   const int dim = mesh.Dimension();
+   const Geometry::Type eg = (dim == 3) ? Geometry::CUBE : Geometry::SQUARE;
+   const Geometry::Type bg = (dim == 3) ? Geometry::SQUARE : Geometry::SEGMENT;
    std::unique_ptr<FiniteElementCollection> fec(
       mesh.NewNaturalFECollection(order));
    FiniteElementSpace fes(&mesh, fec.get());
-   FunctionCoefficient u_lin([](const Vector &x) { return 1 + x(0) + 2*x(1); });
-   VectorFunctionCoefficient g_lin(2, [](const Vector &, Vector &g)
+   FunctionCoefficient u_lin([](const Vector &x)
    {
-      g.SetSize(2);
+      return 1 + x(0) + 2*x(1) - ((x.Size() == 3) ? 0.5*x(2) : 0.0);
+   });
+   VectorFunctionCoefficient g_lin(dim, [](const Vector &x, Vector &g)
+   {
+      g.SetSize(x.Size());
       g(0) = 1.0;
       g(1) = 2.0;
+      if (x.Size() == 3) { g(2) = -0.5; }
    });
    FunctionCoefficient u_s(U), f_s(F);
-   VectorFunctionCoefficient g_s(2, GradU);
+   VectorFunctionCoefficient g_s(dim, GradU);
    Coefficient &u = linear ? (Coefficient&) u_lin : (Coefficient&) u_s;
    Coefficient &f = linear ? (Coefficient&) u_lin : (Coefficient&) f_s;
    VectorCoefficient &g = linear ? (VectorCoefficient&) g_lin :
                           (VectorCoefficient&) g_s;
    const int qo = 2*order + 6 + extra_quad;
-   const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, qo);
-   const IntegrationRule &irb = IntRules.Get(Geometry::SEGMENT, qo);
+   const IntegrationRule &ir = IntRules.Get(eg, qo);
+   const IntegrationRule &irb = IntRules.Get(bg, qo);
    LinearForm b(&fes);
    b.AddDomainIntegrator(new DomainLFIntegrator(f, &ir));
    auto *bn = new BoundaryNormalLFIntegrator(g);
@@ -660,7 +676,7 @@ void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1,
    a.RecoverFEMSolution(X, b, x);
    const IntegrationRule *irs[Geometry::NumGeom];
    for (int i = 0; i < Geometry::NumGeom; i++) { irs[i] = nullptr; }
-   irs[Geometry::SQUARE] = &ir;
+   irs[eg] = &ir;
    l2 = x.ComputeL2Error(u, irs);
    h1 = x.ComputeGradError(&g, irs);
 }
@@ -1073,6 +1089,170 @@ TEST_CASE("New core rational boundary integrators", "[NURBSNew]")
    CHECK(e.ComputeL2Error(one) < 1e-12);
    CHECK((e*b) == MFEM_Approx(2*mom[0], 0.0, 1e-8)); // quadrature of rational terms
    CHECK((e*c) == MFEM_Approx(len, 0.0, 1e-8));
+}
+
+namespace
+{
+
+// The 2D mesh @a m2 extruded into two layers over 0 <= z <= 1.
+Mesh *Extruded(Mesh *m2, int zspans0 = 2, int zspans1 = 1)
+{
+   std::unique_ptr<Mesh> base(m2);
+   Vector levels({0.0, 0.4, 1.0});
+   Array<int> spans({zspans0, zspans1});
+   return nurbs::ExtrudeNGonMesh(*base, levels, spans, 2, 3);
+}
+
+real_t Volume(Mesh &m)
+{
+   real_t v = 0.0;
+   const IntegrationRule &ir = IntRules.Get(Geometry::CUBE, 10);
+   for (int e = 0; e < m.GetNE(); e++)
+   {
+      ElementTransformation *T = m.GetElementTransformation(e);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+         T->SetIntPoint(&ir.IntPoint(i));
+         v += ir.IntPoint(i).weight*T->Weight();
+      }
+   }
+   return v;
+}
+
+} // namespace
+
+TEST_CASE("NGon extruded cells", "[NURBSNew][NGon]")
+{
+   // prisms and extruded polygons with hexahedra: the triangle + 3 quads
+   // mesh (area 2.26), and hexagon + quad + triangle + pentagon (n-gon /
+   // n-gon and n-gon / quad interfaces)
+   for (int base = 0; base <= 1; base++)
+   {
+      for (int q = 2; q <= 3; q++)
+      {
+         CAPTURE(base, q);
+         std::unique_ptr<Mesh> m(Extruded(base ? Poly(q, 2) : Mixed(q, 4)));
+         REQUIRE(m->Dimension() == 3);
+         REQUIRE(m->HasNURBSNGons());
+         CHECK(m->NURBSNGonGeometryError() < 1e-12);
+         const real_t vol = Volume(*m);
+         // (relative tolerance: roundoff of the quadrature sums)
+         if (!base) { CHECK(vol == MFEM_Approx(2.26, 1e-11)); }
+         const nurbs::NGonData &nd = *m->GetNURBSCore()->GetNGonData();
+         for (int g = 0; g < nd.NumNGons(); g++)
+         {
+            CHECK(nd.NGon(g).kind == nurbs::NGonKind::Extruded);
+         }
+         for (int i = 0; i < nd.NumComposite(); i++)
+         {
+            CHECK(nd.Composite(i).conforming);
+         }
+         for (int p = q; p <= q + 1; p++)
+         {
+            CAPTURE(p);
+            std::unique_ptr<FiniteElementCollection> fec(
+               m->NewNaturalFECollection(p));
+            FiniteElementSpace fes(m.get(), fec.get());
+            const SparseMatrix &P = *fes.GetConformingProlongation();
+            const SparseMatrix &R = *fes.GetConformingRestriction();
+            Vector one(P.Width()), y(P.Height());
+            one = 1.0;
+            P.Mult(one, y);
+            real_t e1 = 0.0;
+            for (int i = 0; i < y.Size(); i++)
+            {
+               e1 = std::max(e1, std::abs(y(i) - 1.0));
+            }
+            CHECK(e1 < 1e-12);
+            real_t pmin = infinity();
+            for (int k = 0; k < P.NumNonZeroElems(); k++)
+            {
+               pmin = std::min(pmin, P.GetData()[k]);
+            }
+            CHECK(pmin > -1e-14);
+            std::unique_ptr<SparseMatrix> RP(Mult(R, P));
+            real_t erp = 0.0;
+            for (int i = 0; i < RP->Height(); i++)
+            {
+               for (int k = 0; k < RP->RowSize(i); k++)
+               {
+                  const int j = RP->GetRowColumns(i)[k];
+                  erp = std::max(erp, std::abs(RP->GetRowEntries(i)[k] -
+                                               (i == j ? 1.0 : 0.0)));
+               }
+            }
+            CHECK(erp < 1e-12);
+            // the geometry is in the space
+            const FiniteElementSpace *nfes = m->GetNodes()->FESpace();
+            FiniteElementSpace vfes(m.get(), fec.get(), 3, Ordering::byVDIM);
+            nurbs::TransferOperator T(*nfes->GetNURBSCore(),
+                                      *vfes.GetNURBSCore(), 3,
+                                      Ordering::byVDIM);
+            Vector xg(vfes.GetVSize()), t(vfes.GetTrueVSize()), z(xg.Size());
+            T.Mult(*m->GetNodes(), xg);
+            vfes.GetConformingRestriction()->Mult(xg, t);
+            vfes.GetConformingProlongation()->Mult(t, z);
+            z -= xg;
+            CHECK(z.Normlinf() < 1e-12*xg.Normlinf());
+            // patch test
+            real_t l2, h1;
+            Solve(*m, p, true, l2, h1);
+            CHECK(l2 < 1e-10);
+            CHECK(h1 < 1e-9);
+         }
+         // file round trip
+         std::ostringstream os;
+         os.precision(17);
+         m->Print(os);
+         std::istringstream is(os.str());
+         Mesh m2(is, 1, 1);
+         REQUIRE(m2.HasNURBSNGons());
+         REQUIRE(m2.GetNE() == m->GetNE());
+         GridFunction d(*m->GetNodes());
+         d -= *m2.GetNodes();
+         CHECK(d.Normlinf() < 1e-14);
+         {
+            std::unique_ptr<FiniteElementCollection> fec(
+               m->NewNaturalFECollection(q));
+            FiniteElementSpace f1(m.get(), fec.get()), f2(&m2, fec.get());
+            REQUIRE(f1.GetTrueVSize() == f2.GetTrueVSize());
+            SparseMatrix D(*f1.GetConformingProlongation());
+            D.Add(-1.0, *f2.GetConformingProlongation());
+            CHECK(D.MaxNorm() < 1e-14);
+         }
+         // refinement keeps the geometry
+         m->UniformRefinement();
+         CHECK(m->NURBSNGonGeometryError() < 1e-12);
+         CHECK(Volume(*m) == MFEM_Approx(vol, 1e-11));
+      }
+   }
+}
+
+TEST_CASE("NGon extruded convergence", "[NURBSNew][NGon]")
+{
+   for (int p = 2; p <= 3; p++)
+   {
+      CAPTURE(p);
+      // a prism with 2 layers (rates checked on the last refinement)
+      std::unique_ptr<Mesh> m(Extruded(TriangleMesh(p, 4, 4, 4)));
+      real_t l2o = 0, h1o = 0, rl2 = 0, rh1 = 0;
+      const int levels = 2;
+      for (int l = 0; l <= levels; l++)
+      {
+         if (l) { m->UniformRefinement(); }
+         real_t l2, h1;
+         Solve(*m, p, false, l2, h1);
+         if (l)
+         {
+            rl2 = std::log2(l2o/l2);
+            rh1 = std::log2(h1o/h1);
+         }
+         l2o = l2;
+         h1o = h1;
+      }
+      CHECK(rl2 > p + 1 - 0.3);
+      CHECK(rh1 > p - 0.2);
+   }
 }
 
 #ifdef MFEM_USE_MPI
