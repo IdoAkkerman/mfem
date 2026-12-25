@@ -110,7 +110,7 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh_in, const int *partitioning_,
    , glob_offset_sequence(-1)
    , gtopo(comm)
 {
-   MFEM_VERIFY(!mesh.HasPolytopes(), "ParMesh does not support meshes with "
+   MFEM_VERIFY(!mesh_in.HasPolytopes(), "ParMesh does not support meshes with "
                "POLYGON or POLYHEDRON elements (topology only)");
    MyComm = comm;
    MPI_Comm_size(MyComm, &NRanks);
