@@ -1659,6 +1659,8 @@ RefinedGeometry *GeometryRefiner::Refine(Geometry::Type Geom, int Times,
 
             case Geometry::INVALID:
             case Geometry::NUM_GEOMETRIES:
+            case Geometry::POLYGON:
+            case Geometry::POLYHEDRON:
                MFEM_ABORT("Unknown type of reference element!");
          }
       }
@@ -1780,6 +1782,8 @@ const IntegrationRule *GeometryRefiner::EdgeScan(Geometry::Type Geom,
          } break;
          case Geometry::INVALID:
          case Geometry::NUM_GEOMETRIES:
+         case Geometry::POLYGON:
+         case Geometry::POLYHEDRON:
             MFEM_ABORT("Unknown type of reference element!");
       }
    }
@@ -1894,6 +1898,8 @@ const IntegrationRule *GeometryRefiner::RefineInterior(Geometry::Type Geom,
          MFEM_ABORT("Reference element type is not supported!");
       case Geometry::INVALID:
       case Geometry::NUM_GEOMETRIES:
+      case Geometry::POLYGON:
+      case Geometry::POLYHEDRON:
          MFEM_ABORT("Unknown type of reference element!");
    }
 
@@ -1962,6 +1968,8 @@ int GeometryRefiner::GetRefinementLevelFromPoints(Geometry::Type geom, int Npts)
          MFEM_ABORT("Reference element type is not supported!");
       case Geometry::INVALID:
       case Geometry::NUM_GEOMETRIES:
+      case Geometry::POLYGON:
+      case Geometry::POLYHEDRON:
          MFEM_ABORT("Unknown type of reference element!");
    }
 
@@ -2004,6 +2012,8 @@ int GeometryRefiner::GetRefinementLevelFromElems(Geometry::Type geom, int Nels)
          MFEM_ABORT("Reference element type is not supported!");
       case Geometry::INVALID:
       case Geometry::NUM_GEOMETRIES:
+      case Geometry::POLYGON:
+      case Geometry::POLYHEDRON:
          MFEM_ABORT("Unknown type of reference element!");
    }
 
