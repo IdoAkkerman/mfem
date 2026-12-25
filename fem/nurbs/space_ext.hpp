@@ -98,6 +98,14 @@ public:
    static SpaceSpec GeometryRespectingSpec(const MeshExtension &mext,
                                            const SpaceSpec &geometry, int p);
 
+   /** @brief Like GeometryRespectingSpec(mext, geometry, p) with the degree
+       @a degrees[c] in knot class c. Different degrees are possible on the
+       two sides of a detached interface, whose knot classes are split
+       (nurbs-dg). */
+   static SpaceSpec GeometryRespectingSpec(const MeshExtension &mext,
+                                           const SpaceSpec &geometry,
+                                           const Array<int> &degrees);
+
    /** @brief The maximally smooth spec of degree @a p: end knots p + 1,
        coarse interior knots keep the geometry's multiplicity (capped at
        p + 1), inserted knots 1. This is the old core's space for an order

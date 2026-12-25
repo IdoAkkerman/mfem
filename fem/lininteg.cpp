@@ -874,6 +874,26 @@ void BoundaryFlowIntegrator::AssembleRHSElementVect(
    }
 }
 
+/* Values and reference gradients of the basis of @a el at @a ip, the current
+   point of @a T. For RATIONAL_VALUE (NURBS, new core: u = u_hat / W) the
+   rational values and the quotient-rule gradients; otherwise the plain
+   CalcShape()/CalcDShape(), as before. */
+static void DGFaceShapes(const FiniteElement &el, ElementTransformation &T,
+                         const IntegrationPoint &ip, Vector &shape,
+                         DenseMatrix &dshape)
+{
+   if (el.GetMapType() == FiniteElement::RATIONAL_VALUE)
+   {
+      el.CalcPhysShape(T, shape);
+      el.CalcMappedRefDShape(T, dshape);
+   }
+   else
+   {
+      el.CalcShape(ip, shape);
+      el.CalcDShape(ip, dshape);
+   }
+}
+
 void DGDirichletLFIntegrator::AssembleRHSElementVect(
    const FiniteElement &el, ElementTransformation &Tr, Vector &elvect)
 {
@@ -933,8 +953,7 @@ void DGDirichletLFIntegrator::AssembleRHSElementVect(
          CalcOrtho(Tr.Jacobian(), nor);
       }
 
-      el.CalcShape(eip, shape);
-      el.CalcDShape(eip, dshape);
+      DGFaceShapes(el, *Tr.Elem1, eip, shape, dshape);
 
       // compute uD through the face transformation
       w = ip.weight * uD->Eval(Tr, ip) / Tr.Elem1->Weight();

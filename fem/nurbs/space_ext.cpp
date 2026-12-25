@@ -128,6 +128,21 @@ SpaceSpec SpaceExtension::GeometryRespectingSpec(const MeshExtension &mext,
    return s;
 }
 
+SpaceSpec SpaceExtension::GeometryRespectingSpec(const MeshExtension &mext,
+                                                 const SpaceSpec &geometry,
+                                                 const Array<int> &degrees)
+{
+   MFEM_VERIFY(degrees.Size() == mext.NumClasses(), "GeometryRespectingSpec: "
+               "one degree per knot class is needed");
+   SpaceSpec s;
+   s.cls.resize(mext.NumClasses());
+   for (int c = 0; c < mext.NumClasses(); c++)
+   {
+      s.cls[c] = GeometryRespectingSpec(mext, geometry, degrees[c]).cls[c];
+   }
+   return s;
+}
+
 SpaceSpec SpaceExtension::MaxSmoothSpec(const MeshExtension &mext,
                                         const SpaceSpec &geometry, int p)
 {

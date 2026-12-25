@@ -87,7 +87,7 @@ static Mesh *FaceOrientedTopology(const Mesh &t)
    return m;
 }
 
-MeshExtension::MeshExtension(const Mesh &topology)
+MeshExtension::MeshExtension(const Mesh &topology, const Array<int> *det)
    : topo(FaceOrientedTopology(topology))
 {
    const int dim = Dimension();
@@ -99,17 +99,53 @@ MeshExtension::MeshExtension(const Mesh &topology)
                   g == Geometry::CUBE, "NURBS patches must be segments, "
                   "quadrilaterals or hexahedra");
    }
+   if (det && det->Size() > 0)
+   {
+      // Stopgap (nurbs-dg/IMPLEMENTATION.md): in an H1 problem a detached
+      // interface is DG-coupled only because the two sides cannot be
+      // matched. That is not the desired result; conforming coupling there
+      // needs further research.
+      detached.assign(topo->GetNumFaces(), false);
+      for (int i = 0; i < det->Size(); i++)
+      {
+         const int f = (*det)[i];
+         MFEM_VERIFY(0 <= f && f < topo->GetNumFaces(), "detached face " << f
+                     << " is not a face of the patch topology");
+         int e1, e2;
+         topo->GetFaceElements(f, &e1, &e2);
+         MFEM_VERIFY(e2 >= 0, "detached face " << f << " is not an interior "
+                     "face of the patch topology");
+         detached[f] = true;
+      }
+   }
+   copies.reset(new EntityCopies(*topo, detached));
    DeriveClasses();
    DeriveBdrDirections();
    bp.resize(nclasses);
 }
 
 MeshExtension::MeshExtension(const MeshExtension &other)
-   : topo(new Mesh(*other.topo)), nclasses(other.nclasses),
+   : topo(new Mesh(*other.topo)), detached(other.detached),
+     copies(new EntityCopies(*topo, detached)), nclasses(other.nclasses),
      edge_dir(other.edge_dir), patch_dir(other.patch_dir),
      bdr_dir(other.bdr_dir), bp(other.bp)
 {
    if (other.vertex_numbering) { Finalize(); }
+}
+
+bool MeshExtension::HasDetachedFaces() const
+{
+   for (bool d : detached) { if (d) { return true; } }
+   return false;
+}
+
+void MeshExtension::GetDetachedFaces(Array<int> &faces) const
+{
+   faces.SetSize(0);
+   for (int f = 0; f < (int) detached.size(); f++)
+   {
+      if (detached[f]) { faces.Append(f); }
+   }
 }
 
 MeshExtension::~MeshExtension() { delete topo; }
@@ -147,7 +183,11 @@ void MeshExtension::DeriveClasses()
    // For each patch and direction: the parallel local edges, and for each
    // whether the edge (lower to higher vertex) runs against the patch
    // direction. Edges in one patch direction belong to one class.
-   const int ne = topo->GetNEdges();
+   // the nodes of the class graph are the edge copies (EntityCopies): across
+   // a detached face the classes are linked only where the two sides are
+   // connected otherwise
+   const EntityCopies &cp = *copies;
+   const int ne = cp.NumEdges();
    // adjacency: (edge, other edge, parity) with parity = 1 if the class
    // orientations of the two edges differ
    std::vector<std::vector<std::pair<int, int>>> adj(ne);
@@ -194,8 +234,9 @@ void MeshExtension::DeriveClasses()
             if (dirs[le] != d) { continue; }
             if (first < 0) { first = le; continue; }
             const int par = flip[le] ^ flip[first];
-            adj[edges[first]].push_back({edges[le], par});
-            adj[edges[le]].push_back({edges[first], par});
+            const int ef = cp.PatchEdge(p, first), el = cp.PatchEdge(p, le);
+            adj[ef].push_back({el, par});
+            adj[el].push_back({ef, par});
          }
       }
    }
@@ -245,8 +286,9 @@ void MeshExtension::DeriveClasses()
          {
             if (dirs[le] != d) { continue; }
             ClassDirection &cd = patch_dir[p*dim + d];
-            cd.kclass = edge_dir[edges[le]].kclass;
-            cd.reversed = edge_dir[edges[le]].reversed ^ (flip[le] == 1);
+            const int ec = cp.PatchEdge(p, le);
+            cd.kclass = edge_dir[ec].kclass;
+            cd.reversed = edge_dir[ec].reversed ^ (flip[le] == 1);
             break;
          }
       }
@@ -260,12 +302,15 @@ void MeshExtension::DeriveBdrDirections()
    bdr_dir.assign(nb*(dim - 1), ClassDirection());
    if (dim == 1) { return; }
    Array<int> v, edges, ori;
+   const EntityCopies &cp = *copies;
    for (int b = 0; b < nb; b++)
    {
       topo->GetBdrElementVertices(b, v);
+      int pa, info;
+      topo->GetBdrElementAdjacentElement(b, pa, info);
       if (dim == 2)
       {
-         const int e = topo->GetBdrElementFaceIndex(b);
+         const int e = cp.Edge(topo->GetBdrElementFaceIndex(b), pa);
          ClassDirection &cd = bdr_dir[b];
          cd.kclass = edge_dir[e].kclass;
          cd.reversed = edge_dir[e].reversed ^ (v[0] > v[1]);
@@ -279,8 +324,9 @@ void MeshExtension::DeriveBdrDirections()
             SquareEdgeFrame(le, normal, side, tdir, corners);
             if (side != 0) { continue; } // one edge per direction
             ClassDirection &cd = bdr_dir[b*2 + tdir];
-            cd.kclass = edge_dir[edges[le]].kclass;
-            cd.reversed = edge_dir[edges[le]].reversed ^
+            const int ec = cp.Edge(edges[le], pa);
+            cd.kclass = edge_dir[ec].kclass;
+            cd.reversed = edge_dir[ec].reversed ^
                           (v[corners[0]] > v[corners[1]]);
          }
       }
@@ -546,6 +592,200 @@ bool MeshExtension::HasInsertedBreakpoints() const
 }
 
 // ---------------------------------------------------------------------------
+// EntityCopies
+
+namespace
+{
+
+int Find(Array<int> &parent, int i)
+{
+   while (parent[i] != i)
+   {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+   }
+   return i;
+}
+
+void Union(Array<int> &parent, int i, int j)
+{
+   i = Find(parent, i);
+   j = Find(parent, j);
+   if (i != j) { parent[std::max(i, j)] = std::min(i, j); }
+}
+
+int LocalIndex(const Array<int> &list, int x)
+{
+   const int k = list.Find(x);
+   MFEM_VERIFY(k >= 0, "internal error: entity is not incident to the patch");
+   return k;
+}
+
+/// Number the copies: incidences i (entity of i: ent[i]) with the same root
+/// in @a parent share a copy; the first group of an entity (in incidence
+/// order) keeps the entity number, further groups get n, n+1, ...
+int NumberCopies(Array<int> &parent, const Array<int> &ent, int n,
+                 Array<int> &copy)
+{
+   const int ni = ent.Size();
+   copy.SetSize(ni);
+   Array<int> root_copy(ni);
+   root_copy = -1;
+   Array<int> first_root(n);
+   first_root = -1;
+   int next = n;
+   for (int i = 0; i < ni; i++)
+   {
+      const int r = Find(parent, i), x = ent[i];
+      if (root_copy[r] < 0)
+      {
+         if (first_root[x] < 0) { first_root[x] = r; root_copy[r] = x; }
+         else { root_copy[r] = next++; }
+      }
+      copy[i] = root_copy[r];
+   }
+   return next;
+}
+
+} // namespace
+
+EntityCopies::EntityCopies(const Mesh &t, const std::vector<bool> &detached)
+   : topo(t)
+{
+   const int dim = topo.Dimension();
+   const int np = topo.GetNE();
+   Array<int> v, edges, faces, ori;
+
+   // incidences (patch, local entity) and their entities
+   Array<int> v_ent, e_ent, f_ent;
+   v_off.SetSize(np + 1);
+   e_off.SetSize(np + 1);
+   f_off.SetSize(np + 1);
+   v_off[0] = e_off[0] = f_off[0] = 0;
+   for (int p = 0; p < np; p++)
+   {
+      topo.GetElementVertices(p, v);
+      v_ent.Append(v);
+      v_off[p + 1] = v_ent.Size();
+      if (dim >= 2)
+      {
+         topo.GetElementEdges(p, edges, ori);
+         e_ent.Append(edges);
+      }
+      e_off[p + 1] = e_ent.Size();
+      if (dim == 3)
+      {
+         topo.GetElementFaces(p, faces, ori);
+         f_ent.Append(faces);
+      }
+      f_off[p + 1] = f_ent.Size();
+   }
+
+   Array<int> vpar(v_ent.Size()), epar(e_ent.Size()), fpar(f_ent.Size());
+   for (int i = 0; i < vpar.Size(); i++) { vpar[i] = i; }
+   for (int i = 0; i < epar.Size(); i++) { epar[i] = i; }
+   for (int i = 0; i < fpar.Size(); i++) { fpar[i] = i; }
+
+   auto patch_list = [&](const Array<int> &ent, const Array<int> &off, int p,
+                         Array<int> &list)
+   {
+      list.MakeRef(const_cast<int*>(ent.GetData()) + off[p],
+                   off[p + 1] - off[p]);
+   };
+
+   // Join the two sides of every glued interior face for the face itself and
+   // each of its vertices and edges.
+   const int nf = topo.GetNumFaces();
+   Array<int> fv, fe, la, lb;
+   for (int f = 0; f < nf; f++)
+   {
+      int a, b;
+      topo.GetFaceElements(f, &a, &b);
+      if (b < 0) { continue; }
+      if (detached.size() && detached[f]) { continue; }
+      if (dim == 1) { fv.SetSize(1); fv[0] = f; }
+      else { topo.GetFaceVertices(f, fv); }
+      patch_list(v_ent, v_off, a, la);
+      patch_list(v_ent, v_off, b, lb);
+      for (int x : fv)
+      {
+         Union(vpar, v_off[a] + LocalIndex(la, x), v_off[b] + LocalIndex(lb, x));
+      }
+      if (dim >= 2)
+      {
+         if (dim == 2) { fe.SetSize(1); fe[0] = f; }
+         else { topo.GetFaceEdges(f, fe, ori); }
+         patch_list(e_ent, e_off, a, la);
+         patch_list(e_ent, e_off, b, lb);
+         for (int x : fe)
+         {
+            Union(epar, e_off[a] + LocalIndex(la, x),
+                  e_off[b] + LocalIndex(lb, x));
+         }
+      }
+      if (dim == 3)
+      {
+         patch_list(f_ent, f_off, a, la);
+         patch_list(f_ent, f_off, b, lb);
+         Union(fpar, f_off[a] + LocalIndex(la, f), f_off[b] + LocalIndex(lb, f));
+      }
+   }
+
+   nvc = NumberCopies(vpar, v_ent, topo.GetNV(), vc);
+   nec = NumberCopies(epar, e_ent, (dim >= 2) ? topo.GetNEdges() : 0, ec);
+   nfc = NumberCopies(fpar, f_ent, (dim == 3) ? topo.GetNFaces() : 0, fc);
+
+   // a representative (patch, local index) of every edge and face copy
+   e_rep.SetSize(2*nec);
+   e_rep = -1;
+   f_rep.SetSize(2*nfc);
+   f_rep = -1;
+   for (int p = 0; p < np; p++)
+   {
+      for (int i = e_off[p]; i < e_off[p + 1]; i++)
+      {
+         if (e_rep[2*ec[i]] < 0)
+         {
+            e_rep[2*ec[i]] = p;
+            e_rep[2*ec[i] + 1] = i - e_off[p];
+         }
+      }
+      for (int i = f_off[p]; i < f_off[p + 1]; i++)
+      {
+         if (f_rep[2*fc[i]] < 0)
+         {
+            f_rep[2*fc[i]] = p;
+            f_rep[2*fc[i] + 1] = i - f_off[p];
+         }
+      }
+   }
+}
+
+int EntityCopies::Vertex(int v, int p) const
+{
+   for (int i = v_off[p]; i < v_off[p + 1]; i++)
+   {
+      if (topo.GetElement(p)->GetVertices()[i - v_off[p]] == v) { return vc[i]; }
+   }
+   MFEM_ABORT("internal error: vertex " << v << " is not in patch " << p);
+   return -1;
+}
+
+int EntityCopies::Edge(int e, int p) const
+{
+   Array<int> edges, ori;
+   topo.GetElementEdges(p, edges, ori);
+   return PatchEdge(p, LocalIndex(edges, e));
+}
+
+int EntityCopies::Face(int f, int p) const
+{
+   Array<int> faces, ori;
+   topo.GetElementFaces(p, faces, ori);
+   return PatchFace(p, LocalIndex(faces, f));
+}
+
+// ---------------------------------------------------------------------------
 // EntityNumbering
 
 EntityNumbering::EntityNumbering(const MeshExtension &mext_,
@@ -559,13 +799,14 @@ EntityNumbering::EntityNumbering(const MeshExtension &mext_,
                   "class are needed");
    }
    const Mesh &topo = mext.Topology();
+   const EntityCopies &cp = mext.Copies();
    const int dim = mext.Dimension();
-   const int nv = topo.GetNV();
-   int counter = nv;
+   int counter = cp.NumVertices();
 
    if (dim >= 2)
    {
-      const int ne = topo.GetNEdges();
+      // one block per edge copy; its class is that of the edge copy
+      const int ne = cp.NumEdges();
       e_offset.SetSize(ne + 1);
       for (int e = 0; e < ne; e++)
       {
@@ -576,27 +817,19 @@ EntityNumbering::EntityNumbering(const MeshExtension &mext_,
    }
    if (dim == 3)
    {
-      const int nf = topo.GetNFaces();
+      // one block per face copy (numbered in the face's own axes, see
+      // BuildPatchMaps()); its size from a patch of the copy
+      const int nf = cp.NumFaces();
       f_offset.SetSize(nf + 1);
-      Array<int> fv, ev;
       for (int f = 0; f < nf; f++)
       {
          f_offset[f] = counter;
-         // the face's own axes: vertex 0 to 1 and vertex 0 to 3
-         topo.GetFaceVertices(f, fv);
-         int n1 = -1, n2 = -1;
-         for (int e = 0; e < topo.GetNEdges() && (n1 < 0 || n2 < 0); e++)
-         {
-            topo.GetEdgeVertices(e, ev);
-            auto is = [&](int a, int b)
-            {
-               return (ev[0] == a && ev[1] == b) || (ev[0] == b && ev[1] == a);
-            };
-            if (is(fv[0], fv[1])) { n1 = NumAlong(mext.EdgeDirection(e).kclass); }
-            if (is(fv[0], fv[3])) { n2 = NumAlong(mext.EdgeDirection(e).kclass); }
-         }
-         MFEM_VERIFY(n1 >= 2 && n2 >= 2, "internal error: face edges");
-         counter += (n1 - 2)*(n2 - 2);
+         int p, lf, normal, side, tdir[2], c[4];
+         cp.FaceRep(f, p, lf);
+         HexFaceFrame(lf, normal, side, tdir, c);
+         const int m1 = NumAlong(mext.PatchDirection(p, tdir[0]).kclass) - 2;
+         const int m2 = NumAlong(mext.PatchDirection(p, tdir[1]).kclass) - 2;
+         counter += m1*m2;
       }
       f_offset[nf] = counter;
    }
@@ -664,21 +897,25 @@ void InverseQuadPermutation(int nb1, int nb2, int o, Array<int> &inv)
 void EntityNumbering::BuildPatchMaps()
 {
    const Mesh &topo = mext.Topology();
+   const EntityCopies &cp = mext.Copies();
    const int dim = mext.Dimension();
    const int np = mext.NumPatches();
    patch_map.resize(np);
    Array<int> v, edges, ori, faces, fori, fv, n;
 
+   // v (topology vertex numbers) decides orientations; the numbers written
+   // into the map are those of the copies seen from the patch
    for (int p = 0; p < np; p++)
    {
       PatchSizes(p, n);
       topo.GetElementVertices(p, v);
+      auto VC = [&](int lv) { return cp.PatchVertex(p, lv); };
       Array<int> &map = patch_map[p];
       if (dim == 1)
       {
          map.SetSize(n[0]);
-         map[0] = v[0];
-         map[n[0] - 1] = v[1];
+         map[0] = VC(0);
+         map[n[0] - 1] = VC(1);
          for (int i = 1; i < n[0] - 1; i++) { map[i] = p_offset[p] + i - 1; }
          continue;
       }
@@ -687,10 +924,10 @@ void EntityNumbering::BuildPatchMaps()
       {
          map.SetSize(n[0]*n[1]);
          // corners
-         map[0] = v[0];
-         map[n[0] - 1] = v[1];
-         map[n[0]*n[1] - 1] = v[2];
-         map[n[0]*(n[1] - 1)] = v[3];
+         map[0] = VC(0);
+         map[n[0] - 1] = VC(1);
+         map[n[0]*n[1] - 1] = VC(2);
+         map[n[0]*(n[1] - 1)] = VC(3);
          // edges
          for (int le = 0; le < 4; le++)
          {
@@ -702,8 +939,8 @@ void EntityNumbering::BuildPatchMaps()
                int ij[2];
                ij[tdir] = k + 1;
                ij[normal] = side*(n[normal] - 1);
-               map[ij[0] + n[0]*ij[1]] =
-                  e_offset[edges[le]] + EdgePos(k, nt, v[c[0]], v[c[1]]);
+               map[ij[0] + n[0]*ij[1]] = e_offset[cp.PatchEdge(p, le)] +
+                                         EdgePos(k, nt, v[c[0]], v[c[1]]);
             }
          }
          // interior
@@ -726,7 +963,8 @@ void EntityNumbering::BuildPatchMaps()
       static const int cz[8] = {0, 0, 0, 0, 1, 1, 1, 1};
       for (int lv = 0; lv < 8; lv++)
       {
-         map[Idx(cx[lv]*(n[0] - 1), cy[lv]*(n[1] - 1), cz[lv]*(n[2] - 1))] = v[lv];
+         map[Idx(cx[lv]*(n[0] - 1), cy[lv]*(n[1] - 1), cz[lv]*(n[2] - 1))] =
+            VC(lv);
       }
       // edges
       for (int le = 0; le < 12; le++)
@@ -741,7 +979,7 @@ void EntityNumbering::BuildPatchMaps()
             ijk[odir[0]] = side[0]*(n[odir[0]] - 1);
             ijk[odir[1]] = side[1]*(n[odir[1]] - 1);
             map[Idx(ijk[0], ijk[1], ijk[2])] =
-               e_offset[edges[le]] + EdgePos(k, nt, v[c[0]], v[c[1]]);
+               e_offset[cp.PatchEdge(p, le)] + EdgePos(k, nt, v[c[0]], v[c[1]]);
          }
       }
       // faces
@@ -750,8 +988,8 @@ void EntityNumbering::BuildPatchMaps()
       {
          int normal, side, tdir[2], c[4];
          HexFaceFrame(lf, normal, side, tdir, c);
-         const int f = faces[lf];
-         topo.GetFaceVertices(f, fv);
+         const int f = cp.PatchFace(p, lf);
+         topo.GetFaceVertices(faces[lf], fv);
          int test[4];
          for (int k = 0; k < 4; k++) { test[k] = v[c[k]]; }
          const int o = QuadOrientation(fv.GetData(), test);
@@ -796,23 +1034,28 @@ void EntityNumbering::BuildBdrMaps()
    const int nb = mext.NumBdrPatches();
    bdr_map.resize(nb);
    Array<int> v, edges, ori, fv, n;
+   const EntityCopies &cp = mext.Copies();
    for (int b = 0; b < nb; b++)
    {
       topo.GetBdrElementVertices(b, v);
       BdrPatchSizes(b, n);
+      // a boundary patch takes the copies of its patch
+      int pa, info;
+      topo.GetBdrElementAdjacentElement(b, pa, info);
+      auto VC = [&](int k) { return cp.Vertex(v[k], pa); };
       Array<int> &map = bdr_map[b];
       if (dim == 1)
       {
          map.SetSize(1);
-         map[0] = v[0];
+         map[0] = VC(0);
          continue;
       }
       if (dim == 2)
       {
-         const int e = topo.GetBdrElementFaceIndex(b);
+         const int e = cp.Edge(topo.GetBdrElementFaceIndex(b), pa);
          map.SetSize(n[0]);
-         map[0] = v[0];
-         map[n[0] - 1] = v[1];
+         map[0] = VC(0);
+         map[n[0] - 1] = VC(1);
          for (int k = 0; k < n[0] - 2; k++)
          {
             map[k + 1] = e_offset[e] + EdgePos(k, n[0], v[0], v[1]);
@@ -821,10 +1064,10 @@ void EntityNumbering::BuildBdrMaps()
       }
       // 3D: a quad
       map.SetSize(n[0]*n[1]);
-      map[0] = v[0];
-      map[n[0] - 1] = v[1];
-      map[n[0]*n[1] - 1] = v[2];
-      map[n[0]*(n[1] - 1)] = v[3];
+      map[0] = VC(0);
+      map[n[0] - 1] = VC(1);
+      map[n[0]*n[1] - 1] = VC(2);
+      map[n[0]*(n[1] - 1)] = VC(3);
       topo.GetBdrElementEdges(b, edges, ori);
       for (int le = 0; le < 4; le++)
       {
@@ -836,12 +1079,13 @@ void EntityNumbering::BuildBdrMaps()
             int ij[2];
             ij[tdir] = k + 1;
             ij[normal] = side*(n[normal] - 1);
-            map[ij[0] + n[0]*ij[1]] =
-               e_offset[edges[le]] + EdgePos(k, nt, v[c[0]], v[c[1]]);
+            map[ij[0] + n[0]*ij[1]] = e_offset[cp.Edge(edges[le], pa)] +
+                                      EdgePos(k, nt, v[c[0]], v[c[1]]);
          }
       }
-      const int f = topo.GetBdrElementFaceIndex(b);
-      topo.GetFaceVertices(f, fv);
+      const int tf = topo.GetBdrElementFaceIndex(b);
+      const int f = cp.Face(tf, pa);
+      topo.GetFaceVertices(tf, fv);
       const int o = QuadOrientation(fv.GetData(), v.GetData());
       const int m1 = n[0] - 2, m2 = n[1] - 2;
       const bool swap = QuadOrientationSwapsAxes(o);

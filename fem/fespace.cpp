@@ -4243,9 +4243,10 @@ const FiniteElement *FiniteElementSpace::GetFaceElement(int i) const
    else if (nurbs_sext)
    {
       if (!face_dof) { BuildNURBSFaceToDofTable(); }
-      MFEM_VERIFY(face_to_be[i] >= 0, "NURBS mesh (new core): only boundary "
-                  "faces are supported in this version");
-      fe = GetBE(face_to_be[i]);
+      // Faces without a boundary element (interior faces, detached interface
+      // faces) have no face element: Mesh::GetFaceTransformation() then uses
+      // the trace of the first element.
+      fe = (face_to_be[i] >= 0) ? GetBE(face_to_be[i]) : nullptr;
    }
 
    return fe;

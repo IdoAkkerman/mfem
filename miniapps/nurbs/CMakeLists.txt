@@ -46,6 +46,11 @@ add_mfem_miniapp(nurbs_lagrange
   LIBRARIES mfem)
   add_dependencies(nurbs_lagrange copy_miniapps_nurbs_data)
 
+add_mfem_miniapp(nurbs_dg
+  MAIN nurbs_dg.cpp
+  LIBRARIES mfem)
+  add_dependencies(nurbs_dg copy_miniapps_nurbs_data)
+
 add_mfem_miniapp(nurbs_curveint
   MAIN nurbs_curveint.cpp
   LIBRARIES mfem)

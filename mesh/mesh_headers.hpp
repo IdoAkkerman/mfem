@@ -33,6 +33,7 @@
 #include "nurbs/patch.hpp"
 #include "nurbs/spec.hpp"
 #include "nurbs/legacy.hpp"
+#include "nurbs/interface.hpp"
 #include "submesh/ncsubmesh.hpp"
 #include "submesh/submesh.hpp"
 #include "submesh/submesh_utils.hpp"

@@ -115,6 +115,10 @@ protected:
    /// Set of interior face Integrators to be applied.
    Array<BilinearFormIntegrator*> interior_face_integs;
 
+   /** Set of integrators applied only on the cells of the detached NURBS
+       interfaces (Mesh::GetNURBSInterfaceFaceTransformations()). */
+   Array<BilinearFormIntegrator*> interface_face_integs;
+
    /// Set of boundary face Integrators to be applied.
    Array<BilinearFormIntegrator*> boundary_face_integs;
    Array<Array<int>*> boundary_face_integs_marker; ///< Entries are not owned.
@@ -422,8 +426,25 @@ public:
    void AddBoundaryIntegrator(BilinearFormIntegrator *bfi,
                               Array<int> &bdr_marker);
 
-   /// Adds new interior Face Integrator. Assumes ownership of @a bfi.
+   /** @brief Adds new interior Face Integrator. Assumes ownership of
+       @a bfi.
+
+       On a NURBS mesh with detached interfaces (Mesh::DetachNURBSInterfaces)
+       the integrator also runs on the interface cells, which are interior
+       faces of the domain that the mesh's face tables do not contain. */
    void AddInteriorFaceIntegrator(BilinearFormIntegrator *bfi);
+
+   /** @brief Adds an integrator that runs only on the cells of the detached
+       NURBS interfaces (Mesh::GetNURBSInterfaceFaceTransformations()), with
+       the same arguments as an interior face integrator. Assumes ownership
+       of @a bfi. On other meshes there are no such cells.
+
+       This is the mixed H1 mode of nurbs-dg: an H1 problem plus interior
+       penalty terms on the detached interfaces only. */
+   void AddInterfaceFaceIntegrator(BilinearFormIntegrator *bfi);
+
+   /// Access all integrators added with AddInterfaceFaceIntegrator().
+   Array<BilinearFormIntegrator*> *GetIFBFI() { return &interface_face_integs; }
 
    /// Adds new boundary Face Integrator. Assumes ownership of @a bfi.
    void AddBdrFaceIntegrator(BilinearFormIntegrator *bfi);

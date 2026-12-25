@@ -23,7 +23,9 @@ void BilinearForm::AllocMat()
 {
    if (static_cond) { return; }
 
-   if (precompute_sparsity == 0 || fes->GetVDim() > 1)
+   // the precomputed pattern does not know the NURBS interface cells
+   if (precompute_sparsity == 0 || fes->GetVDim() > 1 ||
+       fes->GetMesh()->GetNumNURBSInterfaceFaces() > 0)
    {
       mat = new SparseMatrix(height);
       return;
@@ -99,6 +101,7 @@ BilinearForm::BilinearForm (FiniteElementSpace * f, BilinearForm * bf, int ps)
    boundary_integs_marker = bf->boundary_integs_marker;
 
    interior_face_integs = bf->interior_face_integs;
+   interface_face_integs = bf->interface_face_integs;
 
    boundary_face_integs = bf->boundary_face_integs;
    boundary_face_integs_marker = bf->boundary_face_integs_marker;
@@ -257,6 +260,11 @@ void BilinearForm::AddBoundaryIntegrator (BilinearFormIntegrator * bfi,
 void BilinearForm::AddInteriorFaceIntegrator(BilinearFormIntegrator * bfi)
 {
    interior_face_integs.Append (bfi);
+}
+
+void BilinearForm::AddInterfaceFaceIntegrator(BilinearFormIntegrator *bfi)
+{
+   interface_face_integs.Append(bfi);
 }
 
 void BilinearForm::AddBdrFaceIntegrator(BilinearFormIntegrator *bfi)
@@ -691,6 +699,37 @@ void BilinearForm::Assemble(int skip_zeros)
                                   *tr, elemmat);
                mat -> AddSubMatrix (vdofs, vdofs, elemmat, skip_zeros);
             }
+         }
+      }
+   }
+
+   // Detached NURBS interfaces (nurbs-dg): their cells are interior faces of
+   // the domain that are not in the mesh's face tables. They get the
+   // interior face integrators and the interface face integrators.
+   const int ncells = mesh->GetNumNURBSInterfaceFaces();
+   if (ncells > 0 && (interior_face_integs.Size() ||
+                      interface_face_integs.Size()))
+   {
+      Array<int> vdofs2;
+      for (int i = 0; i < ncells; i++)
+      {
+         FaceElementTransformations *tr =
+            mesh->GetNURBSInterfaceFaceTransformations(i);
+         fes->GetElementVDofs(tr->Elem1No, vdofs);
+         fes->GetElementVDofs(tr->Elem2No, vdofs2);
+         vdofs.Append(vdofs2);
+         const FiniteElement &fe1 = *fes->GetFE(tr->Elem1No);
+         const FiniteElement &fe2 = *fes->GetFE(tr->Elem2No);
+         for (int k = 0; k < interior_face_integs.Size(); k++)
+         {
+            interior_face_integs[k]->AssembleFaceMatrix(fe1, fe2, *tr, elemmat);
+            mat->AddSubMatrix(vdofs, vdofs, elemmat, skip_zeros);
+         }
+         for (int k = 0; k < interface_face_integs.Size(); k++)
+         {
+            interface_face_integs[k]->AssembleFaceMatrix(fe1, fe2, *tr,
+                                                         elemmat);
+            mat->AddSubMatrix(vdofs, vdofs, elemmat, skip_zeros);
          }
       }
    }
@@ -1355,6 +1394,8 @@ BilinearForm::~BilinearForm()
       for (k=0; k < boundary_integs.Size(); k++) { delete boundary_integs[k]; }
       for (k=0; k < interior_face_integs.Size(); k++)
       { delete interior_face_integs[k]; }
+      for (k=0; k < interface_face_integs.Size(); k++)
+      { delete interface_face_integs[k]; }
       for (k=0; k < boundary_face_integs.Size(); k++)
       { delete boundary_face_integs[k]; }
    }

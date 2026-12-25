@@ -34,6 +34,8 @@ const nurbs::SpaceSpec &Mesh::GetNURBSGeometrySpec() const
 
 void Mesh::DestroyNURBSCore()
 {
+   delete nurbs_icells;
+   nurbs_icells = nullptr;
    // the weights' space refers to the mesh extension: delete it first
    delete nurbs_weights;
    nurbs_weights = nullptr;
@@ -107,6 +109,9 @@ void Mesh::BuildNURBSCoreTopology()
    Mesh tmp;
    MakeNURBSCoreTopology(*nurbs_core, spaceDim, tmp);
 
+   // the interface cells refer to the elements
+   delete nurbs_icells;
+   nurbs_icells = nullptr;
    // Take the new topology; keep the names of the attribute sets.
    Swap(tmp, false);
    mfem::Swap(attribute_sets.attr_sets, tmp.attribute_sets.attr_sets);
@@ -379,10 +384,305 @@ void Mesh::NURBSCoreUniformRefinement(int rf)
    SetNURBSCoreVertices();
 }
 
+void Mesh::InsertNURBSBreakpoints(int kclass, const Vector &values)
+{
+   MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core NURBS space");
+#ifdef MFEM_USE_MPI
+   MFEM_VERIFY(!dynamic_cast<const ParMesh*>(this), "InsertNURBSBreakpoints: "
+               "serial meshes only");
+#endif
+   auto *fine = new nurbs::MeshExtension(*nurbs_core);
+   fine->InsertBreakpoints(kclass, values);
+   fine->Finalize();
+   const nurbs::SpaceSpec fine_geom =
+      Nodes->FESpace()->GetNURBSCore()->RefinedSpec(*fine);
+
+   delete nurbs_core_prev;
+   nurbs_core_prev = nurbs_core;
+   nurbs_core = fine;
+   *nurbs_geom = fine_geom;
+   BuildNURBSCoreTopology();
+   last_operation = Mesh::NONE;
+   sequence++;
+
+   Nodes->FESpace()->Update();
+   Nodes->Update();
+   nurbs_weights->FESpace()->Update();
+   nurbs_weights->Update();
+   NodesUpdated();
+   SetNURBSCoreVertices();
+}
+
+void Mesh::DetachNURBSInterfaces()
+{
+   MFEM_VERIFY(HasNURBSCore(), "not a NURBS mesh on the new core");
+   const Mesh &topo = nurbs_core->Topology();
+   Array<int> faces;
+   for (int f = 0; f < topo.GetNumFaces(); f++)
+   {
+      int e1, e2;
+      topo.GetFaceElements(f, &e1, &e2);
+      if (e2 >= 0) { faces.Append(f); }
+   }
+   DetachNURBSInterfaces(faces);
+}
+
+void Mesh::DetachNURBSInterfaces(const Array<int> &faces)
+{
+   // Stopgap (nurbs-dg/IMPLEMENTATION.md): in an H1 problem, a detached
+   // interface is DG-coupled because its two sides cannot be matched. That
+   // is not the desired result; conforming coupling there needs further
+   // research.
+   MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core NURBS space");
+#ifdef MFEM_USE_MPI
+   MFEM_VERIFY(!dynamic_cast<const ParMesh*>(this), "DetachNURBSInterfaces: "
+               "serial meshes only; detach before building the ParMesh");
+#endif
+   const nurbs::MeshExtension &old = *nurbs_core;
+   Array<int> det;
+   old.GetDetachedFaces(det);
+   det.Append(faces);
+   det.Sort();
+   det.Unique();
+   auto *mext = new nurbs::MeshExtension(old.Topology(), &det);
+
+   // Every new class lies in one old class: breakpoints and the geometry's
+   // degree and multiplicities from there, reversed if the directions differ.
+   const int dim = mext->Dimension();
+   nurbs::SpaceSpec geom;
+   geom.cls.resize(mext->NumClasses());
+   Array<bool> done(mext->NumClasses());
+   done = false;
+   for (int p = 0; p < mext->NumPatches(); p++)
+   {
+      for (int d = 0; d < dim; d++)
+      {
+         const nurbs::ClassDirection cn = mext->PatchDirection(p, d);
+         const nurbs::ClassDirection co = old.PatchDirection(p, d);
+         if (done[cn.kclass]) { continue; }
+         done[cn.kclass] = true;
+         const bool rev = (cn.reversed != co.reversed);
+         const nurbs::Breakpoints &bo = old.GetBreakpoints(co.kclass);
+         const nurbs::ClassSpace &so = nurbs_geom->cls[co.kclass];
+         nurbs::Breakpoints bn;
+         nurbs::ClassSpace sn;
+         const int n = bo.NumValues();
+         bn.values.SetSize(n);
+         bn.inserted.SetSize(n);
+         sn.degree = so.degree;
+         sn.mult.SetSize(n);
+         const real_t a = bo.values(0) + bo.values(n - 1);
+         for (int i = 0; i < n; i++)
+         {
+            const int j = rev ? n - 1 - i : i;
+            bn.values(i) = rev ? a - bo.values(j) : bo.values(j);
+            bn.inserted[i] = bo.inserted[j];
+            sn.mult[i] = so.mult[j];
+         }
+         mext->SetBreakpoints(cn.kclass, bn);
+         geom.cls[cn.kclass] = sn;
+      }
+   }
+   mext->Finalize();
+   ReplaceNURBSCoreKeepGeometry(mext, geom);
+}
+
+void Mesh::ReplaceNURBSCoreKeepGeometry(nurbs::MeshExtension *mext,
+                                        const nurbs::SpaceSpec &geom)
+{
+   // keep the old data until it is copied
+   nurbs::MeshExtension *old_core = nurbs_core;
+   GridFunction *old_nodes = Nodes, *old_weights = nurbs_weights;
+   const int old_own_nodes = own_nodes;
+
+   nurbs_core = mext;
+   *nurbs_geom = geom;
+   delete nurbs_core_prev;
+   nurbs_core_prev = nullptr;
+   BuildNURBSCoreTopology();
+   last_operation = Mesh::NONE;
+   sequence++;
+
+   const int q = nurbs_geom->MaxDegree();
+   const int sdim = spaceDim;
+   auto *wfec = new NURBSFECollection(q);
+   auto *wsext = new nurbs::SpaceExtension(*nurbs_core, *nurbs_geom, false);
+   nurbs_weights = new GridFunction(new FiniteElementSpace(this, wsext, wfec));
+   nurbs_weights->MakeOwner(wfec);
+   auto *nfec = new NURBSFECollection(q);
+   auto *nsext = new nurbs::SpaceExtension(*nurbs_core, *nurbs_geom, true);
+   Nodes = new GridFunction(new FiniteElementSpace(this, nsext, nfec, sdim,
+                                                   Ordering::byVDIM));
+   Nodes->MakeOwner(nfec);
+   own_nodes = 1;
+
+   // both numberings list the same tensor coefficients per patch
+   const FiniteElementSpace &ofes = *old_nodes->FESpace();
+   const FiniteElementSpace &nfes = *Nodes->FESpace();
+   const nurbs::SpaceExtension &osext = *ofes.GetNURBSCore();
+   old_nodes->HostRead();
+   old_weights->HostRead();
+   for (int p = 0; p < nurbs_core->NumPatches(); p++)
+   {
+      const Array<int> &omap = osext.PatchDofMap(p);
+      const Array<int> &nmap = nsext->PatchDofMap(p);
+      MFEM_VERIFY(omap.Size() == nmap.Size(), "internal error: patch size");
+      for (int t = 0; t < nmap.Size(); t++)
+      {
+         for (int c = 0; c < sdim; c++)
+         {
+            (*Nodes)(nfes.DofToVDof(nmap[t], c)) =
+               (*old_nodes)(ofes.DofToVDof(omap[t], c));
+         }
+         (*nurbs_weights)(nmap[t]) = (*old_weights)(omap[t]);
+      }
+   }
+   if (old_own_nodes) { delete old_nodes; }
+   delete old_weights;
+   delete old_core;
+
+   SetNURBSCoreVertices();
+   NodesUpdated();
+}
+
+void Mesh::GetNURBSCoreTraceTransformation(int e,
+                                           IsoparametricTransformation &loc,
+                                           Geometry::Type fgeom,
+                                           IsoparametricTransformation &FTr) const
+{
+   IsoparametricTransformation T;
+   GetElementTransformation(e, &T);
+   const int q = Nodes->FESpace()->GetFE(e)->GetOrder();
+   const FiniteElement &tfe = nurbs::TraceElement(fgeom, q);
+   const IntegrationRule &nodes = tfe.GetNodes();
+   const int n = nodes.GetNPoints();
+   DenseMatrix &pm = FTr.GetPointMat();
+   pm.SetSize(spaceDim, n);
+   Vector w(n), x(spaceDim), xr(Dim);
+   IntegrationPoint eip;
+   for (int j = 0; j < n; j++)
+   {
+      loc.Transform(nodes.IntPoint(j), xr);
+      eip.Set(xr.GetData(), Dim);
+      T.SetIntPoint(&eip);
+      T.Transform(eip, x);
+      w(j) = T.RationalWeight();
+      pm.SetCol(j, x);
+   }
+   FTr.SetFE(&tfe);
+   if (fgeom == Geometry::POINT) { FTr.ClearWeights(); }
+   else { FTr.SetWeights(w); }
+}
+
+const nurbs::InterfaceCells *Mesh::GetNURBSInterfaceCells() const
+{
+   if (!nurbs_core || !nurbs_core->HasDetachedFaces()) { return nullptr; }
+   if (!nurbs_icells)
+   {
+      nurbs_icells = new nurbs::InterfaceCells(*nurbs_core);
+      if (Nodes && NURBSCoreNodes())
+      {
+         // the two sides must describe the same interface
+         Vector bmin, bmax;
+         const_cast<Mesh*>(this)->GetBoundingBox(bmin, bmax, 1);
+         bmax -= bmin;
+         const real_t gap = NURBSInterfaceGap();
+         if (gap > 1e-10*bmax.Normlinf())
+         {
+            MFEM_WARNING("the two sides of the detached NURBS interfaces do "
+                         "not coincide: the largest gap is " << gap);
+         }
+      }
+   }
+   return nurbs_icells;
+}
+
+int Mesh::GetNumNURBSInterfaceFaces() const
+{
+   const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
+   return ic ? ic->Size() : 0;
+}
+
+FaceElementTransformations *Mesh::GetNURBSInterfaceFaceTransformations(int i)
+{
+   GetNURBSInterfaceFaceTransformations(i, FaceElemTr, Transformation,
+                                        Transformation2);
+   return &FaceElemTr;
+}
+
+void Mesh::GetNURBSInterfaceFaceTransformations(
+   int i, FaceElementTransformations &FElTr,
+   IsoparametricTransformation &ElTr1,
+   IsoparametricTransformation &ElTr2) const
+{
+   const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
+   MFEM_VERIFY(ic && 0 <= i && i < ic->Size(), "invalid interface cell " << i);
+   MFEM_VERIFY(nurbs_el_map.Size() == 0, "interface cells of a ParMesh: not "
+               "implemented");
+   const nurbs::InterfaceCell &c = ic->Cell(i);
+   const Geometry::Type fg = ic->FaceGeometry();
+   const Element::Type ft = Element::TypeFromGeometry(fg);
+
+   FElTr.SetConfigurationMask(0);
+   FElTr.Elem1No = c.elem[0];
+   FElTr.Elem2No = c.elem[1];
+   GetElementTransformation(c.elem[0], &ElTr1);
+   GetElementTransformation(c.elem[1], &ElTr2);
+   FElTr.Elem1 = &ElTr1;
+   FElTr.Elem2 = &ElTr2;
+   IsoparametricTransformation *L[2] = {&FElTr.Loc1.Transf,
+                                        &FElTr.Loc2.Transf
+                                       };
+   for (int s = 0; s < 2; s++)
+   {
+      L[s]->Reset();
+      L[s]->SetFE(GetTransformationFEforElementType(ft));
+      ic->GetCorners(i, s, L[s]->GetPointMat());
+   }
+   GetNURBSCoreTraceTransformation(c.elem[0], *L[0], fg, FElTr);
+   FElTr.Attribute = 1;
+   FElTr.ElementNo = -1;
+   FElTr.ElementType = ElementTransformation::FACE;
+   FElTr.mesh = this;
+   FElTr.Reset();
+   FElTr.SetConfigurationMask(31);
+}
+
+real_t Mesh::NURBSInterfaceGap(int order) const
+{
+   const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
+   if (!ic) { return 0.0; }
+   FaceElementTransformations FT;
+   IsoparametricTransformation T1, T2;
+   const FiniteElement &tfe = nurbs::TraceElement(ic->FaceGeometry(),
+                                                  order + 1);
+   const IntegrationRule &ir = tfe.GetNodes();
+   Vector x1(spaceDim), x2(spaceDim);
+   real_t gap = 0.0;
+   for (int i = 0; i < ic->Size(); i++)
+   {
+      GetNURBSInterfaceFaceTransformations(i, FT, T1, T2);
+      for (int j = 0; j < ir.GetNPoints(); j++)
+      {
+         IntegrationPoint e1, e2;
+         FT.Loc1.Transform(ir.IntPoint(j), e1);
+         FT.Loc2.Transform(ir.IntPoint(j), e2);
+         T1.Transform(e1, x1);
+         T2.Transform(e2, x2);
+         x1 -= x2;
+         gap = std::max(gap, x1.Normlinf());
+      }
+   }
+   return gap;
+}
+
 void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
 {
    MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core NURBS space");
    const nurbs::MeshExtension &mext = *nurbs_core;
+   MFEM_VERIFY(!mext.HasDetachedFaces(), "writing a NURBS mesh with detached "
+               "interfaces is not supported (the file format has one knot "
+               "vector per topology edge)");
    const nurbs::SpaceExtension &sext = *Nodes->FESpace()->GetNURBSCore();
    const Mesh &topo = mext.Topology();
    const int dim = mext.Dimension();

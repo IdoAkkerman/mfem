@@ -31,6 +31,7 @@ set(SRCS
   nurbs/mesh_ext.cpp
   nurbs/patch.cpp
   nurbs/legacy.cpp
+  nurbs/interface.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp
@@ -69,6 +70,7 @@ set(HDRS
   nurbs/patch.hpp
   nurbs/spec.hpp
   nurbs/legacy.hpp
+  nurbs/interface.hpp
   point.hpp
   pyramid.hpp
   quadrilateral.hpp

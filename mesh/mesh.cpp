@@ -607,6 +607,18 @@ void Mesh::GetFaceTransformation(int FaceNo,
             ApplyNURBSCoreWeights(dofs, FTr);
          }
       }
+      else if (NURBSCoreNodes())
+      {
+         // New NURBS core, a face without a face element (interior faces;
+         // detached interface faces): the exact trace of Elem1
+         const FaceInfo &face_info = faces_info[FaceNo];
+         IsoparametricTransformation loc;
+         GetLocalFaceTransformation(GetFaceElementType(FaceNo),
+                                    GetElementType(face_info.Elem1No), loc,
+                                    face_info.Elem1Inf);
+         GetNURBSCoreTraceTransformation(face_info.Elem1No, loc,
+                                         GetFaceGeometry(FaceNo), *FTr);
+      }
       else // L2 Nodes (e.g., periodic mesh), go through the volume of Elem1
       {
          const FaceInfo &face_info = faces_info[FaceNo];
@@ -1929,6 +1941,7 @@ void Mesh::Init()
    nurbs_core = nurbs_core_prev = nullptr;
    nurbs_geom = nullptr;
    nurbs_weights = nullptr;
+   nurbs_icells = nullptr;
    last_operation = Mesh::NONE;
 }
 
@@ -11760,6 +11773,7 @@ void Mesh::Swap(Mesh& other, bool non_geometry)
       mfem::Swap(nurbs_core_prev, other.nurbs_core_prev);
       mfem::Swap(nurbs_geom, other.nurbs_geom);
       mfem::Swap(nurbs_weights, other.nurbs_weights);
+      mfem::Swap(nurbs_icells, other.nurbs_icells);
       mfem::Swap(nurbs_el_map, other.nurbs_el_map);
       mfem::Swap(nurbs_bel_map, other.nurbs_bel_map);
       mfem::Swap(nurbs_elem_rank, other.nurbs_elem_rank);

@@ -3925,6 +3925,26 @@ const IntegrationRule &DGTraceIntegrator::GetRule(
    return GetRule(geom, order, *T.Elem1);
 }
 
+/* Values and reference gradients of the basis of @a el at @a ip, the current
+   point of @a T. For RATIONAL_VALUE (NURBS, new core: u = u_hat / W) the
+   rational values and the quotient-rule gradients; otherwise the plain
+   CalcShape()/CalcDShape(), as before. */
+static void DGFaceShapes(const FiniteElement &el, ElementTransformation &T,
+                         const IntegrationPoint &ip, Vector &shape,
+                         DenseMatrix &dshape)
+{
+   if (el.GetMapType() == FiniteElement::RATIONAL_VALUE)
+   {
+      el.CalcPhysShape(T, shape);
+      el.CalcMappedRefDShape(T, dshape);
+   }
+   else
+   {
+      el.CalcShape(ip, shape);
+      el.CalcDShape(ip, dshape);
+   }
+}
+
 void DGDiffusionIntegrator::AssembleFaceMatrix(
    const FiniteElement &el1, const FiniteElement &el2,
    FaceElementTransformations &Trans, DenseMatrix &elmat)
@@ -4000,8 +4020,7 @@ void DGDiffusionIntegrator::AssembleFaceMatrix(
          CalcOrtho(Trans.Jacobian(), nor);
       }
 
-      el1.CalcShape(eip1, shape1);
-      el1.CalcDShape(eip1, dshape1);
+      DGFaceShapes(el1, *Trans.Elem1, eip1, shape1, dshape1);
       w = ip.weight/Trans.Elem1->Weight();
       if (ndof2)
       {
@@ -4047,8 +4066,7 @@ void DGDiffusionIntegrator::AssembleFaceMatrix(
 
       if (ndof2)
       {
-         el2.CalcShape(eip2, shape2);
-         el2.CalcDShape(eip2, dshape2);
+         DGFaceShapes(el2, *Trans.Elem2, eip2, shape2, dshape2);
          w = ip.weight/2/Trans.Elem2->Weight();
          if (!MQ)
          {

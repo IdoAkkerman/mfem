@@ -46,12 +46,66 @@ struct ClassDirection
    bool reversed = false; ///< the direction runs against the class direction
 };
 
+/** @brief Copies of the entities (vertices, edges, faces) of the patch
+    topology across detached faces (nurbs-dg/IMPLEMENTATION.md, 2.1).
+
+    For each entity X, the patches incident to X form groups: two patches are
+    in one group if they share a non-detached interior face (codimension 1)
+    that contains X, transitively. Each group has its own copy of X. The group
+    with the smallest patch keeps the number of X; further copies are numbered
+    after the last entity. With no detached face every entity has one copy and
+    the copy numbers are the entity numbers.
+
+    Orientations are not affected: they are always computed from the vertex
+    numbers of the topology, which the copies of a vertex share. */
+class EntityCopies
+{
+public:
+   /** @brief The copies for the topology @a topo with the detached faces
+       @a detached (one flag per face of @a topo: in 1D vertices, in 2D
+       edges, in 3D faces). */
+   EntityCopies(const Mesh &topo, const std::vector<bool> &detached);
+
+   int NumVertices() const { return nvc; }
+   int NumEdges() const { return nec; }
+   int NumFaces() const { return nfc; }
+
+   /// Copy of local vertex @a lv of patch @a p.
+   int PatchVertex(int p, int lv) const { return vc[v_off[p] + lv]; }
+   /// Copy of local edge @a le of patch @a p (2D and 3D).
+   int PatchEdge(int p, int le) const { return ec[e_off[p] + le]; }
+   /// Copy of local face @a lf of patch @a p (3D).
+   int PatchFace(int p, int lf) const { return fc[f_off[p] + lf]; }
+
+   /// Copy of topology vertex @a v seen from patch @a p (incident to it).
+   int Vertex(int v, int p) const;
+   /// Copy of topology edge @a e seen from patch @a p (incident to it).
+   int Edge(int e, int p) const;
+   /// Copy of topology face @a f seen from patch @a p (incident to it).
+   int Face(int f, int p) const;
+
+   /// A patch and its local index of edge copy @a c.
+   void EdgeRep(int c, int &p, int &le) const
+   { p = e_rep[2*c]; le = e_rep[2*c + 1]; }
+   /// A patch and its local index of face copy @a c.
+   void FaceRep(int c, int &p, int &lf) const
+   { p = f_rep[2*c]; lf = f_rep[2*c + 1]; }
+
+private:
+   const Mesh &topo;
+   int nvc = 0, nec = 0, nfc = 0;
+   Array<int> v_off, e_off, f_off; // per patch offsets of its incidences
+   Array<int> vc, ec, fc;          // copy of each incidence
+   Array<int> e_rep, f_rep;        // (patch, local index) per copy
+};
+
 /** @brief Global numbering of the points of a tensor grid on every patch.
 
     The number of points along a knot class is given per class (n >= 2: the
     two end points are on the patch boundary). Points on shared vertices,
     edges and faces get one global number, found by comparing vertex numbers
-    of the patch topology (DESIGN.md, "Knot vectors and orientation").
+    of the patch topology (DESIGN.md, "Knot vectors and orientation"); across
+    a detached face the points are numbered per side (EntityCopies).
     Numbering: topology vertices, then the interior points of each topology
     edge (along the edge from its lower to its higher vertex), then the
     interior points of each topology face (in the face's own frame), then
@@ -110,8 +164,19 @@ class MeshExtension
 public:
    /** @brief Build from the patch topology @a topology (copied). The knot
        classes are derived here; the breakpoints must be set with
-       SetBreakpoints() for every class before Finalize(). */
-   explicit MeshExtension(const Mesh &topology);
+       SetBreakpoints() for every class before Finalize().
+
+       @a detached (optional) lists interior faces of the topology (1D:
+       vertices, 2D: edges, 3D: faces) that are not glued: the knot classes,
+       the mesh vertices and every space are split across them, and the two
+       sides are coupled only weakly (nurbs-dg/IMPLEMENTATION.md, section 2).
+
+       @warning In an H1 problem a detached interface is a stopgap: it is
+       used where the two sides cannot be matched (different knot vectors,
+       degrees or weights) and coupled by DG. That is not the desired result;
+       conforming coupling across such interfaces needs further research. */
+   explicit MeshExtension(const Mesh &topology,
+                          const Array<int> *detached = nullptr);
 
    MeshExtension(const MeshExtension &other);
    ~MeshExtension();
@@ -132,9 +197,10 @@ public:
    ClassDirection BdrPatchDirection(int b, int d) const
    { return bdr_dir[b*(Dimension() - 1) + d]; }
 
-   /** @brief The class of topology edge @a e (in 1D: of patch @a e), and
-       whether the edge, from its lower to its higher vertex, runs against
-       the class direction. */
+   /** @brief The class of edge copy @a e (EntityCopies; without detached
+       faces the topology edge @a e; in 1D: patch @a e), and whether the
+       edge, from its lower to its higher vertex, runs against the class
+       direction. */
    ClassDirection EdgeDirection(int e) const { return edge_dir[e]; }
 
    const Breakpoints &GetBreakpoints(int c) const { return bp[c]; }
@@ -187,8 +253,22 @@ public:
    /// True if any class has an inserted breakpoint.
    bool HasInsertedBreakpoints() const;
 
+   /// @name Detached interfaces (nurbs-dg/IMPLEMENTATION.md, section 2).
+   ///@{
+   /// True if topology face @a f (1D: vertex, 2D: edge) is detached.
+   bool IsDetached(int f) const { return detached.size() && detached[f]; }
+   /// True if at least one face is detached.
+   bool HasDetachedFaces() const;
+   /// The detached topology faces, in increasing order.
+   void GetDetachedFaces(Array<int> &faces) const;
+   /// The copies of the topology entities across the detached faces.
+   const EntityCopies &Copies() const { return *copies; }
+   ///@}
+
 private:
    Mesh *topo;
+   std::vector<bool> detached; // per topology face (empty: none)
+   std::unique_ptr<EntityCopies> copies;
    int nclasses = 0;
    std::vector<ClassDirection> edge_dir;
    std::vector<ClassDirection> patch_dir, bdr_dir;

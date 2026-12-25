@@ -50,6 +50,7 @@ namespace nurbs
 {
 class MeshExtension;
 struct SpaceSpec;
+class InterfaceCells;
 }
 
 /** @brief Which NURBS core a NURBS mesh file is read into (decision 1 of the
@@ -298,6 +299,8 @@ protected:
    nurbs::MeshExtension *nurbs_core_prev = nullptr;
    nurbs::SpaceSpec *nurbs_geom = nullptr;
    GridFunction *nurbs_weights = nullptr;
+   /// The cells of the detached interfaces, built on demand (nurbs-dg).
+   mutable nurbs::InterfaceCells *nurbs_icells = nullptr;
    /** Parallel (ParMesh): the core is the global one; these map the local
        elements and boundary elements to those of the core, and give the
        rank of every element of the core. Empty in serial (identity). */
@@ -331,6 +334,20 @@ protected:
                               IsoparametricTransformation *T) const;
    /// True if the Nodes are in a rational new-core space.
    bool NURBSCoreNodes() const;
+   /** The trace of element @a e on a face, as a transformation @a FTr of the
+       face (geometry @a fgeom): Elem e o @a loc, where @a loc maps the face
+       reference to the reference of element @a e. Exact for the new core
+       (nurbs-dg/IMPLEMENTATION.md, 3.1): the homogeneous trace is a
+       polynomial per span, represented by a Lagrange element of the
+       element's degree with the points and weights at its nodes. */
+   void GetNURBSCoreTraceTransformation(int e,
+                                        IsoparametricTransformation &loc,
+                                        Geometry::Type fgeom,
+                                        IsoparametricTransformation &FTr) const;
+   /// Replace the core by @a mext (detached faces changed), keeping the
+   /// geometry: the Nodes and weights are copied patch by patch.
+   void ReplaceNURBSCoreKeepGeometry(nurbs::MeshExtension *mext,
+                                     const nurbs::SpaceSpec &geom);
    virtual void NURBSCoreUniformRefinement(int rf);
    void PrintNURBSCore(std::ostream &os, const std::string &comments) const;
 
@@ -1516,6 +1533,57 @@ public:
    /** A copy of this new-core NURBS mesh on the old core (written and read
        back in the patch format), e.g. to compare the two cores. */
    Mesh *NewOldNURBSCoreCopy() const;
+
+   /** @name Detached NURBS interfaces (nurbs-dg/IMPLEMENTATION.md)
+
+       A detached interface is an interior face of the patch topology (1D:
+       a vertex, 2D: an edge, 3D: a face) across which the knot classes, the
+       mesh vertices and every space are split. The two sides may then have
+       different breakpoints, degrees and weights; they are coupled weakly
+       (DG) through interface cells, which BilinearForm visits together with
+       the interior faces (and alone with
+       BilinearForm::AddInterfaceFaceIntegrator()).
+
+       With every interface detached, the natural NURBS space is smooth in
+       each patch and discontinuous between patches (an L2 NURBS space for
+       interior-penalty DG). With some detached, it is an H1 space with
+       discontinuous, DG-coupled interfaces.
+
+       @warning In an H1 problem a detached interface is a stopgap, used
+       where the two sides cannot be matched. It is not the desired result;
+       conforming coupling across such interfaces needs further research. */
+   ///@{
+   /** Detach the interior faces @a faces of the patch topology (in
+       addition to those already detached). The geometry does not change;
+       the element numbers and attributes stay, the vertices and the Nodes
+       space are split. Spaces built on the mesh before become invalid.
+       Serial meshes only (build the ParMesh afterwards). */
+   void DetachNURBSInterfaces(const Array<int> &faces);
+   /// Detach every interior face of the patch topology.
+   void DetachNURBSInterfaces();
+   /** Insert the breakpoints @a values (in the class direction) into knot
+       class @a kclass and move the Nodes exactly (as UniformRefinement()
+       does). Spaces follow with Update(). Serial meshes only. */
+   void InsertNURBSBreakpoints(int kclass, const Vector &values);
+   /// The cells of the detached interfaces, or nullptr if there are none.
+   const nurbs::InterfaceCells *GetNURBSInterfaceCells() const;
+   /// Number of interface cells (0 if no interface is detached).
+   int GetNumNURBSInterfaceFaces() const;
+   /** The transformations of interface cell @a i, like those of an interior
+       face: Elem1 and Elem2 are the elements on the two sides, Loc1 and
+       Loc2 map the cell into them, and the face map is Elem1 o Loc1 (so the
+       normal points out of Elem1). Uses the mesh's internal objects. */
+   FaceElementTransformations *GetNURBSInterfaceFaceTransformations(int i);
+   /// Like GetNURBSInterfaceFaceTransformations(int), into given objects.
+   void GetNURBSInterfaceFaceTransformations(
+      int i, FaceElementTransformations &FElTr,
+      IsoparametricTransformation &ElTr1,
+      IsoparametricTransformation &ElTr2) const;
+   /** The largest distance between the two sides of the detached interfaces
+       (Elem1 o Loc1 and Elem2 o Loc2 at the Gauss-Lobatto points of degree
+       @a order + 1 on every cell); 0 without detached interfaces. */
+   real_t NURBSInterfaceGap(int order = 4) const;
+   ///@}
 
    /** @brief The natural finite element collection of order @a order on this
        mesh (decision 2): NURBS of degree @a order on a NURBS mesh, H1 with
