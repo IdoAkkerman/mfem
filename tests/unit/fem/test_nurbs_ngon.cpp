@@ -1839,19 +1839,23 @@ TEST_CASE("NGon DG mode", "[NURBSNew][NGon]")
 namespace
 {
 
-// The parallel version of Solve() (natural boundary conditions).
+// The parallel version of Solve() (natural boundary conditions; SIPG on
+// the DG interfaces).
 void ParSolve(ParMesh &pmesh, int order, real_t &l2, real_t &h1,
               HYPRE_BigInt &ntrue)
 {
+   const int dim = pmesh.Dimension();
+   const Geometry::Type eg = (dim == 3) ? Geometry::CUBE : Geometry::SQUARE;
+   const Geometry::Type bg = (dim == 3) ? Geometry::SQUARE : Geometry::SEGMENT;
    std::unique_ptr<FiniteElementCollection> fec(
       pmesh.NewNaturalFECollection(order));
    ParFiniteElementSpace fes(&pmesh, fec.get());
    ntrue = fes.GlobalTrueVSize();
    FunctionCoefficient u(U), f(F);
-   VectorFunctionCoefficient g(2, GradU);
+   VectorFunctionCoefficient g(dim, GradU);
    const int qo = 2*order + 6;
-   const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, qo);
-   const IntegrationRule &irb = IntRules.Get(Geometry::SEGMENT, qo);
+   const IntegrationRule &ir = IntRules.Get(eg, qo);
+   const IntegrationRule &irb = IntRules.Get(bg, qo);
    ParLinearForm b(&fes);
    b.AddDomainIntegrator(new DomainLFIntegrator(f, &ir));
    auto *bn = new BoundaryNormalLFIntegrator(g);
@@ -1861,6 +1865,13 @@ void ParSolve(ParMesh &pmesh, int order, real_t &l2, real_t &h1,
    ParBilinearForm a(&fes);
    a.AddDomainIntegrator(new DiffusionIntegrator(&ir));
    a.AddDomainIntegrator(new MassIntegrator(&ir));
+   if (pmesh.GetNURBSInterfaceCells())
+   {
+      const real_t kappa = 2*(order + 1.0)*(order + 1.0);
+      auto *dg = new DGDiffusionIntegrator(-1.0, kappa);
+      dg->SetIntRule(&irb);
+      a.AddInterfaceFaceIntegrator(dg);
+   }
    a.Assemble();
    ParGridFunction x(&fes);
    x = 0.0;
@@ -1882,9 +1893,50 @@ void ParSolve(ParMesh &pmesh, int order, real_t &l2, real_t &h1,
    a.RecoverFEMSolution(X, b, x);
    const IntegrationRule *irs[Geometry::NumGeom];
    for (int i = 0; i < Geometry::NumGeom; i++) { irs[i] = nullptr; }
-   irs[Geometry::SQUARE] = &ir;
+   irs[eg] = &ir;
    l2 = x.ComputeL2Error(u, irs);
    h1 = x.ComputeGradError(&g, irs);
+}
+
+// HexPrismTet() with a second hexahedron on the face x = 0 (4 cells).
+Mesh *HexPrismTet4(int q)
+{
+   nurbs::NGonMeshBuilder b(3);
+   b.SetDegree(q);
+   b.SetDefaultSpans(4);
+   const real_t X[15][3] =
+   {
+      {0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1},
+      {0, 1, 1}, {2, 0.5, 0}, {2, 0.5, 1}, {1.5, 0.5, 1.8}, {-0.8, 0, 0},
+      {-0.8, 1, 0}, {-0.8, 0, 1}, {-0.8, 1, 1}
+   };
+   for (auto &x : X) { b.AddVertex(x[0], x[1], x[2]); }
+   b.AddHex(Array<int>({0, 1, 2, 3, 4, 5, 6, 7}));
+   b.AddPrism(Array<int>({1, 8, 2, 5, 9, 6}));
+   b.AddTet(Array<int>({9, 6, 5, 10}));
+   b.AddHex(Array<int>({11, 0, 3, 12, 13, 4, 7, 14}));
+   return b.Build();
+}
+
+// The serial and the parallel solution on @a m (refined @a pref times):
+// the same true size and errors.
+void CompareParallel(Mesh &m, int p, int pref)
+{
+   Mesh s(m);
+   for (int l = 0; l < pref; l++) { s.UniformRefinement(); }
+   real_t l2s, h1s;
+   Solve(s, p, false, l2s, h1s);
+   std::unique_ptr<FiniteElementCollection> fec(s.NewNaturalFECollection(p));
+   FiniteElementSpace sfes(&s, fec.get());
+   // the default partitioning keeps every n-gon cell on one rank
+   ParMesh pmesh(MPI_COMM_WORLD, m);
+   for (int l = 0; l < pref; l++) { pmesh.UniformRefinement(); }
+   real_t l2, h1;
+   HYPRE_BigInt nt;
+   ParSolve(pmesh, p, l2, h1, nt);
+   CHECK(nt == sfes.GetTrueVSize());
+   CHECK(std::abs(l2 - l2s) < 1e-9*l2s);
+   CHECK(std::abs(h1 - h1s) < 1e-9*h1s);
 }
 
 } // namespace
@@ -1902,22 +1954,34 @@ TEST_CASE("NGon parallel", "[NURBSNew][NGon][Parallel]")
          const int p = 2 + k;
          CAPTURE(k, pref, np);
          std::unique_ptr<Mesh> m(k == 0 ? Mixed(2, 4) : Poly(2, 4));
-         Mesh s(*m);
-         for (int l = 0; l < pref; l++) { s.UniformRefinement(); }
-         real_t l2s, h1s;
-         Solve(s, p, false, l2s, h1s);
-         std::unique_ptr<FiniteElementCollection> fec(s.NewNaturalFECollection(p));
-         FiniteElementSpace sfes(&s, fec.get());
-         // the default partitioning keeps every n-gon cell on one rank
-         ParMesh pmesh(MPI_COMM_WORLD, *m);
-         for (int l = 0; l < pref; l++) { pmesh.UniformRefinement(); }
-         real_t l2, h1;
-         HYPRE_BigInt nt;
-         ParSolve(pmesh, p, l2, h1, nt);
-         CHECK(nt == sfes.GetTrueVSize());
-         CHECK(std::abs(l2 - l2s) < 1e-9*l2s);
-         CHECK(std::abs(h1 - h1s) < 1e-9*h1s);
+         CompareParallel(*m, p, pref);
       }
+   }
+}
+
+TEST_CASE("NGon parallel 3D and DG", "[NURBSNew][NGon][Parallel]")
+{
+   // as "NGon parallel": extruded cells, corner polyhedra, DG composite
+   // interfaces and the DG mode (only meshes with at least np cells)
+   const int np = Mpi::WorldSize();
+   for (int which = 0; which < 5; which++)
+   {
+      CAPTURE(which, np);
+      std::unique_ptr<Mesh> m;
+      switch (which)
+      {
+         case 0: m.reset(Extruded(Mixed(2, 4))); break;
+         case 1: m.reset(HexPrismTet4(2)); break;
+         case 2: m.reset(TwoCells(2, false)); break;
+         case 3: m.reset(TwoCells(2, true, 2)); break;
+         case 4:
+            m.reset(Mixed(2, 4));
+            m->DetachNURBSInterfaces();
+            break;
+      }
+      const int ncells = m->GetNURBSCore()->GetNGonData()->Cells().GetNE();
+      if (np > ncells) { continue; }
+      CompareParallel(*m, 2, which == 1 ? 0 : 1);
    }
 }
 
