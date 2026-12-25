@@ -43,6 +43,16 @@ protected:
 
    void AssembleSharedFaces(int skip_zeros = 1);
 
+   /** True if the face integrators act on detached NURBS interfaces
+       (nurbs-dg, a stopgap: see nurbs-dg/IMPLEMENTATION.md). */
+   bool HasNURBSInterfaces() const;
+   /** The column of the first remote NURBS interface DOF in the local
+       matrix (after the face-neighbor columns, if any). */
+   int NURBSNbrColumnOffset() const;
+   /** Assemble the shared NURBS interface cells: the rows of the local
+       side, the remote DOFs as extra columns. */
+   void AssembleSharedNURBSInterfaces(int skip_zeros = 1);
+
 private:
    /// Copy construction is not supported; body is undefined.
    ParBilinearForm(const ParBilinearForm &);

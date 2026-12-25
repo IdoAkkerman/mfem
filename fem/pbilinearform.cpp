@@ -169,7 +169,15 @@ void ParBilinearForm::ParallelAssemble(OperatorHandle &A, SparseMatrix *A_local)
 
    OperatorHandle dA(A.Type()), Ph(A.Type()), hdA;
 
-   if (interior_face_integs.Size() == 0)
+   // the columns of the remote DOFs of shared NURBS interface cells (after
+   // the face-neighbor columns), nurbs-dg
+   // (the same choice on all ranks: some may have no shared cells)
+   const int nurbs_col0 = NURBSNbrColumnOffset();
+   const bool nurbs_cols = !ext && HasNURBSInterfaces();
+   MFEM_VERIFY(!nurbs_cols || A_local->Width() == nurbs_col0 +
+               pfes->GetNURBSNbrVSize(), "invalid local matrix width");
+
+   if (interior_face_integs.Size() == 0 && !nurbs_cols)
    {
       // construct a parallel block-diagonal matrix 'A' based on 'a'
       dA.MakeSquareBlockDiag(pfes->GetComm(), pfes->GlobalVSize(),
@@ -179,7 +187,10 @@ void ParBilinearForm::ParallelAssemble(OperatorHandle &A, SparseMatrix *A_local)
    {
       // handle the case when 'a' contains off-diagonal
       int lvsize = pfes->GetVSize();
-      const HYPRE_BigInt *face_nbr_glob_ldof = pfes->GetFaceNbrGlobalDofMap();
+      const HYPRE_BigInt *face_nbr_glob_ldof = interior_face_integs.Size() ?
+                                               pfes->GetFaceNbrGlobalDofMap() : nullptr;
+      const HYPRE_BigInt *nurbs_glob_ldof = nurbs_cols ?
+                                            pfes->GetNURBSNbrGlobalDofMap().GetData() : nullptr;
       HYPRE_BigInt ldof_offset = pfes->GetMyDofOffset();
 
       Array<HYPRE_BigInt> glob_J(A_local->NumNonZeroElems());
@@ -190,9 +201,13 @@ void ParBilinearForm::ParallelAssemble(OperatorHandle &A, SparseMatrix *A_local)
          {
             glob_J[i] = J[i] + ldof_offset;
          }
-         else
+         else if (J[i] < nurbs_col0)
          {
             glob_J[i] = face_nbr_glob_ldof[J[i] - lvsize];
+         }
+         else
+         {
+            glob_J[i] = nurbs_glob_ldof[J[i] - nurbs_col0];
          }
       }
 
@@ -271,15 +286,97 @@ void ParBilinearForm::AssembleSharedFaces(int skip_zeros)
    }
 }
 
+bool ParBilinearForm::HasNURBSInterfaces() const
+{
+   return (interior_face_integs.Size() || interface_face_integs.Size()) &&
+          pfes->GetParMesh()->GetNURBSInterfaceCells();
+}
+
+int ParBilinearForm::NURBSNbrColumnOffset() const
+{
+   return width + (interior_face_integs.Size() ?
+                   std::max(0, pfes->GetFaceNbrVSize()) : 0);
+}
+
+void ParBilinearForm::AssembleSharedNURBSInterfaces(int skip_zeros)
+{
+   // DG coupling across detached NURBS interfaces is a stopgap, not the
+   // desired conforming coupling (nurbs-dg/IMPLEMENTATION.md, section 5).
+   ParMesh *pmesh = pfes->GetParMesh();
+   const int ne = pmesh->GetNE(), col0 = NURBSNbrColumnOffset();
+   FaceElementTransformations FT;
+   IsoparametricTransformation T1, T2;
+   Array<int> vd[2], vdofs_all;
+   DenseMatrix elemmat, rows;
+   const FiniteElement *fe[2];
+   for (int i = 0; i < pmesh->GetNSharedNURBSInterfaceFaces(); i++)
+   {
+      pmesh->GetSharedNURBSInterfaceFaceTransformations(i, FT, T1, T2);
+      const int ls = pmesh->GetSharedNURBSInterfaceFaceLocalSide(i);
+      for (int s = 0; s < 2; s++)
+      {
+         const int e = s ? FT.Elem2No : FT.Elem1No;
+         if (s == ls)
+         {
+            pfes->GetElementVDofs(e, vd[s]);
+            fe[s] = pfes->GetFE(e);
+         }
+         else
+         {
+            pfes->GetNURBSNbrElementVDofs(e - ne, vd[s]);
+            for (int &v : vd[s]) { v += col0; }
+            fe[s] = pfes->GetNURBSNbrFE(e - ne);
+         }
+      }
+      vd[0].Copy(vdofs_all);
+      vdofs_all.Append(vd[1]);
+      const int r0 = ls ? vd[0].Size() : 0, nr = vd[ls].Size();
+      for (int k = 0; k < interior_face_integs.Size() +
+           interface_face_integs.Size(); k++)
+      {
+         BilinearFormIntegrator *bfi = (k < interior_face_integs.Size()) ?
+                                       interior_face_integs[k] :
+                                       interface_face_integs[k - interior_face_integs.Size()];
+         bfi->AssembleFaceMatrix(*fe[0], *fe[1], FT, elemmat);
+         rows.CopyRows(elemmat, r0, r0 + nr - 1);
+         mat->AddSubMatrix(vd[ls], vdofs_all, rows, skip_zeros);
+      }
+   }
+}
+
 void ParBilinearForm::Assemble(int skip_zeros)
 {
+   const bool nurbs_if = !ext && HasNURBSInterfaces();
+   if (nurbs_if)
+   {
+      MFEM_VERIFY(!keep_nbr_block, "keep_nbr_block is not supported with "
+                  "detached NURBS interfaces");
+      if (!pfes->NURBSInterfaceDataCurrent())
+      {
+         pfes->ExchangeNURBSInterfaceData();
+      }
+   }
    if (interior_face_integs.Size())
    {
+      // the face-neighbor data (ExchangeFaceNbrData) does not support the
+      // new NURBS core: a face shared by two ranks inside a patch (or across
+      // a non-detached interface) cannot be assembled
+      MFEM_VERIFY(!pfes->GetNURBSCore() ||
+                  pfes->GetParMesh()->GetNSharedFaces() == 0,
+                  "interior face integrators on a new-core NURBS ParMesh "
+                  "need whole patches per rank and every interface between "
+                  "ranks detached; use AddInterfaceFaceIntegrator() for the "
+                  "face terms of detached interfaces");
       pfes->ExchangeFaceNbrData();
-      if (!ext && mat == NULL)
+      if (!ext && mat == NULL && !nurbs_if)
       {
          pAllocMat();
       }
+   }
+   if (nurbs_if && mat == NULL)
+   {
+      mat = new SparseMatrix(height, NURBSNbrColumnOffset() +
+                             pfes->GetNURBSNbrVSize());
    }
 
    BilinearForm::Assemble(skip_zeros);
@@ -287,6 +384,10 @@ void ParBilinearForm::Assemble(int skip_zeros)
    if (!ext && interior_face_integs.Size() > 0)
    {
       AssembleSharedFaces(skip_zeros);
+   }
+   if (nurbs_if)
+   {
+      AssembleSharedNURBSInterfaces(skip_zeros);
    }
 }
 

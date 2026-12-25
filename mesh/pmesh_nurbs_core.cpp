@@ -21,6 +21,7 @@
 
 #include "mesh_headers.hpp"
 #include "../fem/fem.hpp"
+#include "nurbs/interface.hpp"
 
 namespace mfem
 {
@@ -221,6 +222,190 @@ void ParMesh::NURBSUniformRefinement(int rf, real_t tol)
    {
       mfem::out << "\nParMesh::NURBSUniformRefinement : Not supported yet!\n";
    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared interface cells (nurbs-dg). DG coupling across detached NURBS
+// interfaces is a stopgap, not the desired conforming coupling: see
+// nurbs-dg/IMPLEMENTATION.md, section 5. The cell list is global (from the
+// replicated core); a cell with its two elements on different ranks needs
+// the geometry of the remote element, sent by its owner. Every rank can
+// compute what every rank sends (the cross-rank elements, sorted, grouped by
+// owner), so one MPI_Allgatherv suffices.
+
+void ParMesh::ExchangeNURBSInterfaceData()
+{
+   nurbs_icell_shared.SetSize(0);
+   nurbs_xelems.SetSize(0);
+   nurbs_remote_elems.SetSize(0);
+   nurbs_remote_pm.clear();
+   nurbs_remote_w.clear();
+   nurbs_remote_attr.SetSize(0);
+   nurbs_icell_seq = sequence;
+   const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
+   if (!ic) { return; } // the same on all ranks (global core)
+   MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core space");
+
+   const Array<int> &rank = nurbs_elem_rank;
+   for (int i = 0; i < ic->Size(); i++)
+   {
+      const nurbs::InterfaceCell &c = ic->Cell(i);
+      const int r0 = rank[c.elem[0]], r1 = rank[c.elem[1]];
+      if (r0 == r1) { continue; }
+      nurbs_xelems.Append(c.elem[0]);
+      nurbs_xelems.Append(c.elem[1]);
+      if (r0 == MyRank || r1 == MyRank)
+      {
+         nurbs_icell_shared.Append(i);
+         nurbs_remote_elems.Append(c.elem[r0 == MyRank ? 1 : 0]);
+      }
+   }
+   nurbs_xelems.Sort();
+   nurbs_xelems.Unique();
+   nurbs_remote_elems.Sort();
+   nurbs_remote_elems.Unique();
+
+   // per element: the attribute, the Cartesian control points and the
+   // weights (sdim + 1 values per geometry DOF)
+   const nurbs::SpaceExtension &gsext = *Nodes->FESpace()->GetNURBSCore();
+   auto esize = [&](int e)
+   { return 1 + (spaceDim + 1)*gsext.GetElement(e)->GetDof(); };
+   Array<int> counts(NRanks), displs(NRanks);
+   counts = 0;
+   for (int e : nurbs_xelems) { counts[rank[e]] += esize(e); }
+   displs[0] = 0;
+   for (int r = 1; r < NRanks; r++) { displs[r] = displs[r-1] + counts[r-1]; }
+   Vector send(counts[MyRank]), recv(displs[NRanks-1] + counts[NRanks-1]);
+   {
+      IsoparametricTransformation T;
+      int o = 0;
+      for (int e : nurbs_xelems)
+      {
+         if (rank[e] != MyRank) { continue; }
+         GetElementTransformation(nurbs_el_g2l[e], &T);
+         const DenseMatrix &pm = T.GetPointMat();
+         const Vector &w = T.GetWeights();
+         send(o++) = T.Attribute;
+         for (int j = 0; j < pm.Width(); j++)
+         {
+            for (int k = 0; k < spaceDim; k++) { send(o++) = pm(k, j); }
+            send(o++) = w.Size() ? w(j) : 1.0;
+         }
+      }
+      MFEM_ASSERT(o == send.Size(), "internal error");
+   }
+   send.HostRead();
+   recv.HostWrite();
+   MPI_Allgatherv(send.GetData(), send.Size(), MPITypeMap<real_t>::mpi_type,
+                  recv.GetData(), counts.GetData(), displs.GetData(),
+                  MPITypeMap<real_t>::mpi_type, MyComm);
+
+   const int nr = nurbs_remote_elems.Size();
+   nurbs_remote_pm.resize(nr);
+   nurbs_remote_w.resize(nr);
+   nurbs_remote_attr.SetSize(nr);
+   Array<int> off(displs);
+   for (int e : nurbs_xelems)
+   {
+      int &o = off[rank[e]];
+      const int k = nurbs_remote_elems.FindSorted(e);
+      if (k >= 0)
+      {
+         const int nd = gsext.GetElement(e)->GetDof();
+         nurbs_remote_attr[k] = (int) recv(o);
+         nurbs_remote_pm[k].SetSize(spaceDim, nd);
+         nurbs_remote_w[k].SetSize(nd);
+         for (int j = 0; j < nd; j++)
+         {
+            for (int c = 0; c < spaceDim; c++)
+            {
+               nurbs_remote_pm[k](c, j) = recv(o + 1 + (spaceDim + 1)*j + c);
+            }
+            nurbs_remote_w[k](j) = recv(o + 1 + (spaceDim + 1)*j + spaceDim);
+         }
+      }
+      o += esize(e);
+   }
+}
+
+int ParMesh::GetNSharedNURBSInterfaceFaces() const
+{
+   MFEM_VERIFY(NURBSInterfaceDataCurrent() || !GetNURBSInterfaceCells(),
+               "call ExchangeNURBSInterfaceData() first");
+   return nurbs_icell_shared.Size();
+}
+
+int ParMesh::GetSharedNURBSInterfaceFaceLocalSide(int i) const
+{
+   MFEM_VERIFY(NURBSInterfaceDataCurrent(),
+               "call ExchangeNURBSInterfaceData() first");
+   const nurbs::InterfaceCell &c =
+      GetNURBSInterfaceCells()->Cell(nurbs_icell_shared[i]);
+   return (nurbs_elem_rank[c.elem[0]] == MyRank) ? 0 : 1;
+}
+
+FaceElementTransformations *
+ParMesh::GetSharedNURBSInterfaceFaceTransformations(int i)
+{
+   GetSharedNURBSInterfaceFaceTransformations(i, FaceElemTr, Transformation,
+                                              Transformation2);
+   return &FaceElemTr;
+}
+
+void ParMesh::GetSharedNURBSInterfaceFaceTransformations(
+   int i, FaceElementTransformations &FElTr,
+   IsoparametricTransformation &ElTr1,
+   IsoparametricTransformation &ElTr2) const
+{
+   MFEM_VERIFY(NURBSInterfaceDataCurrent(),
+               "call ExchangeNURBSInterfaceData() first");
+   MFEM_VERIFY(0 <= i && i < nurbs_icell_shared.Size(),
+               "invalid shared interface cell " << i);
+   const int cell = nurbs_icell_shared[i];
+   const nurbs::InterfaceCell &c = GetNURBSInterfaceCells()->Cell(cell);
+   const nurbs::SpaceExtension &gsext = *Nodes->FESpace()->GetNURBSCore();
+   IsoparametricTransformation *T[2] = {&ElTr1, &ElTr2};
+   int en[2];
+   for (int s = 0; s < 2; s++)
+   {
+      const int e = c.elem[s];
+      if (nurbs_elem_rank[e] == MyRank)
+      {
+         en[s] = nurbs_el_g2l[e];
+         GetElementTransformation(en[s], T[s]);
+         continue;
+      }
+      const int k = nurbs_remote_elems.FindSorted(e);
+      MFEM_ASSERT(k >= 0, "internal error");
+      en[s] = NumOfElements + k;
+      T[s]->Attribute = nurbs_remote_attr[k];
+      T[s]->ElementNo = en[s];
+      T[s]->ElementType = ElementTransformation::ELEMENT;
+      T[s]->mesh = this;
+      T[s]->Reset();
+      T[s]->SetFE(gsext.GetElement(e));
+      T[s]->SetPointMat(nurbs_remote_pm[k]);
+      T[s]->SetWeights(nurbs_remote_w[k]);
+   }
+   SetNURBSInterfaceCellTransformations(cell, en[0], en[1], ElTr1, ElTr2,
+                                        FElTr);
+}
+
+real_t ParMesh::GlobalNURBSInterfaceGap(int order)
+{
+   if (!NURBSInterfaceDataCurrent()) { ExchangeNURBSInterfaceData(); }
+   real_t gap = NURBSInterfaceGap(order);
+   FaceElementTransformations FT;
+   IsoparametricTransformation T1, T2;
+   for (int i = 0; i < nurbs_icell_shared.Size(); i++)
+   {
+      GetSharedNURBSInterfaceFaceTransformations(i, FT, T1, T2);
+      gap = std::max(gap, NURBSInterfaceCellGap(FT, order));
+   }
+   real_t ggap;
+   MPI_Allreduce(&gap, &ggap, 1, MPITypeMap<real_t>::mpi_type, MPI_MAX,
+                 MyComm);
+   return ggap;
 }
 
 } // namespace mfem

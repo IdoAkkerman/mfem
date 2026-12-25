@@ -2720,6 +2720,118 @@ void ParFiniteElementSpace::ConstructTrueNURBSCoreDofs()
    FinishTrueNURBSDofs(scalar_ldof_group, groups);
 }
 
+bool ParFiniteElementSpace::NURBSInterfaceDataCurrent() const
+{
+   return nurbs_nbr_seq == GetSequence() &&
+          nurbs_nbr_mesh_seq == pmesh->GetSequence() &&
+          pmesh->NURBSInterfaceDataCurrent();
+}
+
+void ParFiniteElementSpace::ExchangeNURBSInterfaceData()
+{
+   // See ParMesh::ExchangeNURBSInterfaceData(): every rank knows what every
+   // rank sends (the cross-rank elements, sorted, grouped by owner), so one
+   // MPI_Allgatherv gives the global ldof numbers of the remote DOFs.
+   if (!pmesh->NURBSInterfaceDataCurrent())
+   {
+      pmesh->ExchangeNURBSInterfaceData();
+   }
+   nurbs_nbr_glob.SetSize(0);
+   nurbs_nbr_el_vdof.Clear();
+   nurbs_nbr_seq = GetSequence();
+   nurbs_nbr_mesh_seq = pmesh->GetSequence();
+   if (!pmesh->GetNURBSInterfaceCells()) { return; }
+   MFEM_VERIFY(nurbs_sext, "not a new-core NURBS space");
+
+   const Array<int> &rank = pmesh->GetNURBSCoreElementRanks();
+   const Array<int> &xelems = pmesh->GetNURBSInterfaceCrossElements();
+   const Array<int> &relems = pmesh->GetNURBSInterfaceRemoteElements();
+   const Array<int> &el_map = pmesh->GetNURBSCoreElementMap();
+   Array<int> g2l(nurbs_sext->GetMeshExtension().GetNE());
+   g2l = -1;
+   for (int l = 0; l < el_map.Size(); l++) { g2l[el_map[l]] = l; }
+   auto esize = [&](int e)
+   { return vdim*nurbs_sext->GetElement(e)->GetDof(); };
+
+   Array<int> counts(NRanks), displs(NRanks);
+   counts = 0;
+   for (int e : xelems) { counts[rank[e]] += esize(e); }
+   displs[0] = 0;
+   for (int r = 1; r < NRanks; r++) { displs[r] = displs[r-1] + counts[r-1]; }
+   Array<HYPRE_BigInt> send(counts[MyRank]),
+         recv(displs[NRanks-1] + counts[NRanks-1]);
+   {
+      const HYPRE_BigInt offset = GetMyDofOffset();
+      Array<int> vdofs;
+      int o = 0;
+      for (int e : xelems)
+      {
+         if (rank[e] != MyRank) { continue; }
+         GetElementVDofs(g2l[e], vdofs);
+         MFEM_ASSERT(vdofs.Size() == esize(e), "internal error");
+         for (int v : vdofs)
+         {
+            MFEM_VERIFY(v >= 0, "signed DOFs are not supported");
+            send[o++] = offset + v;
+         }
+      }
+   }
+   MPI_Allgatherv(send.GetData(), send.Size(), HYPRE_MPI_BIG_INT,
+                  recv.GetData(), counts.GetData(), displs.GetData(),
+                  HYPRE_MPI_BIG_INT, MyComm);
+
+   // the remote elements' vdofs, then the distinct columns
+   Array<int> roff(relems.Size() + 1);
+   roff = -1;
+   {
+      Array<int> off(displs);
+      for (int e : xelems)
+      {
+         const int k = relems.FindSorted(e);
+         if (k >= 0) { roff[k] = off[rank[e]]; }
+         off[rank[e]] += esize(e);
+      }
+   }
+   for (int k = 0; k < relems.Size(); k++)
+   {
+      MFEM_ASSERT(roff[k] >= 0, "internal error");
+      for (int j = 0; j < esize(relems[k]); j++)
+      {
+         nurbs_nbr_glob.Append(recv[roff[k] + j]);
+      }
+   }
+   nurbs_nbr_glob.Sort();
+   nurbs_nbr_glob.Unique();
+   nurbs_nbr_el_vdof.MakeI(relems.Size());
+   for (int k = 0; k < relems.Size(); k++)
+   {
+      nurbs_nbr_el_vdof.AddColumnsInRow(k, esize(relems[k]));
+   }
+   nurbs_nbr_el_vdof.MakeJ();
+   for (int k = 0; k < relems.Size(); k++)
+   {
+      for (int j = 0; j < esize(relems[k]); j++)
+      {
+         nurbs_nbr_el_vdof.AddConnection(
+            k, nurbs_nbr_glob.FindSorted(recv[roff[k] + j]));
+      }
+   }
+   nurbs_nbr_el_vdof.ShiftUpI();
+}
+
+void ParFiniteElementSpace::GetNURBSNbrElementVDofs(int k,
+                                                    Array<int> &vdofs) const
+{
+   MFEM_VERIFY(NURBSInterfaceDataCurrent(),
+               "call ExchangeNURBSInterfaceData() first");
+   nurbs_nbr_el_vdof.GetRow(k, vdofs);
+}
+
+const FiniteElement *ParFiniteElementSpace::GetNURBSNbrFE(int k) const
+{
+   return nurbs_sext->GetElement(pmesh->GetNURBSInterfaceRemoteElements()[k]);
+}
+
 void ParFiniteElementSpace::FinishTrueNURBSDofs(
    const Array<int> &scalar_ldof_group, ListOfIntegerSets &groups)
 {

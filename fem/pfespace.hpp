@@ -305,6 +305,14 @@ public:
    // Local face-neighbor data: face-neighbor to ldof
    Table send_face_nbr_ldof;
 
+   /** Shared NURBS interface cells (nurbs-dg, a stopgap): the global ldof
+       numbers of the DOFs of the remote elements (sorted, unique), the
+       remote element (ParMesh::GetNURBSInterfaceRemoteElements()) -> vdofs
+       as indices into them, and the space sequence of the data. */
+   Array<HYPRE_BigInt> nurbs_nbr_glob;
+   Table nurbs_nbr_el_vdof;
+   long nurbs_nbr_seq = -1, nurbs_nbr_mesh_seq = -1;
+
    /** @brief Copy constructor: deep copy all data from @a orig except the
        ParMesh, the FiniteElementCollection, and some derived data. */
    /** If the @a pmesh or @a fec pointers are NULL (default), then the new
@@ -566,6 +574,30 @@ public:
    { return face_nbr_glob_dof_map.HostRead(); }
    ElementTransformation *GetFaceNbrElementTransformation(int i) const
    { return pmesh->GetFaceNbrElementTransformation(i); }
+
+   /** @name Shared NURBS interface cells (nurbs-dg)
+       DG coupling across detached NURBS interfaces is a stopgap, not the
+       desired conforming coupling (see nurbs-dg/IMPLEMENTATION.md). The
+       DOFs of the remote elements of the shared interface cells
+       (ParMesh::GetSharedNURBSInterfaceFaceTransformations()). */
+   ///@{
+   /** Collective: exchange the global ldof numbers of the remote elements'
+       DOFs (and the mesh data, if needed). Does nothing without detached
+       faces. */
+   void ExchangeNURBSInterfaceData();
+   /// True if ExchangeNURBSInterfaceData() is current.
+   bool NURBSInterfaceDataCurrent() const;
+   /// Number of distinct remote DOFs (0 if not exchanged).
+   int GetNURBSNbrVSize() const { return nurbs_nbr_glob.Size(); }
+   /// Their global ldof numbers (the columns of the parallel matrix).
+   const Array<HYPRE_BigInt> &GetNURBSNbrGlobalDofMap() const
+   { return nurbs_nbr_glob; }
+   /** The vdofs of remote element @a k, as indices into
+       GetNURBSNbrGlobalDofMap(). */
+   void GetNURBSNbrElementVDofs(int k, Array<int> &vdofs) const;
+   /// The finite element of remote element @a k.
+   const FiniteElement *GetNURBSNbrFE(int k) const;
+   ///@}
 
    void Lose_Dof_TrueDof_Matrix();
    void LoseDofOffsets() { dof_offsets.LoseData(); }

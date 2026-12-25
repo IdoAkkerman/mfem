@@ -315,6 +315,11 @@ protected:
       int cell, int e1, int e2, IsoparametricTransformation &T1,
       IsoparametricTransformation &T2, FaceElementTransformations &FElTr)
    const;
+   /** The largest distance between the two sides of the interface cell
+       transformation @a FT at the Gauss-Lobatto points of degree
+       @a order + 1. */
+   real_t NURBSInterfaceCellGap(FaceElementTransformations &FT,
+                                int order) const;
    /** Parallel (ParMesh): the core is the global one; these map the local
        elements and boundary elements to those of the core, and give the
        rank of every element of the core. Empty in serial (identity). */

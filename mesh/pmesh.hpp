@@ -206,6 +206,19 @@ protected:
        @a pm, a ParMesh of the global core topology. */
    void TakeNURBSCoreTopology(ParMesh &pm);
    void NURBSCoreUniformRefinement(int rf) override;
+
+   /** Shared interface cells (nurbs-dg, a stopgap: see
+       nurbs-dg/IMPLEMENTATION.md): the cells of the detached interfaces
+       with exactly one element on this rank, the global elements of all
+       cross-rank cells (on all ranks, sorted), the remote elements needed
+       here (sorted) with their geometry (Cartesian control points, weights
+       and attribute), and the mesh sequence of the data. Set by
+       ExchangeNURBSInterfaceData(). */
+   Array<int> nurbs_icell_shared, nurbs_xelems, nurbs_remote_elems;
+   std::vector<DenseMatrix> nurbs_remote_pm;
+   std::vector<Vector> nurbs_remote_w;
+   Array<int> nurbs_remote_attr;
+   long nurbs_icell_seq = -1;
    ///@}
 
    /// This function is not public anymore. Use GeneralRefinement instead.
@@ -595,6 +608,49 @@ public:
        ParGridFunction::ExchangeFaceNbrData(), and the setup of parallel forms
        and face restrictions. */
    void ExchangeFaceNbrData();
+
+   /** @name Shared interface cells of the new NURBS core (nurbs-dg)
+       DG coupling across detached NURBS interfaces is a stopgap, not the
+       desired conforming coupling (see nurbs-dg/IMPLEMENTATION.md). An
+       interface cell with exactly one element on this rank is a shared
+       interface cell; the other element is a remote element, numbered
+       GetNE() + k with k its index in GetNURBSInterfaceRemoteElements(). */
+   ///@{
+   /** Collective: exchange the geometry of the remote elements of the
+       shared interface cells (one MPI_Allgatherv). Call again after the
+       mesh or its Nodes change. Does nothing without detached faces. */
+   void ExchangeNURBSInterfaceData();
+   /// True if ExchangeNURBSInterfaceData() is current (mesh sequence).
+   bool NURBSInterfaceDataCurrent() const
+   { return nurbs_icell_seq == sequence; }
+   /// Number of shared interface cells.
+   int GetNSharedNURBSInterfaceFaces() const;
+   /** The global elements of all cross-rank interface cells (all ranks,
+       sorted); the owner of each is GetNURBSCoreElementRanks(). */
+   const Array<int> &GetNURBSInterfaceCrossElements() const
+   { return nurbs_xelems; }
+   /// The remote elements needed here (global numbers, sorted).
+   const Array<int> &GetNURBSInterfaceRemoteElements() const
+   { return nurbs_remote_elems; }
+   /** The side (0 or 1, 0 = Elem1) of shared interface cell @a i that is on
+       this rank. */
+   int GetSharedNURBSInterfaceFaceLocalSide(int i) const;
+   /** The transformations of shared interface cell @a i, as for
+       Mesh::GetNURBSInterfaceFaceTransformations(): Elem1 is side 0 of the
+       cell (local or remote), the remote element is numbered GetNE() + k. */
+   FaceElementTransformations *GetSharedNURBSInterfaceFaceTransformations(
+      int i);
+   /// Like GetSharedNURBSInterfaceFaceTransformations(int), given objects.
+   void GetSharedNURBSInterfaceFaceTransformations(
+      int i, FaceElementTransformations &FElTr,
+      IsoparametricTransformation &ElTr1,
+      IsoparametricTransformation &ElTr2) const;
+   /** Collective: the largest gap between the two sides of the detached
+       interfaces over all cells of all ranks (see
+       Mesh::NURBSInterfaceGap()). Calls ExchangeNURBSInterfaceData() if
+       needed. */
+   real_t GlobalNURBSInterfaceGap(int order = 4);
+   ///@}
    /** @brief Exchange the vertex coordinates or, for curved meshes, the nodes
        of the face neighbor elements, e.g. after the mesh has moved.
 

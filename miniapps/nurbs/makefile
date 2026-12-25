@@ -24,7 +24,7 @@ SEQ_MINIAPPS = nurbs_ex1 nurbs_patch_ex1 nurbs_ex3 nurbs_ex5 nurbs_ex10 \
    nurbs_ex24 nurbs_curveint nurbs_printfunc nurbs_solenoidal nurbs_naca_cmesh \
    nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes \
    nurbs_lagrange nurbs_dg
-PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p
+PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p nurbs_dgp
 
 ifeq ($(MFEM_USE_MPI),NO)
    MINIAPPS = $(SEQ_MINIAPPS)
@@ -172,11 +172,11 @@ nurbs_lagrange-test-seq: nurbs_lagrange
 	@$(call mfem-test,$<,, NURBS miniapp,$(LAG_ARGS_1))
 	@$(call mfem-test,$<,, NURBS miniapp,$(LAG_ARGS_2))
 
-DG_ARGS_1 := -no-vis -r 1 -c 2
-DG_ARGS_2 := -no-vis -m $(MFEM_DIR)/data/square-disc-nurbs.mesh -o 2 -r 1 \
+DG_ARGS_1 := -r 1 -c 2
+DG_ARGS_2 := -m $(MFEM_DIR)/data/square-disc-nurbs.mesh -o 2 -r 1 \
    -p0r 2 -p0o 3 -p0g 3 -c 2
-DG_ARGS_3 := -no-vis -mode 1 -di "8 10" -r 1 -c 2
-DG_ARGS_4 := -no-vis -m meshes/two-cubes-nurbs-rot.mesh -o 2 -r 0 -p0r 2 \
+DG_ARGS_3 := -mode 1 -di "8 10" -r 1 -c 2
+DG_ARGS_4 := -m meshes/two-cubes-nurbs-rot.mesh -o 2 -r 0 -p0r 2 \
    -p0o 3 -p0g 2 -c 2
 
 nurbs_dg-test-seq: nurbs_dg
@@ -234,6 +234,19 @@ EX11P_ARGS_1 :=
 
 nurbs_ex11p-test-par: nurbs_ex11p
 	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(EX11P_ARGS_1))
+
+DGP_ARGS_1 := -c 2
+DGP_ARGS_2 := -m $(MFEM_DIR)/data/square-disc-nurbs.mesh -o 2 -sr 0 \
+   -pr 1 -p0r 2 -p0o 3 -p0g 3 -c 2
+DGP_ARGS_3 := -mode 1 -di "8 10" -part 1 -c 2
+DGP_ARGS_4 := -m meshes/two-cubes-nurbs-rot.mesh -o 2 -sr 0 -pr 0 \
+   -p0r 2 -p0o 3 -p0g 2 -c 2
+
+nurbs_dgp-test-par: nurbs_dgp
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(DGP_ARGS_1))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(DGP_ARGS_2))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(DGP_ARGS_3))
+	@$(call mfem-test,$<, $(RUN_MPI), NURBS miniapp,$(DGP_ARGS_4))
 
 # Testing: "test" target and mfem-test* variables are defined in config/test.mk
 

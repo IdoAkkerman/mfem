@@ -884,3 +884,240 @@ TEST_CASE("NURBS DG mixed H1 and DG interfaces", "[NURBSDG]")
       REQUIRE(rm.h1 < 1.5*rh.h1);
    }
 }
+
+#ifdef MFEM_USE_MPI
+
+namespace
+{
+
+/** What the parallel and the serial SIPG solves must share: the energy
+    x^T A x and b(x) of the test vector x_g = sin(1 + 0.37 g) (g the DOF of
+    the space extension, the same numbering in serial and parallel), the
+    errors of the solution and the number of true DOFs. */
+struct DGCheck
+{
+   real_t energy = 0.0, rhs = 0.0, l2 = 0.0, h1 = 0.0;
+   HYPRE_BigInt tsize = 0;
+};
+
+real_t TestValue(int g) { return std::sin(1.0 + 0.37*g); }
+
+Array<int> SpaceDegrees(const nurbs::MeshExtension &mext, int p, int p0o)
+{
+   Array<int> degrees(mext.NumClasses());
+   degrees = p;
+   if (p0o > 0)
+   {
+      for (int d = 0; d < mext.Dimension(); d++)
+      {
+         degrees[mext.PatchDirection(0, d).kclass] = p0o;
+      }
+   }
+   return degrees;
+}
+
+/// Add the SIPG terms of SolveSIPG() to @a a and @a b.
+void AddSIPG(BilinearForm &a, LinearForm &b, FaceTerms terms, int pmax,
+             Coefficient &u, Coefficient &f, Coefficient &one)
+{
+   const real_t sigma = -1.0, kappa = (pmax + 1.0)*(pmax + 1.0);
+   b.AddDomainIntegrator(new DomainLFIntegrator(f));
+   b.AddBdrFaceIntegrator(new DGDirichletLFIntegrator(u, one, sigma, kappa));
+   a.AddDomainIntegrator(new DiffusionIntegrator(one));
+   if (terms == FaceTerms::Interface)
+   {
+      a.AddInterfaceFaceIntegrator(new DGDiffusionIntegrator(one, sigma,
+                                                             kappa));
+   }
+   else if (terms == FaceTerms::Interior)
+   {
+      a.AddInteriorFaceIntegrator(new DGDiffusionIntegrator(one, sigma,
+                                                            kappa));
+   }
+   a.AddBdrFaceIntegrator(new DGDiffusionIntegrator(one, sigma, kappa));
+}
+
+DGCheck SerialCheck(Mesh &mesh, int p, int p0o, FaceTerms terms)
+{
+   const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
+   const Array<int> degrees = SpaceDegrees(mext, p, p0o);
+   auto *sext = new nurbs::SpaceExtension(
+      mext, nurbs::SpaceExtension::GeometryRespectingSpec(
+         mext, mesh.GetNURBSGeometrySpec(), degrees), true);
+   NURBSFECollection fec(degrees.Max());
+   FiniteElementSpace fes(&mesh, sext, &fec);
+   FunctionCoefficient u(SmoothU), f(SmoothF);
+   ConstantCoefficient one(1.0);
+   BilinearForm a(&fes);
+   LinearForm b(&fes);
+   AddSIPG(a, b, terms, degrees.Max(), u, f, one);
+   a.Assemble();
+   a.Finalize();
+   b.Assemble();
+   Vector x(fes.GetVSize());
+   for (int g = 0; g < x.Size(); g++) { x(g) = TestValue(g); }
+   DGCheck c;
+   c.energy = a.SpMat().InnerProduct(x, x);
+   c.rhs = b*x;
+   c.tsize = fes.GetTrueVSize();
+   const SIPGResult r = SolveSIPG(mesh, p, false, terms, p0o);
+   c.l2 = r.l2;
+   c.h1 = r.h1;
+   return c;
+}
+
+DGCheck ParallelCheck(ParMesh &pmesh, int p, int p0o, FaceTerms terms)
+{
+   const nurbs::MeshExtension &mext = *pmesh.GetNURBSCore();
+   const Array<int> degrees = SpaceDegrees(mext, p, p0o);
+   auto *sext = new nurbs::SpaceExtension(
+      mext, nurbs::SpaceExtension::GeometryRespectingSpec(
+         mext, pmesh.GetNURBSGeometrySpec(), degrees), true);
+   NURBSFECollection fec(degrees.Max());
+   ParFiniteElementSpace fes(&pmesh, sext, &fec);
+   FunctionCoefficient u(SmoothU), f(SmoothF);
+   VectorFunctionCoefficient grad(pmesh.Dimension(), SmoothGrad);
+   ConstantCoefficient one(1.0);
+   ParBilinearForm a(&fes);
+   ParLinearForm b(&fes);
+   AddSIPG(a, b, terms, degrees.Max(), u, f, one);
+   a.Assemble();
+   a.Finalize();
+   b.Assemble();
+   std::unique_ptr<HypreParMatrix> A(a.ParallelAssemble());
+   std::unique_ptr<HypreParVector> B(b.ParallelAssemble());
+
+   DGCheck c;
+   {
+      const Array<int> &l2g = fes.GetNURBSCoreGlobalDofs();
+      Vector xl(fes.GetVSize()), X(fes.GetTrueVSize()), AX(X.Size());
+      for (int l = 0; l < xl.Size(); l++) { xl(l) = TestValue(l2g[l]); }
+      fes.GetRestrictionMatrix()->Mult(xl, X);
+      A->Mult(X, AX);
+      c.energy = InnerProduct(fes.GetComm(), AX, X);
+      c.rhs = InnerProduct(fes.GetComm(), *B, X);
+   }
+   c.tsize = fes.GlobalTrueVSize();
+
+   Vector X(fes.GetTrueVSize());
+   X = 0.0;
+   HypreSmoother M(*A, HypreSmoother::Jacobi);
+   CGSolver cg(fes.GetComm());
+   cg.SetRelTol(1e-14);
+   cg.SetAbsTol(0.0);
+   cg.SetMaxIter(20000);
+   cg.SetPrintLevel(-1);
+   cg.SetOperator(*A);
+   cg.SetPreconditioner(M);
+   cg.Mult(*B, X);
+   ParGridFunction x(&fes);
+   x.Distribute(X);
+   c.l2 = x.ComputeL2Error(u);
+   c.h1 = x.ComputeGradError(&grad);
+   return c;
+}
+
+/// The partitionings: whole patches, round robin (patches split), METIS.
+std::vector<Array<int>> Partitionings(const Mesh &mesh, int np)
+{
+   std::vector<Array<int>> parts(3);
+   const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
+   parts[0].SetSize(mesh.GetNE());
+   parts[1].SetSize(mesh.GetNE());
+   for (int e = 0; e < mesh.GetNE(); e++)
+   {
+      int ijk[3];
+      const int p = mext.GetElementPatch(e, ijk);
+      parts[0][e] = (int) ((long long) p*np/mext.NumPatches());
+      parts[1][e] = e % np;
+   }
+   return parts; // parts[2] empty: the default partitioning
+}
+
+void CompareChecks(const DGCheck &s, const DGCheck &p)
+{
+   REQUIRE(p.tsize == s.tsize);
+   REQUIRE(std::abs(p.energy - s.energy) <= 1e-11*std::abs(s.energy));
+   REQUIRE(std::abs(p.rhs - s.rhs) <= 1e-11*std::abs(s.rhs));
+   REQUIRE(std::abs(p.l2 - s.l2) <= 1e-7*s.l2);
+   REQUIRE(std::abs(p.h1 - s.h1) <= 1e-7*s.h1);
+}
+
+struct ParDGCase
+{
+   std::string name, file;
+   int ref;            // uniform refinements before detaching
+   std::string detach; // "all", or the topology faces
+   int p0r, p0g, p, p0o;
+   FaceTerms terms;
+};
+
+} // namespace
+
+TEST_CASE("NURBS DG parallel SIPG", "[NURBSDG][Parallel]")
+{
+   const int np = Mpi::WorldSize();
+   const std::vector<ParDGCase> cases =
+   {
+      {"matching 2D", data + "square-disc-nurbs.mesh", 1, "all", 1, -1, 2, -1, FaceTerms::Interface},
+      {"matching 2D, interior faces", data + "square-disc-nurbs.mesh", 1, "all", 1, -1, 2, -1, FaceTerms::Interior},
+      {"rotated 2D", nmeshes + "two-squares-nurbs-rot.mesh", 1, "all", 1, -1, 3, -1, FaceTerms::Interface},
+      {"nonmatching 2D", data + "square-disc-nurbs.mesh", 0, "all", 2, 3, 2, 3, FaceTerms::Interface},
+      {"mixed 2D", data + "square-disc-nurbs.mesh", 1, "8 10", 1, -1, 2, -1, FaceTerms::Interface},
+      {"nonmatching 3D", nmeshes + "two-cubes-nurbs-rot.mesh", 0, "all", 2, 2, 2, 3, FaceTerms::Interface}
+   };
+   for (const ParDGCase &c : cases)
+   {
+      auto Prepare = [&c](Mesh &mesh)
+      {
+         for (int l = 0; l < c.ref; l++) { mesh.UniformRefinement(); }
+         if (c.detach == "all") { mesh.DetachNURBSInterfaces(); }
+         else
+         {
+            Array<int> faces;
+            std::istringstream is(c.detach);
+            int f;
+            while (is >> f) { faces.Append(f); }
+            mesh.DetachNURBSInterfaces(faces);
+         }
+         if (c.p0g > 0) { ElevatePatchGeometry(mesh, 0, c.p0g); }
+         if (c.p0r > 1) { RefinePatchClasses(mesh, 0, c.p0r); }
+      };
+      Mesh mesh(c.file, 1, 1);
+      Prepare(mesh);
+
+      // the serial reference (on every rank), then one refinement of the
+      // serial and the parallel mesh
+      Mesh smesh(c.file, 1, 1);
+      Prepare(smesh);
+      smesh.UniformRefinement();
+      const DGCheck s = SerialCheck(smesh, c.p, c.p0o, c.terms);
+
+      std::vector<Array<int>> parts = Partitionings(mesh, np);
+      int nshared = 0;
+      for (int k = 0; k < (int) parts.size(); k++)
+      {
+         // interior face integrators: whole patches only (the face-neighbor
+         // data does not support faces shared inside a patch)
+         if (c.terms == FaceTerms::Interior && k > 0) { continue; }
+         // (no SECTION: it would redo the serial references per section)
+         INFO(c.name << ", partitioning " << k);
+         {
+            ParMesh pmesh(MPI_COMM_WORLD, mesh,
+                          parts[k].Size() ? parts[k].GetData() : nullptr);
+            pmesh.UniformRefinement();
+            REQUIRE(pmesh.GlobalNURBSInterfaceGap() < 1e-12);
+            const DGCheck p = ParallelCheck(pmesh, c.p, c.p0o, c.terms);
+            CompareChecks(s, p);
+            int ns = pmesh.GetNSharedNURBSInterfaceFaces(), gs;
+            MPI_Allreduce(&ns, &gs, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+            nshared += gs;
+         }
+      }
+      // some interface cells were on a rank boundary
+      INFO(c.name);
+      REQUIRE((np == 1 || nshared > 0));
+   }
+}
+
+#endif // MFEM_USE_MPI

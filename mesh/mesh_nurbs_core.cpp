@@ -747,30 +747,37 @@ void Mesh::SetNURBSInterfaceCellTransformations(
    FElTr.SetConfigurationMask(31);
 }
 
-real_t Mesh::NURBSInterfaceGap(int order) const
+real_t Mesh::NURBSInterfaceCellGap(FaceElementTransformations &FT,
+                                   int order) const
 {
-   const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
-   if (!ic) { return 0.0; }
-   FaceElementTransformations FT;
-   IsoparametricTransformation T1, T2;
-   const FiniteElement &tfe = nurbs::TraceElement(ic->FaceGeometry(),
-                                                  order + 1);
+   const FiniteElement &tfe =
+      nurbs::TraceElement(nurbs_icells->FaceGeometry(), order + 1);
    const IntegrationRule &ir = tfe.GetNodes();
    Vector x1(spaceDim), x2(spaceDim);
    real_t gap = 0.0;
-   for (int i = 0; i < ic->Size(); i++)
+   for (int j = 0; j < ir.GetNPoints(); j++)
+   {
+      IntegrationPoint e1, e2;
+      FT.Loc1.Transform(ir.IntPoint(j), e1);
+      FT.Loc2.Transform(ir.IntPoint(j), e2);
+      FT.Elem1->Transform(e1, x1);
+      FT.Elem2->Transform(e2, x2);
+      x1 -= x2;
+      gap = std::max(gap, x1.Normlinf());
+   }
+   return gap;
+}
+
+real_t Mesh::NURBSInterfaceGap(int order) const
+{
+   if (!GetNURBSInterfaceCells()) { return 0.0; }
+   FaceElementTransformations FT;
+   IsoparametricTransformation T1, T2;
+   real_t gap = 0.0;
+   for (int i = 0; i < nurbs_icell_local.Size(); i++)
    {
       GetNURBSInterfaceFaceTransformations(i, FT, T1, T2);
-      for (int j = 0; j < ir.GetNPoints(); j++)
-      {
-         IntegrationPoint e1, e2;
-         FT.Loc1.Transform(ir.IntPoint(j), e1);
-         FT.Loc2.Transform(ir.IntPoint(j), e2);
-         T1.Transform(e1, x1);
-         T2.Transform(e2, x2);
-         x1 -= x2;
-         gap = std::max(gap, x1.Normlinf());
-      }
+      gap = std::max(gap, NURBSInterfaceCellGap(FT, order));
    }
    return gap;
 }

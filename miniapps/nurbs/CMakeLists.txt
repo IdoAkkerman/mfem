@@ -347,6 +347,11 @@ if (MFEM_USE_MPI)
     LIBRARIES mfem)
     add_dependencies(nurbs_ex24p copy_miniapps_nurbs_data)
 
+  add_mfem_miniapp(nurbs_dgp
+    MAIN nurbs_dgp.cpp
+    LIBRARIES mfem)
+    add_dependencies(nurbs_dgp copy_miniapps_nurbs_data)
+
   if (MFEM_ENABLE_TESTING)
     add_test(NAME nurbs_ex1p_np=4
       COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
@@ -394,6 +399,31 @@ if (MFEM_USE_MPI)
     add_test(NAME nurbs_ex11p_np=4
       COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_ex11p> -no-vis
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_dgp_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_dgp> -no-vis -c 2
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_dgp_nonmatching_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_dgp> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/data/square-disc-nurbs.mesh
+      -o 2 -sr 0 -pr 1 -p0r 2 -p0o 3 -p0g 3 -c 2
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_dgp_mixed_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_dgp> -no-vis
+      -mode 1 -di "8 10" -part 1 -c 2
+      ${MPIEXEC_POSTFLAGS})
+
+    add_test(NAME nurbs_dgp_3d_np=4
+      COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} ${MFEM_MPI_NP}
+      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:nurbs_dgp> -no-vis
+      -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh
+      -o 2 -sr 0 -pr 0 -p0r 2 -p0o 3 -p0g 2 -c 2
       ${MPIEXEC_POSTFLAGS})
   endif()
 endif()
