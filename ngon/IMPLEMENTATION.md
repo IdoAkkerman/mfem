@@ -378,3 +378,27 @@ convergence table + ex1-type solve), registered in ctest and in the makefile
   rational spaces (Neumann data wrong on every rational new-core mesh).
 - Cap smoothness: NumPy study ngon/cap_study.py, results in
   ngon/CAP_STUDY.md: keep the C0 cap.
+
+### Milestone 3 (parallel 2D)
+- Partitioning: `Mesh::GenerateNURBSCorePartitioning` partitions the *user*
+  cells (n-gon cells and ordinary patches) with the generic partitioner of
+  a mesh made of the user cells; all blocks of an n-gon cell go to the
+  same rank. More parts than cells is refused with a clear message (an
+  n-gon cell is never split). The box partitioning of ordinary patches is
+  not used for meshes with n-gon cells.
+- P and R are built globally and replicated on every rank (they are small
+  and sparse; built from the patch knots only, so every rank computes the
+  same matrices).
+- Owner of a smooth DOF: the lowest rank that holds all C0 DOFs of its R
+  row (exists since all blocks of a cell are on one rank; ordinary DOFs
+  keep the usual owner). True DOF offsets follow from the owned counts.
+- `ParFiniteElementSpace::BuildTrueNURBSNGonDofs` builds the
+  HypreParMatrix P (rows: local C0 DOFs, columns: smooth true DOFs) and the
+  local R, and sets `nonconf_P = true` (as for nonconforming meshes), so
+  the generic code uses P/R. The C0 group communicator is kept for
+  `Synchronize`. `ldof_ltdof` is -1 everywhere (GetLocalTDofNumber is not
+  meaningful for n-gon spaces).
+- Serial spaces on a ParMesh (e.g. the weights space) stay plain C0
+  spaces.
+- Tested: serial == parallel (1e-9) for np = 1..4 (Dirichlet and Neumann,
+  p = 2, 3, parallel uniform refinement), ex1p on ngon-mixed.mesh.
