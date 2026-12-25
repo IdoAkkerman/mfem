@@ -24,6 +24,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -1253,6 +1254,367 @@ TEST_CASE("NGon extruded convergence", "[NURBSNew][NGon]")
       CHECK(rl2 > p + 1 - 0.3);
       CHECK(rh1 > p - 0.2);
    }
+}
+
+namespace
+{
+
+// Faces of the convex hull of @a X (vertex loops, counterclockwise seen from
+// outside), by brute force (small point sets only).
+std::vector<Array<int>> HullFaces(const std::vector<Vector> &X)
+{
+   const int n = static_cast<int>(X.size());
+   std::vector<Array<int>> faces;
+   std::set<std::vector<int>> seen;
+   auto Cross = [](const Vector &u, const Vector &v)
+   {
+      Vector w(3);
+      w(0) = u(1)*v(2) - u(2)*v(1);
+      w(1) = u(2)*v(0) - u(0)*v(2);
+      w(2) = u(0)*v(1) - u(1)*v(0);
+      return w;
+   };
+   for (int a = 0; a < n; a++)
+      for (int b = a + 1; b < n; b++)
+         for (int c = b + 1; c < n; c++)
+         {
+            Vector u(3), v(3);
+            subtract(X[b], X[a], u);
+            subtract(X[c], X[a], v);
+            Vector nr = Cross(u, v);
+            if (nr.Norml2() < 1e-10) { continue; }
+            nr /= nr.Norml2();
+            int pos = 0, neg = 0;
+            std::vector<int> on;
+            for (int k = 0; k < n; k++)
+            {
+               Vector d(3);
+               subtract(X[k], X[a], d);
+               const real_t s = d*nr;
+               if (s > 1e-9) { pos++; }
+               else if (s < -1e-9) { neg++; }
+               else { on.push_back(k); }
+            }
+            if ((pos && neg) || seen.count(on)) { continue; }
+            if (pos) { nr.Neg(); }
+            seen.insert(on);
+            Vector cen(3);
+            cen = 0.0;
+            for (int k : on) { cen.Add(1.0/on.size(), X[k]); }
+            Vector e1(3);
+            subtract(X[on[0]], cen, e1);
+            const Vector e2 = Cross(nr, e1);
+            std::vector<std::pair<real_t, int>> ang;
+            for (int k : on)
+            {
+               Vector d(3);
+               subtract(X[k], cen, d);
+               ang.push_back({std::atan2(d*e2, d*e1), k});
+            }
+            std::sort(ang.begin(), ang.end());
+            Array<int> f;
+            for (auto &x : ang) { f.Append(x.second); }
+            faces.push_back(f);
+         }
+   return faces;
+}
+
+// One tetrahedron; edge spans from the face halves @a x (x_a: the face
+// opposite corner a; n_ab = x_a + x_b).
+Mesh *Tet(int q, const int x[4], std::string *report = nullptr)
+{
+   nurbs::NGonMeshBuilder b(3);
+   b.SetDegree(q);
+   b.AddVertex(0.0, 0.0, 0.0);
+   b.AddVertex(1.2, 0.0, 0.0);
+   b.AddVertex(0.3, 1.0, 0.0);
+   b.AddVertex(0.4, 0.3, 1.1);
+   for (int i = 0; i < 4; i++)
+      for (int j = i + 1; j < 4; j++) { b.SetEdgeSpans(i, j, x[i] + x[j]); }
+   b.AddTet(Array<int>({0, 1, 2, 3}));
+   Mesh *m = b.Build();
+   if (report) { *report = b.Report(); }
+   return m;
+}
+
+// A hexahedron, a prism on its face x = 1, a tetrahedron on the prism's top
+// triangle (listed rotated); 4 spans on every edge.
+Mesh *HexPrismTet(int q)
+{
+   nurbs::NGonMeshBuilder b(3);
+   b.SetDegree(q);
+   b.SetDefaultSpans(4);
+   const real_t X[11][3] =
+   {
+      {0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1},
+      {0, 1, 1}, {2, 0.5, 0}, {2, 0.5, 1}, {1.5, 0.5, 1.8}
+   };
+   for (auto &x : X) { b.AddVertex(x[0], x[1], x[2]); }
+   b.AddHex(Array<int>({0, 1, 2, 3, 4, 5, 6, 7}));
+   b.AddPrism(Array<int>({1, 8, 2, 5, 9, 6}));
+   b.AddTet(Array<int>({9, 6, 5, 10}));
+   return b.Build();
+}
+
+// A dodecahedron (0) or truncated tetrahedron (1), 4 spans on every edge;
+// with @a attach, a pentagonal prism (a corner polyhedron) on face 0 of
+// the dodecahedron (its shared face listed rotated), and a hexahedron on a
+// side quadrilateral of the prism (a 4-piece composite interface).
+Mesh *Polyhedron3D(int which, int q, bool attach = false)
+{
+   std::vector<Vector> X;
+   if (which == 0)
+   {
+      const real_t f = (1 + std::sqrt(5.0))/2, g = 1/f;
+      for (int i : {-1, 1})
+         for (int j : {-1, 1})
+            for (int k : {-1, 1}) { X.push_back(Vector({real_t(i), real_t(j), real_t(k)})); }
+      for (int i : {-1, 1})
+         for (int j : {-1, 1})
+         {
+            X.push_back(Vector({0.0, i*g, j*f}));
+            X.push_back(Vector({i*g, j*f, 0.0}));
+            X.push_back(Vector({i*f, 0.0, j*g}));
+         }
+   }
+   else
+   {
+      // the permutations of (3, 1, 1) with an even number of minus signs
+      std::set<std::vector<int>> pts;
+      int p[3] = {1, 1, 3};
+      do
+      {
+         for (int s = 0; s < 8; s++)
+         {
+            const int m = (s & 1) + ((s >> 1) & 1) + ((s >> 2) & 1);
+            if (m % 2) { continue; }
+            pts.insert({(s & 1) ? -p[0] : p[0], (s & 2) ? -p[1] : p[1],
+                        (s & 4) ? -p[2] : p[2]});
+         }
+      }
+      while (std::next_permutation(p, p + 3));
+      for (auto &x : pts)
+      {
+         X.push_back(Vector({real_t(x[0]), real_t(x[1]), real_t(x[2])}));
+      }
+   }
+   const std::vector<Array<int>> faces = HullFaces(X);
+   nurbs::NGonMeshBuilder b(3);
+   b.SetDegree(q);
+   b.SetDefaultSpans(4);
+   for (auto &x : X) { b.AddVertex(x); }
+   b.AddPolyhedron(faces);
+   if (attach)
+   {
+      const Array<int> &F = faces[0];
+      const int k = F.Size();
+      Vector u(3), v(3), nrm(3);
+      subtract(X[F[1]], X[F[0]], u);
+      subtract(X[F[2]], X[F[0]], v);
+      nrm(0) = u(1)*v(2) - u(2)*v(1);
+      nrm(1) = u(2)*v(0) - u(0)*v(2);
+      nrm(2) = u(0)*v(1) - u(1)*v(0);
+      nrm /= nrm.Norml2();
+      Array<int> top(k), bot(k);
+      for (int i = 0; i < k; i++)
+      {
+         Vector y(X[F[i]]);
+         y.Add(1.0, nrm);
+         top[i] = b.AddVertex(y);
+         X.push_back(y);
+         bot[i] = F[(2*k - i + 2) % k]; // reversed and rotated
+      }
+      std::vector<Array<int>> pf = {bot, top};
+      for (int i = 0; i < k; i++)
+      {
+         pf.push_back(Array<int>({F[i], F[(i + 1) % k], top[(i + 1) % k], top[i]}));
+      }
+      b.AddPolyhedron(pf);
+      Vector e(3), m(3);
+      subtract(X[F[1]], X[F[0]], e);
+      m(0) = e(1)*nrm(2) - e(2)*nrm(1);
+      m(1) = e(2)*nrm(0) - e(0)*nrm(2);
+      m(2) = e(0)*nrm(1) - e(1)*nrm(0);
+      m /= m.Norml2();
+      const int q4[4] = {F[0], F[1], top[1], top[0]};
+      Array<int> h(8);
+      for (int i = 0; i < 4; i++)
+      {
+         h[i] = q4[i];
+         Vector y(X[q4[i]]);
+         y.Add(1.0, m);
+         h[i + 4] = b.AddVertex(y);
+         X.push_back(y);
+      }
+      b.AddHex(h);
+   }
+   return b.Build();
+}
+
+// P 1 = 1, P >= 0, R P = I, the geometry in the space, the linear patch
+// test, for p = q .. pmax; the v1.3 round trip; refinement keeps the volume.
+void Check3D(Mesh &m, int q, int pmax)
+{
+   REQUIRE(m.HasNURBSNGons());
+   CHECK(m.NURBSNGonGeometryError() < 1e-12);
+   const nurbs::NGonData &nd = *m.GetNURBSCore()->GetNGonData();
+   CHECK(!nd.HasDGComposite());
+   for (int p = q; p <= pmax; p++)
+   {
+      CAPTURE(p);
+      std::unique_ptr<FiniteElementCollection> fec(m.NewNaturalFECollection(p));
+      FiniteElementSpace fes(&m, fec.get());
+      const SparseMatrix &P = *fes.GetConformingProlongation();
+      const SparseMatrix &R = *fes.GetConformingRestriction();
+      Vector one(P.Width()), y(P.Height());
+      one = 1.0;
+      P.Mult(one, y);
+      y -= 1.0;
+      CHECK(y.Normlinf() < 1e-12);
+      real_t pmin = infinity();
+      for (int k = 0; k < P.NumNonZeroElems(); k++)
+      {
+         pmin = std::min(pmin, P.GetData()[k]);
+      }
+      CHECK(pmin > -1e-14);
+      std::unique_ptr<SparseMatrix> RP(Mult(R, P));
+      real_t erp = 0.0;
+      for (int i = 0; i < RP->Height(); i++)
+      {
+         for (int k = 0; k < RP->RowSize(i); k++)
+         {
+            const int j = RP->GetRowColumns(i)[k];
+            erp = std::max(erp, std::abs(RP->GetRowEntries(i)[k] -
+                                         (i == j ? 1.0 : 0.0)));
+         }
+      }
+      CHECK(erp < 1e-12);
+      const FiniteElementSpace *nfes = m.GetNodes()->FESpace();
+      FiniteElementSpace vfes(&m, fec.get(), 3, Ordering::byVDIM);
+      nurbs::TransferOperator T(*nfes->GetNURBSCore(), *vfes.GetNURBSCore(), 3,
+                                Ordering::byVDIM);
+      Vector xg(vfes.GetVSize()), t(vfes.GetTrueVSize()), z(xg.Size());
+      T.Mult(*m.GetNodes(), xg);
+      vfes.GetConformingRestriction()->Mult(xg, t);
+      vfes.GetConformingProlongation()->Mult(t, z);
+      z -= xg;
+      CHECK(z.Normlinf() < 1e-12*xg.Normlinf());
+      real_t l2, h1;
+      Solve(m, p, true, l2, h1);
+      CHECK(l2 < 1e-10);
+      CHECK(h1 < 1e-9);
+   }
+   std::ostringstream os;
+   os.precision(17);
+   m.Print(os);
+   std::istringstream is(os.str());
+   Mesh m2(is, 1, 1);
+   REQUIRE(m2.HasNURBSNGons());
+   REQUIRE(m2.GetNE() == m.GetNE());
+   GridFunction d(*m.GetNodes());
+   d -= *m2.GetNodes();
+   CHECK(d.Normlinf() < 1e-14);
+   {
+      std::unique_ptr<FiniteElementCollection> fec(m.NewNaturalFECollection(q));
+      FiniteElementSpace f1(&m, fec.get()), f2(&m2, fec.get());
+      REQUIRE(f1.GetTrueVSize() == f2.GetTrueVSize());
+      SparseMatrix D(*f1.GetConformingProlongation());
+      D.Add(-1.0, *f2.GetConformingProlongation());
+      CHECK(D.MaxNorm() < 1e-14);
+   }
+   const real_t vol = Volume(m);
+   Mesh mr(m);
+   mr.UniformRefinement();
+   CHECK(mr.NURBSNGonGeometryError() < 1e-12);
+   CHECK(Volume(mr) == MFEM_Approx(vol, 1e-11));
+}
+
+} // namespace
+
+TEST_CASE("NGon tetrahedron", "[NURBSNew][NGon]")
+{
+   // equal halves: the smooth space of tet_study.py (151 DOFs for p = 2)
+   const int eq[4] = {2, 2, 2, 2}, uneq[4] = {3, 2, 1, 2};
+   for (int q = 2; q <= 3; q++)
+   {
+      CAPTURE(q);
+      std::string rep;
+      std::unique_ptr<Mesh> m(Tet(q, eq, &rep));
+      if (q == 2)
+      {
+         std::unique_ptr<FiniteElementCollection> fec(m->NewNaturalFECollection(2));
+         FiniteElementSpace fes(m.get(), fec.get());
+         CHECK(fes.GetTrueVSize() == 151);
+      }
+      // volume |det|/6
+      CHECK(Volume(*m) == MFEM_Approx(1.2*1.0*1.1/6.0, 1e-11));
+      Check3D(*m, q, q + 1);
+   }
+   // unequal halves (the C0 trilinear split of this cell folds; the fit
+   // does not)
+   std::string rep;
+   std::unique_ptr<Mesh> m(Tet(2, uneq, &rep));
+   CHECK(rep.find("halves x = (3, 2, 1, 2)") != std::string::npos);
+Check3D(*m, 2, 2);
+}
+
+TEST_CASE("NGon hexahedron, prism and tetrahedron", "[NURBSNew][NGon]")
+{
+   for (int q = 2; q <= 3; q++)
+   {
+      CAPTURE(q);
+      std::unique_ptr<Mesh> m(HexPrismTet(q));
+      const nurbs::NGonData &nd = *m->GetNURBSCore()->GetNGonData();
+      REQUIRE(nd.NumNGons() == 2);
+      CHECK(nd.NGon(0).kind == nurbs::NGonKind::Extruded);
+      CHECK(nd.NGon(1).kind == nurbs::NGonKind::Corner);
+      REQUIRE(nd.NumComposite() == 1); // the hexahedron / prism face
+      CHECK(nd.Composite(0).side[0].size() + nd.Composite(0).side[1].size() == 3);
+      CHECK(Volume(*m) == MFEM_Approx(1.0 + 0.5 + 0.5*0.8/3.0, 1e-11));
+      Check3D(*m, q, 3);
+   }
+}
+
+TEST_CASE("NGon simple polyhedra", "[NURBSNew][NGon]")
+{
+   // dodecahedron, truncated tetrahedron; dodecahedron + pentagonal prism
+   // (glued on a rotated pentagon) + hexahedron (4-piece composite face)
+   for (int c = 0; c < 3; c++)
+   {
+      CAPTURE(c);
+      std::unique_ptr<Mesh> m(Polyhedron3D(c == 1 ? 1 : 0, 2, c == 2));
+      const nurbs::NGonData &nd = *m->GetNURBSCore()->GetNGonData();
+      CHECK(nd.NumNGons() == (c == 2 ? 2 : 1));
+      if (c == 2)
+      {
+         REQUIRE(nd.NumComposite() == 1);
+         CHECK(nd.Composite(0).conforming);
+         CHECK(nd.Composite(0).side[0].size() + nd.Composite(0).side[1].size() == 5);
+      }
+      Check3D(*m, 2, 2);
+   }
+}
+
+TEST_CASE("NGon tetrahedron convergence", "[NURBSNew][NGon]")
+{
+   const int eq[4] = {2, 2, 2, 2};
+   std::unique_ptr<Mesh> m(Tet(2, eq));
+   real_t l2o = 0, h1o = 0, rl2 = 0, rh1 = 0;
+   for (int l = 0; l <= 2; l++)
+   {
+      if (l) { m->UniformRefinement(); }
+      real_t l2, h1;
+      Solve(*m, 2, false, l2, h1);
+      if (l)
+      {
+         rl2 = std::log2(l2o/l2);
+         rh1 = std::log2(h1o/h1);
+      }
+      l2o = l2;
+      h1o = h1;
+   }
+   CHECK(rl2 > 3 - 0.3);
+   CHECK(rh1 > 2 - 0.2);
 }
 
 #ifdef MFEM_USE_MPI
