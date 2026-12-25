@@ -657,6 +657,14 @@ void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1,
    BilinearForm a(&fes);
    a.AddDomainIntegrator(new DiffusionIntegrator(&ir));
    a.AddDomainIntegrator(new MassIntegrator(&ir));
+   if (mesh.GetNumNURBSInterfaceFaces() > 0)
+   {
+      // DG interfaces (DG composite interfaces, the DG mode): SIPG
+      const real_t kappa = 2*(order + 1.0)*(order + 1.0);
+      auto *dg = new DGDiffusionIntegrator(-1.0, kappa);
+      dg->SetIntRule(&irb);
+      a.AddInterfaceFaceIntegrator(dg);
+   }
    a.Assemble();
    GridFunction x(&fes);
    x = 0.0;
@@ -1615,6 +1623,215 @@ TEST_CASE("NGon tetrahedron convergence", "[NURBSNew][NGon]")
    }
    CHECK(rl2 > 3 - 0.3);
    CHECK(rh1 > 2 - 0.2);
+}
+
+namespace
+{
+
+// Two triangles over the unit square, split along the diagonal (0, 1); the
+// halves put the cut of the diagonal at 2/3 from vertex 0 in the first and
+// at 1/3 in the second: a DG composite interface. With @a rev, the second
+// triangle is listed first. With @a nz > 0, extruded prisms (height 0.8,
+// @a nz layers of spans).
+Mesh *TwoCells(int q, bool rev, int nz = 0)
+{
+   nurbs::NGonMeshBuilder b(nz ? 3 : 2);
+   b.SetDegree(q);
+   const real_t X[4][2] = {{0, 0}, {1, 1}, {0, 1}, {1, 0}};
+   for (int k = 0; k < (nz ? 2 : 1); k++)
+   {
+      for (auto &x : X)
+      {
+         if (nz) { b.AddVertex(x[0], x[1], 0.8*k); }
+         else { b.AddVertex(x[0], x[1]); }
+      }
+   }
+   const int t[2][3] = {{0, 1, 2}, {1, 0, 3}};
+   for (int i = 0; i < 2; i++)
+   {
+      const int *c = t[rev ? 1 - i : i];
+      if (nz) { b.AddPrism(Array<int>({c[0], c[1], c[2], c[0] + 4, c[1] + 4, c[2] + 4})); }
+      else { b.AddPolygon({c[0], c[1], c[2]}); }
+   }
+   for (int k = 0; k < (nz ? 2 : 1); k++)
+   {
+      const int o = 4*k;
+      b.SetEdgeSpans(o + 0, o + 1, 3);
+      b.SetEdgeSpans(o + 1, o + 2, 3);
+      b.SetEdgeSpans(o + 2, o + 0, 2);
+      b.SetEdgeSpans(o + 0, o + 3, 3);
+      b.SetEdgeSpans(o + 3, o + 1, 2);
+   }
+   if (nz) { for (int i = 0; i < 4; i++) { b.SetEdgeSpans(i, i + 4, nz); } }
+   return b.Build();
+}
+
+// The rates of Solve() over @a levels uniform refinements, at the finest pair.
+void Rates(Mesh &m, int p, int levels, real_t &rl2, real_t &rh1)
+{
+   real_t l2o = 0, h1o = 0;
+   for (int l = 0; l <= levels; l++)
+   {
+      if (l) { m.UniformRefinement(); }
+      real_t l2, h1;
+      Solve(m, p, false, l2, h1);
+      if (l)
+      {
+         rl2 = std::log2(l2o/l2);
+         rh1 = std::log2(h1o/h1);
+      }
+      l2o = l2;
+      h1o = h1;
+   }
+}
+
+} // namespace
+
+TEST_CASE("NGon DG composite interfaces", "[NURBSNew][NGon]")
+{
+   // Stopgap (ngon/IMPLEMENTATION.md): the DG coupling of a composite
+   // interface in H1 is not the desired result; this checks that it works.
+   for (bool rev : {false, true})
+   {
+      for (int nz : {0, 2})
+      {
+         CAPTURE(rev, nz);
+         std::unique_ptr<Mesh> m(TwoCells(2, rev, nz));
+         const nurbs::NGonData &nd = *m->GetNURBSCore()->GetNGonData();
+         REQUIRE(nd.NumComposite() == 1);
+         CHECK(!nd.Composite(0).conforming);
+         CHECK(nd.HasDGComposite());
+         CHECK(nd.NeedsSmoothSpace());
+         CHECK(m->NURBSDGFallbackNote().find("DG") != std::string::npos);
+         // the overlay of the cuts at 1/3 and 2/3: 3 cells (x 2 in z)
+         CHECK(m->GetNumNURBSInterfaceFaces() == (nz ? 6 : 3));
+         CHECK(m->NURBSInterfaceGap() < 1e-14);
+         for (int p = 2; p <= 3; p++)
+         {
+            real_t l2, h1;
+            Solve(*m, p, true, l2, h1);
+            CHECK(l2 < 1e-11);
+            CHECK(h1 < 1e-11);
+         }
+         if (nz == 0)
+         {
+            real_t rl2 = 0, rh1 = 0;
+            Rates(*m, 2, 3, rl2, rh1);
+            CHECK(m->GetNumNURBSInterfaceFaces() == 24);
+            CHECK(rl2 > 3 - 0.1);
+            CHECK(rh1 > 2 - 0.1);
+         }
+      }
+   }
+}
+
+namespace
+{
+
+// -Delta u = 0 with u = 1 + x + 2 y (- z/2) on the boundary, SIPG on the
+// interface cells and the boundary, in the NURBS L2 space of degree p.
+real_t SolveL2PatchTest(Mesh &mesh, int p)
+{
+   const int dim = mesh.Dimension();
+   NURBS_L2FECollection fec(p);
+   FiniteElementSpace fes(&mesh, &fec);
+   FunctionCoefficient u([](const Vector &x)
+   {
+      return 1 + x(0) + 2*x(1) - ((x.Size() == 3) ? 0.5*x(2) : 0.0);
+   });
+   ConstantCoefficient one(1.0);
+   const real_t kappa = 2*(p + 1.0)*(p + 1.0);
+   const IntegrationRule &irb =
+      IntRules.Get(dim == 3 ? Geometry::SQUARE : Geometry::SEGMENT, 2*p + 4);
+   LinearForm b(&fes);
+   auto *bd = new DGDirichletLFIntegrator(u, one, -1.0, kappa);
+   bd->SetIntRule(&irb);
+   b.AddBdrFaceIntegrator(bd);
+   b.Assemble();
+   BilinearForm a(&fes);
+   a.AddDomainIntegrator(new DiffusionIntegrator);
+   for (int k = 0; k < 2; k++)
+   {
+      auto *dg = new DGDiffusionIntegrator(one, -1.0, kappa);
+      dg->SetIntRule(&irb);
+      if (k == 0) { a.AddInterfaceFaceIntegrator(dg); }
+      else { a.AddBdrFaceIntegrator(dg); }
+   }
+   a.Assemble();
+   a.Finalize();
+   GridFunction x(&fes);
+   x = 0.0;
+   GSSmoother M(a.SpMat());
+   CGSolver cg;
+   cg.SetOperator(a.SpMat());
+   cg.SetPreconditioner(M);
+   cg.SetRelTol(1e-14);
+   cg.SetAbsTol(0.0);
+   cg.SetMaxIter(100000);
+   cg.SetPrintLevel(0);
+   cg.Mult(b, x);
+   REQUIRE(cg.GetConverged());
+   return x.ComputeL2Error(u);
+}
+
+} // namespace
+
+TEST_CASE("NGon DG mode", "[NURBSNew][NGon]")
+{
+   const int eq[4] = {2, 2, 2, 2};
+   for (int which = 0; which < 4; which++)
+   {
+      CAPTURE(which);
+      std::unique_ptr<Mesh> m(which == 0 ? Mixed(2, 4) :
+                              which == 1 ? TwoCells(2, false) :
+                              which == 2 ? TwoCells(2, true, 2) : Tet(2, eq));
+      const int ne = m->GetNE();
+      int ninterior = 0;
+      {
+         const Mesh &topo = m->GetNURBSCore()->Topology();
+         for (int f = 0; f < topo.GetNumFaces(); f++)
+         {
+            int e1, e2;
+            topo.GetFaceElements(f, &e1, &e2);
+            if (e2 >= 0) { ninterior++; }
+         }
+      }
+      m->DetachNURBSInterfaces();
+      REQUIRE(m->HasNURBSNGons());
+      const nurbs::NGonData &nd = *m->GetNURBSCore()->GetNGonData();
+      CHECK(nd.NumNGons() == 0);
+      CHECK(!nd.NeedsSmoothSpace());
+      for (int i = 0; i < nd.NumComposite(); i++)
+      {
+         CHECK(!nd.Composite(i).conforming);
+      }
+      CHECK(m->GetNE() == ne);
+      CHECK(m->GetNURBSInterfaceCells()->NumFaces() == ninterior);
+      CHECK(m->NURBSInterfaceGap() < 1e-13);
+      // H1 blocks coupled by SIPG
+      for (int p = 2; p <= 3; p++)
+      {
+         CAPTURE(p);
+         real_t l2, h1;
+         Solve(*m, p, true, l2, h1);
+         CHECK(l2 < 1e-11);
+         CHECK(h1 < 1e-11);
+         // the space has no smooth prolongation: all local DOFs are true
+         std::unique_ptr<FiniteElementCollection> fec(
+            m->NewNaturalFECollection(p));
+         FiniteElementSpace fes(m.get(), fec.get());
+         CHECK(fes.GetTrueVSize() == fes.GetVSize());
+         // the NURBS L2 space of the DG mode
+         CHECK(SolveL2PatchTest(*m, p) < 1e-10);
+      }
+      if (which == 1)
+      {
+         real_t rl2 = 0, rh1 = 0;
+         Rates(*m, 2, 3, rl2, rh1);
+         CHECK(rl2 > 3 - 0.1);
+         CHECK(rh1 > 2 - 0.1);
+      }
+   }
 }
 
 #ifdef MFEM_USE_MPI
