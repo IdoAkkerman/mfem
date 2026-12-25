@@ -10,6 +10,7 @@
 // CONTRIBUTING.md for details.
 
 #include "ngon_builder.hpp"
+#include "ngon_builder_internal.hpp"
 #include "ngon.hpp"
 #include "mesh_ext.hpp"
 #include "spec.hpp"
@@ -34,9 +35,10 @@ namespace mfem
 namespace nurbs
 {
 
-/** Gram matrix of the @a d-th derivatives of the basis of @a k:
-    G(i, j) = int N_i^(d) N_j^(d) du (Gauss, exact). */
-static void Gram1D(const Knots &k, int d, SparseMatrix &G)
+namespace ngon_internal
+{
+
+void Gram1D(const Knots &k, int d, SparseMatrix &G)
 {
    const int p = k.Degree();
    const int n = k.NumBasis();
@@ -63,9 +65,6 @@ static void Gram1D(const Knots &k, int d, SparseMatrix &G)
    Gs.Finalize();
    G.Swap(Gs);
 }
-
-namespace
-{
 
 /** Solve n_i = s_(i-1) + s_(i+1) (edge i between corners i and i+1, s_j the
     spans of spoke j) for positive integers. Returns false if there is no
@@ -280,32 +279,6 @@ bool SameBreakpoints(const Vector &a, const Vector &b)
    return true;
 }
 
-/// Union-find with an orientation bit.
-struct FlipUF
-{
-   std::vector<int> par, flip;
-   explicit FlipUF(int n) : par(n), flip(n, 0)
-   { for (int i = 0; i < n; i++) { par[i] = i; } }
-   int Find(int x, int &f)
-   {
-      f = 0;
-      while (par[x] != x) { f ^= flip[x]; x = par[x]; }
-      return x;
-   }
-   void Union(int a, int b, int rel) // b's direction = a's ^ rel
-   {
-      int fa, fb;
-      const int ra = Find(a, fa), rb = Find(b, fb);
-      if (ra == rb)
-      {
-         MFEM_VERIFY((fa ^ fb) == rel, "inconsistent knot vector directions "
-                     "in the quadrilateral cells");
-         return;
-      }
-      par[rb] = ra;
-      flip[rb] = fa ^ fb ^ rel;
-   }
-};
 
 /// A piece of a 2D composite interface: the face of @a patch between its
 /// local reference points @a ra and @a rb, which lie at the interface
@@ -327,13 +300,15 @@ CompositePiece MakePiece2D(int patch, const real_t *ra, const real_t *rb,
 
 const real_t quad_ref[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
 
-} // namespace
+} // namespace ngon_internal
+
+using namespace ngon_internal;
 
 NGonMeshBuilder::NGonMeshBuilder(int dim_, int sdim_)
    : dim(dim_), sdim(sdim_ < 0 ? dim_ : sdim_)
 {
-   MFEM_VERIFY(dim == 2, "NGonMeshBuilder: dimension 2 only (3D cells follow "
-               "in later milestones)");
+   MFEM_VERIFY((dim == 2 && sdim >= 2 && sdim <= 3) || (dim == 3 && sdim == 3),
+               "NGonMeshBuilder: dimension 2 (space dimension 2 or 3) or 3");
 }
 
 int NGonMeshBuilder::AddVertex(const Vector &x)
@@ -356,6 +331,7 @@ int NGonMeshBuilder::AddVertex(real_t x, real_t y, real_t z)
 
 int NGonMeshBuilder::AddPolygon(const Array<int> &v, int attr)
 {
+   MFEM_VERIFY(dim == 2, "NGonMeshBuilder: AddPolygon is for 2D meshes");
    MFEM_VERIFY(v.Size() >= 3, "NGonMeshBuilder: a cell needs 3 vertices");
    Array<int> c;
    v.Copy(c);
@@ -391,6 +367,8 @@ int NGonMeshBuilder::Spans(int a, int b) const
 void NGonMeshBuilder::SetEdgeCurve(int v0, int v1, const Knots &knots,
                                    const DenseMatrix &cp)
 {
+   MFEM_VERIFY(dim == 2, "NGonMeshBuilder: edge curves are implemented in 2D "
+               "only (3D cells have straight edges)");
    MFEM_VERIFY(cp.Height() == sdim + 1 && cp.Width() == knots.NumBasis(),
                "NGonMeshBuilder: edge curve size");
    const std::pair<int, int> key(std::min(v0, v1), std::max(v0, v1));
@@ -401,7 +379,7 @@ void NGonMeshBuilder::SetEdgeCurve(int v0, int v1, const Knots &knots,
 Mesh *NGonMeshBuilder::Build()
 {
    report.clear();
-   return Build2D();
+   return (dim == 2) ? Build2D() : Build3D();
 }
 
 Mesh *NGonMeshBuilder::Build2D()

@@ -34,6 +34,7 @@ set(SRCS
   nurbs/interface.cpp
   nurbs/ngon.cpp
   nurbs/ngon_builder.cpp
+  nurbs/ngon_builder3d.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp

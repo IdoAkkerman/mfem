@@ -16,6 +16,7 @@
 #include "../../linalg/vector.hpp"
 #include "../../linalg/densemat.hpp"
 #include "knots.hpp"
+#include "../../fem/geom.hpp"
 
 #include <map>
 #include <string>
@@ -42,7 +43,19 @@ namespace nurbs
     least-squares fit, in the smooth space, of its C0 bilinear (trilinear)
     split. The Jacobian is checked.
 
-    2D cells: quadrilaterals (ordinary patches), triangles and polygons. */
+    2D cells: quadrilaterals (ordinary patches), triangles and polygons.
+    3D cells (straight edges, planar n-gon faces): hexahedra (ordinary
+    patches), tetrahedra and simple polyhedra (three edges at every corner;
+    one hex block per corner, one half per face, an edge (v, w) is
+    X_F(v) | rev(X_F(w)) with F(v) the face at v not containing it), and
+    prisms (the triangle's 2D blocks x the height, as ExtrudeNGonMesh).
+    Faces shared by two n-gon cells are glued if their cut data agree
+    (also rotated/reflected); quadrilateral faces against hexahedra are
+    composite interfaces (conforming if the hexahedron's knots are the
+    concatenated halves, else DG); other non-matching n-gon faces are
+    refused. Control points: faces first (harmonic in the smooth space,
+    edges fixed; quadrilateral faces bilinear), then the interiors
+    (harmonic, faces fixed); see ngon/TET_STUDY.md. */
 class NGonMeshBuilder
 {
 public:
@@ -77,6 +90,18 @@ public:
 
    /// Boundary attribute of the boundary edge (v0, v1) (default 1).
    void SetBoundaryAttribute(int v0, int v1, int attr);
+
+   /// 3D: a hexahedron (MFEM vertex order), an ordinary patch.
+   int AddHex(const Array<int> &v, int attr = 1);
+   /// 3D: a tetrahedron (MFEM vertex order, positive orientation).
+   int AddTet(const Array<int> &v, int attr = 1);
+   /// 3D: a prism (MFEM wedge order: bottom triangle, then top).
+   int AddPrism(const Array<int> &v, int attr = 1);
+   /** @brief 3D: a simple polyhedron (three edges at every corner) given by
+       its faces, each a vertex loop counterclockwise seen from outside. */
+   int AddPolyhedron(const std::vector<Array<int>> &faces, int attr = 1);
+   /// 3D: boundary attribute of the boundary face with these vertices.
+   void SetBoundaryAttribute(const Array<int> &face, int attr);
 
    /// Number of knot spans of the edge (v0, v1).
    void SetEdgeSpans(int v0, int v1, int n);
@@ -115,6 +140,17 @@ private:
 
    int Spans(int a, int b) const;
    Mesh *Build2D();
+
+   struct Cell3
+   {
+      Geometry::Type geom;
+      Array<int> v;                       ///< vertices
+      std::vector<std::vector<int>> faces; ///< outward vertex loops
+      int attr;
+   };
+   std::vector<Cell3> cells3;
+   std::map<std::vector<int>, int> bdr_attr3; // key: sorted face vertices
+   Mesh *Build3D();
 };
 
 /** @brief Extrude a 2D new-core NURBS mesh with n-gon cells (e.g. from
