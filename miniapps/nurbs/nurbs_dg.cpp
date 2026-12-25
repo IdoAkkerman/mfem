@@ -7,7 +7,9 @@
 //               nurbs_dg -m meshes/two-squares-nurbs-rot.mesh -o 2 -r 1 -c 3
 //               nurbs_dg -m ../../data/beam-quad-nurbs.mesh -o 2 -r 1 -p0r 3
 //                        -p0o 3 -c 3
-//               nurbs_dg -m ../../data/square-disc-nurbs.mesh -mode 1 -di "0"
+//               nurbs_dg -m ../../data/square-disc-nurbs.mesh -o 2 -p0r 2
+//                        -p0o 4 -p0g 3 -c 3
+//               nurbs_dg -m ../../data/square-disc-nurbs.mesh -mode 1 -di "8"
 //               nurbs_dg -m ../../data/beam-hex-nurbs.mesh -o 2 -r 1 -c 2
 //               nurbs_dg -m meshes/two-cubes-nurbs-rot.mesh -o 2 -p0r 2 -c 2
 //
@@ -32,8 +34,10 @@
 //
 //               After detaching, the two sides of an interface may differ:
 //               -p0r n splits every knot span of the knot classes of patch 0
-//               into n parts, and -p0o q gives these classes degree q, so
-//               the interfaces of patch 0 become nonmatching.
+//               into n parts, -p0o q gives these classes degree q in the
+//               solution space, and -p0g q raises the degree of the geometry
+//               there (exactly; the weights change), so the interfaces of
+//               patch 0 become nonmatching.
 //
 //               NOTE: in an H1 problem (-mode 1), a DG-coupled interface is
 //               a stopgap, used where the two sides cannot be matched. It is
@@ -87,9 +91,10 @@ int main(int argc, char *argv[])
    int order = 2;
    int ref = 2;
    int mode = 0;
-   const char *detach = "0";
+   const char *detach = "";
    int p0r = 1;
    int p0o = -1;
+   int p0g = -1;
    real_t sigma = -1.0;
    real_t kappa = -1.0;
    int levels = 1;
@@ -104,11 +109,14 @@ int main(int argc, char *argv[])
                   "(L2 NURBS space), 1: the interfaces -di detached (H1 with "
                   "DG interfaces), 2: nothing detached (H1).");
    args.AddOption(&detach, "-di", "--detach", "Mode 1: the topology faces to "
-                  "detach, e.g. \"0 2\".");
+                  "detach, e.g. \"8 10\" (default: the first interior face).");
    args.AddOption(&p0r, "-p0r", "--patch0-refine", "Split every knot span of "
                   "the knot classes of patch 0 into this many parts.");
    args.AddOption(&p0o, "-p0o", "--patch0-order", "Degree of the knot classes "
                   "of patch 0 (default: -o).");
+   args.AddOption(&p0g, "-p0g", "--patch0-geometry", "Raise the degree of "
+                  "the geometry in the knot classes of patch 0 to this value "
+                  "(exact; the weights change).");
    args.AddOption(&sigma, "-s", "--sigma", "-1: SIPG, 0: IIPG, 1: NIPG.");
    args.AddOption(&kappa, "-k", "--kappa", "Penalty (default (p_max+1)^2).");
    args.AddOption(&levels, "-c", "--levels", "Number of refinement levels "
@@ -135,6 +143,13 @@ int main(int argc, char *argv[])
       istringstream is(detach);
       int f;
       while (is >> f) { faces.Append(f); }
+      const Mesh &topo = mesh.GetNURBSCore()->Topology();
+      for (f = 0; faces.Size() == 0 && f < topo.GetNumFaces(); f++)
+      {
+         int e1, e2;
+         topo.GetFaceElements(f, &e1, &e2);
+         if (e2 >= 0) { faces.Append(f); }
+      }
       mesh.DetachNURBSInterfaces(faces);
    }
    const nurbs::MeshExtension *mext = mesh.GetNURBSCore();
@@ -169,6 +184,21 @@ int main(int argc, char *argv[])
          }
          mesh.InsertNURBSBreakpoints(c, add);
       }
+   }
+   if (p0g > 0)
+   {
+      mext = mesh.GetNURBSCore();
+      Array<int> degrees(mext->NumClasses());
+      for (int c = 0; c < degrees.Size(); c++)
+      {
+         degrees[c] = mesh.GetNURBSGeometrySpec().cls[c].degree;
+      }
+      for (int d = 0; d < dim; d++)
+      {
+         const int c = mext->PatchDirection(0, d).kclass;
+         degrees[c] = std::max(degrees[c], p0g);
+      }
+      mesh.ElevateNURBSGeometry(degrees);
    }
    for (int l = 0; l < ref; l++) { mesh.UniformRefinement(); }
 

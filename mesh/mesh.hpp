@@ -1565,6 +1565,12 @@ public:
        class @a kclass and move the Nodes exactly (as UniformRefinement()
        does). Spaces follow with Update(). Serial meshes only. */
    void InsertNURBSBreakpoints(int kclass, const Vector &values);
+   /** Raise the degree of the geometry to @a degrees[c] in knot class c
+       (at least the current degree), exactly: the Nodes and weights move to
+       the geometry-respecting space of the new degrees. With detached
+       interfaces the two sides of an interface can then have different
+       geometry degrees and weights. Serial meshes only. */
+   void ElevateNURBSGeometry(const Array<int> &degrees);
    /// The cells of the detached interfaces, or nullptr if there are none.
    const nurbs::InterfaceCells *GetNURBSInterfaceCells() const;
    /// Number of interface cells (0 if no interface is detached).

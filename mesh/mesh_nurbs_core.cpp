@@ -545,6 +545,58 @@ void Mesh::ReplaceNURBSCoreKeepGeometry(nurbs::MeshExtension *mext,
    NodesUpdated();
 }
 
+void Mesh::ElevateNURBSGeometry(const Array<int> &degrees)
+{
+   MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core NURBS space");
+#ifdef MFEM_USE_MPI
+   MFEM_VERIFY(!dynamic_cast<const ParMesh*>(this), "ElevateNURBSGeometry: "
+               "serial meshes only");
+#endif
+   const nurbs::MeshExtension &mext = *nurbs_core;
+   MFEM_VERIFY(degrees.Size() == mext.NumClasses(), "ElevateNURBSGeometry: "
+               "one degree per knot class is needed");
+   for (int c = 0; c < mext.NumClasses(); c++)
+   {
+      MFEM_VERIFY(degrees[c] >= nurbs_geom->cls[c].degree,
+                  "ElevateNURBSGeometry: the degree cannot be lowered");
+   }
+   const nurbs::SpaceSpec geom =
+      nurbs::SpaceExtension::GeometryRespectingSpec(mext, *nurbs_geom,
+                                                    degrees);
+   GridFunction *old_nodes = Nodes, *old_weights = nurbs_weights;
+   const int old_own_nodes = own_nodes;
+   *nurbs_geom = geom;
+   // spaces built before are invalid (the new spaces see the new sequence)
+   sequence++;
+
+   const int q = nurbs_geom->MaxDegree();
+   const int sdim = spaceDim;
+   auto *wfec = new NURBSFECollection(q);
+   auto *wsext = new nurbs::SpaceExtension(mext, *nurbs_geom, false);
+   nurbs_weights = new GridFunction(new FiniteElementSpace(this, wsext, wfec));
+   nurbs_weights->MakeOwner(wfec);
+   auto *nfec = new NURBSFECollection(q);
+   auto *nsext = new nurbs::SpaceExtension(mext, *nurbs_geom, true);
+   Nodes = new GridFunction(new FiniteElementSpace(this, nsext, nfec, sdim,
+                                                   Ordering::byVDIM));
+   Nodes->MakeOwner(nfec);
+   own_nodes = 1;
+
+   // exact: geometry-respecting elevation of the homogeneous coordinates
+   nurbs::TransferOperator TN(*old_nodes->FESpace()->GetNURBSCore(), *nsext,
+                              sdim, Ordering::byVDIM);
+   TN.Mult(*old_nodes, *Nodes);
+   nurbs::TransferOperator TW(*old_weights->FESpace()->GetNURBSCore(), *wsext,
+                              1, Ordering::byNODES);
+   TW.Mult(*old_weights, *nurbs_weights);
+   if (old_own_nodes) { delete old_nodes; }
+   delete old_weights;
+   delete nurbs_icells;
+   nurbs_icells = nullptr;
+   SetNURBSCoreVertices();
+   NodesUpdated();
+}
+
 void Mesh::GetNURBSCoreTraceTransformation(int e,
                                            IsoparametricTransformation &loc,
                                            Geometry::Type fgeom,

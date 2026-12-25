@@ -306,7 +306,8 @@ enum class FaceTerms { Interface, Interior, None };
 /** SIPG Poisson (Nitsche on the boundary) on @a mesh with the natural NURBS
     space of degree @a p (@a p0o in the classes of patch 0 if > 0). */
 SIPGResult SolveSIPG(Mesh &mesh, int p, bool linear,
-                     FaceTerms terms = FaceTerms::Interface, int p0o = -1)
+                     FaceTerms terms = FaceTerms::Interface, int p0o = -1,
+                     int qorder = -1)
 {
    const int dim = mesh.Dimension();
    const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
@@ -332,24 +333,42 @@ SIPGResult SolveSIPG(Mesh &mesh, int p, bool linear,
    ConstantCoefficient one(1.0);
    const real_t sigma = -1.0, kappa = (pmax + 1.0)*(pmax + 1.0);
 
+   // optional quadrature of order qorder everywhere
+   const IntegrationRule *eir = nullptr, *fir = nullptr;
+   if (qorder > 0)
+   {
+      eir = &IntRules.Get(mesh.GetElementGeometry(0), qorder);
+      fir = &IntRules.Get(dim == 2 ? Geometry::SEGMENT : Geometry::SQUARE,
+                          qorder);
+   }
+   auto Rule = [](NonlinearFormIntegrator *i, const IntegrationRule *ir)
+   {
+      if (ir) { i->SetIntRule(ir); }
+      return i;
+   };
+   auto LRule = [](LinearFormIntegrator *i, const IntegrationRule *ir)
+   {
+      if (ir) { i->SetIntRule(ir); }
+      return i;
+   };
+
    LinearForm b(&fes);
-   b.AddDomainIntegrator(new DomainLFIntegrator(f));
-   b.AddBdrFaceIntegrator(new DGDirichletLFIntegrator(u, one, sigma, kappa));
+   b.AddDomainIntegrator(LRule(new DomainLFIntegrator(f), eir));
+   b.AddBdrFaceIntegrator(LRule(new DGDirichletLFIntegrator(u, one, sigma,
+                                                            kappa), fir));
    b.Assemble();
 
+   auto DG = [&]()
+   {
+      return static_cast<BilinearFormIntegrator*>(
+                Rule(new DGDiffusionIntegrator(one, sigma, kappa), fir));
+   };
    BilinearForm a(&fes);
-   a.AddDomainIntegrator(new DiffusionIntegrator(one));
-   if (terms == FaceTerms::Interface)
-   {
-      a.AddInterfaceFaceIntegrator(new DGDiffusionIntegrator(one, sigma,
-                                                             kappa));
-   }
-   else if (terms == FaceTerms::Interior)
-   {
-      a.AddInteriorFaceIntegrator(new DGDiffusionIntegrator(one, sigma,
-                                                            kappa));
-   }
-   a.AddBdrFaceIntegrator(new DGDiffusionIntegrator(one, sigma, kappa));
+   a.AddDomainIntegrator(static_cast<BilinearFormIntegrator*>(
+                            Rule(new DiffusionIntegrator(one), eir)));
+   if (terms == FaceTerms::Interface) { a.AddInterfaceFaceIntegrator(DG()); }
+   else if (terms == FaceTerms::Interior) { a.AddInteriorFaceIntegrator(DG()); }
+   a.AddBdrFaceIntegrator(DG());
    a.Assemble();
    a.Finalize();
 
@@ -613,3 +632,132 @@ TEST_CASE("NURBS DG SIPG convergence, matching", "[NURBSDG]")
       REQUIRE(rh1 > c.p - 0.3);
    }
 }
+
+namespace
+{
+
+/// Raise the geometry degree of the knot classes of patch @a p to @a q.
+void ElevatePatchGeometry(Mesh &mesh, int p, int q)
+{
+   const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
+   Array<int> degrees(mext.NumClasses());
+   for (int c = 0; c < degrees.Size(); c++)
+   {
+      degrees[c] = mesh.GetNURBSGeometrySpec().cls[c].degree;
+   }
+   for (int d = 0; d < mesh.Dimension(); d++)
+   {
+      const int c = mext.PatchDirection(p, d).kclass;
+      degrees[c] = std::max(degrees[c], q);
+   }
+   mesh.ElevateNURBSGeometry(degrees);
+}
+
+struct NonmatchingCase
+{
+   std::string file;
+   int ref;   // uniform refinements before detaching
+   int p0r;   // split factor of the spans of the classes of patch 0
+   int p0g;   // geometry degree of the classes of patch 0 (-1: unchanged)
+   int p;     // degree
+   int p0o;   // degree of the classes of patch 0
+   int levels;
+};
+
+/// A mesh with every interface detached and patch 0 nonmatching.
+void MakeNonmatching(Mesh &mesh, const NonmatchingCase &c)
+{
+   for (int l = 0; l < c.ref; l++) { mesh.UniformRefinement(); }
+   mesh.DetachNURBSInterfaces();
+   if (c.p0g > 0) { ElevatePatchGeometry(mesh, 0, c.p0g); }
+   if (c.p0r > 1) { RefinePatchClasses(mesh, 0, c.p0r); }
+}
+
+} // namespace
+
+TEST_CASE("NURBS DG nonmatching interfaces", "[NURBSDG]")
+{
+   SECTION("geometry elevation is exact")
+   {
+      Mesh orig(data + "square-disc-nurbs.mesh", 1, 1);
+      orig.UniformRefinement();
+      Mesh mesh(orig);
+      mesh.DetachNURBSInterfaces();
+      ElevatePatchGeometry(mesh, 0, 4);
+      REQUIRE(GeometryDifference(orig, mesh) == MFEM_Approx(0.0, 1e-13));
+      REQUIRE(mesh.NURBSInterfaceGap() == MFEM_Approx(0.0, 1e-13));
+      // the weights of the two sides differ: degree 4 on patch 0
+      const nurbs::MeshExtension &mext = *mesh.GetNURBSCore();
+      REQUIRE(mesh.GetNURBSGeometrySpec().cls[mext.PatchDirection(0, 0).kclass]
+              .degree == 4);
+      REQUIRE(mesh.GetNURBSGeometrySpec().cls[mext.PatchDirection(1, 0).kclass]
+              .degree == 2);
+   }
+
+   // Different breakpoints, span counts, degrees and (geometry) weights on
+   // the two sides of the interfaces of patch 0.
+   const std::vector<NonmatchingCase> cases =
+   {
+      {data + "beam-quad-nurbs.mesh", 1, 3, -1, 2, 3, 3},
+      {data + "square-disc-nurbs.mesh", 1, 2, 3, 2, 4, 3},
+      {data + "square-disc-nurbs.mesh", 2, 3, 4, 3, 4, 2},
+      {nmeshes + "two-squares-nurbs-rot.mesh", 1, 3, 2, 3, 2, 3},
+      {data + "beam-hex-nurbs.mesh", 1, 2, 3, 2, 3, 2},
+      {nmeshes + "two-cubes-nurbs-rot.mesh", 1, 2, 2, 2, 3, 2}
+   };
+
+   SECTION("patch test: a linear solution is exact")
+   {
+      // Polynomial geometry (weights 1): the linear solution is in the space
+      // and every integral is exact, so SIPG reproduces it to round-off.
+      const std::vector<NonmatchingCase> poly =
+      {
+         {data + "beam-quad-nurbs.mesh", 1, 3, 3, 2, 3, 0},
+         {nmeshes + "two-squares-nurbs-rot.mesh", 1, 3, 2, 3, 2, 0},
+         {data + "beam-hex-nurbs.mesh", 1, 2, 3, 2, 3, 0},
+         {nmeshes + "two-cubes-nurbs-rot.mesh", 1, 2, 2, 2, 3, 0}
+      };
+      for (const NonmatchingCase &c : poly)
+      {
+         CAPTURE(c.file, c.p, c.p0o);
+         Mesh mesh(c.file, 1, 1);
+         MakeNonmatching(mesh, c);
+         REQUIRE(mesh.NURBSInterfaceGap() == MFEM_Approx(0.0, 1e-13));
+         SIPGResult r = SolveSIPG(mesh, c.p, true, FaceTerms::Interface, c.p0o);
+         CAPTURE(r.l2, r.h1);
+         REQUIRE(r.l2 < 1e-10);
+         REQUIRE(r.h1 < 1e-9);
+      }
+      // Rational geometry: the linear solution is in the space, but Gauss
+      // quadrature of the rational integrands is not exact, so the error is
+      // the quadrature error; it falls quickly with the quadrature order.
+      const NonmatchingCase c = cases[1];
+      Mesh mesh(c.file, 1, 1);
+      MakeNonmatching(mesh, c);
+      SIPGResult r0 = SolveSIPG(mesh, c.p, true, FaceTerms::Interface,
+                                c.p0o);
+      SIPGResult r16 = SolveSIPG(mesh, c.p, true, FaceTerms::Interface,
+                                 c.p0o, 16);
+      CAPTURE(r0.l2, r16.l2);
+      REQUIRE(r0.l2 < 1e-4);
+      REQUIRE(r16.l2 < 1e-10);
+      REQUIRE(r16.h1 < 1e-9);
+   }
+
+   SECTION("optimal convergence")
+   {
+      for (const NonmatchingCase &c : cases)
+      {
+         CAPTURE(c.file, c.p, c.p0o);
+         Mesh mesh(c.file, 1, 1);
+         MakeNonmatching(mesh, c);
+         real_t rl2 = 0.0, rh1 = 0.0;
+         Rates(mesh, c.p, c.levels, rl2, rh1, c.p0o);
+         const int pmin = std::min(c.p, c.p0o);
+         CAPTURE(rl2, rh1);
+         REQUIRE(rl2 > pmin + 1 - 0.3);
+         REQUIRE(rh1 > pmin - 0.3);
+      }
+   }
+}
+
