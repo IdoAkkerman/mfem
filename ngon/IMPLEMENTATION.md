@@ -307,3 +307,53 @@ convergence table + ex1-type solve), registered in ctest and in the makefile
 6b. Pyramid: NumPy comparison (`ngon/pyramid_study.py`), C++, hex + pyramid
    + tet mesh, base DG-coupled.
 7. Parallel 3D: np = 1, 2, 4 identical.
+
+## 8. As built
+
+### Milestone 1 (triangle, serial)
+
+- **Cap rule (changed from section 2).** The rule "k = min(p-1, k_g),
+  m_0 = n_0 - (k+1) of the space's own coarse knots" is wrong for p > q:
+  the order-p space then did not contain the degree-q geometry
+  (|PRx - x|/|x| = 5e-3, patch test failed, rates ~p/2). The cap is now
+  defined by the **geometry**: at the coarse level the geometry (degree q,
+  continuity k_g across the cuts) has the smooth rows m_0 = n_0^g - (k_g+1);
+  a row j of any space (degree p, its knots K) is smooth iff, in the exact
+  1D transfer T (Transfer1D) from the coarse geometry knots K_0^g to K, row j
+  depends only on geometry rows < m_0 (and it does not overlap the rows of
+  the neighbouring cuts, m <= n - (k+1)). For p = q this is exactly the
+  design's t_c rule (checked against verify_design.py on refined meshes);
+  for p > q it keeps the geometry in the space (tested to 1e-12) and the
+  spaces nested (T is non-negative and banded, so smooth rows of a coarse
+  space map to smooth rows of the refined one). `SmoothProlongation` takes
+  the geometry spec (`Mesh::GetNURBSGeometrySpec()`).
+- **Interior control points (design open question 1).** The least-squares
+  fit to the C0 bilinear split gave a negative Jacobian for unequal halves
+  (halves (3,2,1), q = 3). The default is now a **harmonic fit**: minimise
+  the parametric Dirichlet energy sum_blocks int |grad_xi x|^2 over the free
+  smooth DOFs, boundary of the cell fixed (the bilinear split of the cell's
+  boundary edges; edge curves: milestone 2). Least squares stays available
+  (`NGonMeshBuilder::SetFit`). Jacobian min/max ratio of the test triangle:
+  0.24 (halves 1,1,1, q = 2), 0.10 (2,1,1, q = 3), 0.07 (3,2,1, q = 3),
+  0.0017 (3,3,3 with the graded cap 0.25: the cap blocks are small).
+- **File format (deviation from section 4).** v1.3 = the complete v1.2 file
+  of the *expanded* patch topology (elements, boundary, edges with knot
+  classes, vertices, patches, inserted_breakpoints) followed by the n-gon
+  sections `ngon_user_topology` (dimension, user cells as vertex loops,
+  user boundary, user vertex coordinates), `ngon_cell_patches`,
+  `ngon_cells` (element kind continuity geometry nblocks blocks nhalves
+  halves ncuts cuts) and `composite_interfaces` (user face, conforming|dg,
+  pyramid flag, pieces). Writing the expanded topology reuses the v1.1/v1.2
+  reader and the legacy translation unchanged and makes the patch order
+  explicit; the user topology is kept for the conforming/DG decisions and
+  for output. The reader refuses the old core, checks the cell data
+  against the knot classes (`NGonData::Verify`: blocks carrying the same
+  half have the same class and orientation), the composite knots (when P
+  is built: the trace knots must match), and P R x = x for the geometry
+  (1e-10), and prints the DG note. It does not yet recompute the
+  conforming/DG decision from the user topology (open).
+- **Cell/space plumbing.** `FiniteElementSpace::UpdateNURBSCore` sets cP/cR
+  for serial spaces; a `ParFiniteElementSpace` on an n-gon mesh aborts
+  ("not implemented yet") until milestone 3. Paths that assumed
+  `Nonconforming()` implies an NCMesh are guarded (GetEssentialVDofs,
+  boundary closure, GridFunction/ComplexGridFunction load paths).
