@@ -485,3 +485,73 @@ convergence table + ex1-type solve), registered in ctest and in the makefile
   glued on a rotated pentagon) + hexahedron on a prism side (4-piece
   conforming composite): P 1 = 1, P >= 0, R P = I, geometry in the spaces,
   linear patch test, round trip, refinement keeps the volume; tet rates.
+
+### Milestone 5b (DG fallback, DG mode)
+- DG composite interfaces become `nurbs::InterfaceCells` (after the cells of
+  the detached faces): for every pair of pieces of the two sides whose
+  rectangles overlap in the interface frame, the normalized breakpoints of
+  both pieces' patches are mapped affinely to the frame and merged on the
+  overlap; the cells are the products. Each cell records the composite
+  (`InterfaceCell::composite`). The corner order is chosen so that the
+  normal (computed in side 0's reference space, positive Jacobians) points
+  out of side 0. `Mesh::GetNURBSInterfaceCells()` builds them when
+  `MeshExtension::HasDGInterfaces()`; the nurbs-dg forms
+  (`AddInterfaceFaceIntegrator`, interior face integrators) and the parallel
+  shared-cell exchange use them unchanged. The DG coupling of a composite
+  in H1 is a stopgap (documented in interface.hpp, ngon.hpp, the generator
+  note and the report).
+- **DG mode**: `Mesh::DetachNURBSInterfaces()` on an n-gon mesh detaches
+  every interior face of the expanded topology (also the cuts and the glued
+  faces of n-gon cells), forgets the n-gon cells (`NGonData::MakeDG`) and
+  makes every composite DG. `NGonData::NeedsSmoothSpace()` is then false:
+  no smooth prolongation (P = I), NURBS L2 spaces are allowed (H(curl),
+  H(div) still refused), `NURBSNGonGeometryError()` is 0. Detaching a
+  subset of faces on an n-gon mesh is allowed only between ordinary
+  patches (the n-gon cells stay).
+- nurbs_ngon: `-m square2` (two triangles whose cuts of the diagonal differ:
+  a DG composite), `-dg` (DG mode); SIPG (sigma = -1, kappa = 2(p+1)^2) on
+  the interface cells whenever there are any.
+- Tested: two triangles and two prisms with a DG composite (both side
+  orders; 3 / 6 interface cells, gap 4e-16), patch test p = 2, 3 (1e-14),
+  rates 3.04 / 2.02 (L2 / H1, p = 2); DG mode on the mixed mesh, the two
+  triangles, the extruded prisms and a tet: H1 patch test, P = I, NURBS L2
+  space with Dirichlet SIPG patch test, rates.
+
+### Milestone 6b (pyramid)
+- NumPy first: `ngon/pyramid_study.py`, `ngon/PYRAMID_STUDY.md`: two tets
+  (split along the base diagonal) vs a collapsed hexahedron: both optimal
+  L2 rates; the collapsed hex is singular at the apex (Jacobian ratio ~h^2)
+  and needs degenerate patches. Choice: two tets.
+- `NGonMeshBuilder::AddPyramid(v)` (MFEM order: base, apex): two tets
+  (v0, v1, v2, v4), (v0, v2, v3, v4) through the tet construction, 8
+  blocks, two `NGonCell`s of kind `Pyramid` (geometry PYRAMID) with the
+  same user element (a PYRAMID element of the user topology, whose cell
+  patches are the 8 blocks). The halves of the two tets agree on the inner
+  triangle by construction, so it always glues. Lateral faces behave as tet
+  faces (glue to tets, prism triangles, other pyramids when the cut data
+  agree).
+- **Base (deviation, open question).** The base may be on the boundary
+  (one quadrilateral boundary element of the user topology; its boundary
+  attribute applies to both triangles) or glued to the base of another
+  pyramid split along the same diagonal (octahedron). A base shared with a
+  quadrilateral face (hexahedron, prism side, polyhedron face) is refused
+  with a message: its DG coupling would need an overlay of the neighbour's
+  face with the 6 sub-quads of the two base triangles, which are neither
+  frame rectangles nor affinely parametrized in the frame. So decision 2's
+  "base quad always DG-coupled" is not met; needs further research.
+- Tested: pyramid, pyramid + tet on a lateral face, two pyramids sharing
+  the base: P 1 = 1, P >= 0, R P = I, geometry in the spaces p = 2, 3,
+  patch test, round trip, refinement keeps the volume (exact volumes);
+  rates 3.21 / 2.08 (p = 2).
+
+### Milestone 7 (parallel 3D)
+- Nothing new in the library: the parallel construction of milestone 3
+  (user-cell partitioning, replicated global P/R, owner rule) is dimension
+  generic, and the DG cells (composite and DG mode) use the nurbs-dg
+  parallel exchange. `ParFiniteElementSpace` builds the n-gon true DOFs
+  only when `NeedsSmoothSpace()`.
+- Tested (`NGon parallel 3D and DG`, np = 1, 2, 4; meshes with fewer user
+  cells than ranks skipped): extruded mixed mesh (8 cells), hex + prism +
+  tet + hex (4 cells), two triangles / two prisms with a DG composite, the
+  DG mode of the mixed mesh, pyramid + tet: serial and parallel true size
+  equal, L2 and H1 errors equal to 1e-9.
