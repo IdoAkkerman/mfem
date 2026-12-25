@@ -402,3 +402,40 @@ convergence table + ex1-type solve), registered in ctest and in the makefile
   spaces.
 - Tested: serial == parallel (1e-9) for np = 1..4 (Dirichlet and Neumann,
   p = 2, 3, parallel uniform refinement), ex1p on ngon-mixed.mesh.
+
+### Milestone 4 (prisms and extruded n-gons, with hexahedra)
+- Generator: `nurbs::ExtrudeNGonMesh(mesh2d, levels, spans, bottom_attr,
+  top_attr)` (mesh/nurbs/ngon_builder.hpp) extrudes a 2D n-gon mesh (from
+  `NGonMeshBuilder`, or read from a v1.3 file) into layers: quadrilaterals
+  become hexahedra, triangles prisms, polygons extruded polygons (user
+  topology: HEXAHEDRON, PRISM, POLYHEDRON). Expanded topology: every 2D
+  patch x every layer is a hex patch (directions 0, 1 from 2D, 2 = z).
+  Cells: `NGonKind::Extruded`, halves per block (h0, h1, -1); cuts as in
+  2D. Composite interfaces: the 2D ones on every layer, the user face is
+  the side quad; pieces get axis 1 = patch direction 2 (z, full, [0, 1]).
+  Cells of neighbouring layers share their faces (glued; the rows on a
+  shared face are generated once). The z map is linear (degree q, uniform
+  spans per layer), so the geometry is the 2D smooth geometry times a
+  polynomial in z: in the smooth space exactly.
+- `SmoothProlongation` needed no change: the rows loop runs over all
+  running directions (z rows: all indices) and the composite code over
+  both interface axes (z: single piece, identity transfer).
+- File format: the element lines of `ngon_user_topology` now use the
+  "MFEM mesh v1.4" (ngon-geom) syntax `<attr> <geometry> <vertices>`
+  (POLYGON 16 / POLYHEDRON 17 with their counts), as in the plan, for 2D
+  and 3D (the two 2D sample meshes were converted). Mesh::PrintElement /
+  ReadElement are used (NGonData is a friend of Mesh).
+- File knot vectors in 3D: an edge of the expanded topology can be shared
+  by two patches on the two sides of a crack (the vertical edges of an
+  extruded n-gon next to a hexahedron); EntityCopies gives it two copies in
+  two knot classes, but the file has one knot vector per topology edge
+  (and the legacy reader checks that per patch). The writer
+  (`Mesh::MergeNGonFileKnotVectors`, n-gon meshes in 3D only) merges such
+  classes into one file knot vector after checking that their knots
+  agree. The reader derives the classes from the topology again (the same
+  ones) and their knots from the patches, so the round trip is exact.
+- Tested: P 1 = 1, P >= 0, R P = I, geometry in the spaces p = q, q+1,
+  linear patch test, v1.3 round trip (nodes and P), refinement keeps the
+  volume, for prisms + hexahedra and pentagon/hexagon prisms + triangle
+  prism + hexahedron, q = 2, 3; rates of a prism with 2 layers. The miniapp
+  `nurbs_ngon -ez N` runs all 2D meshes extruded.
