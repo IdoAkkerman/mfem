@@ -11,7 +11,11 @@
 
 #include "ngon.hpp"
 #include "../mesh.hpp"
+#include "../polygon.hpp"
+#include "../../general/text.hpp"
+#include "mesh_ext.hpp"
 
+#include <array>
 #include <sstream>
 
 namespace mfem
@@ -147,6 +151,314 @@ void NGonData::FinalizeMaps(int npatches)
    for (int p = 0; p < npatches; p++)
    {
       MFEM_VERIFY(patch_cell[p] >= 0, "patch " << p << " belongs to no cell");
+   }
+}
+
+// ---------------------------------------------------------------------------
+// File sections of "MFEM NURBS mesh v1.3" (ngon/IMPLEMENTATION.md, section 5)
+
+static void ExpectIdent(std::istream &is, const char *ident)
+{
+   skip_comment_lines(is, '#');
+   std::string s;
+   is >> s;
+   MFEM_VERIFY(s == ident, "NURBS mesh v1.3: expected '" << ident
+               << "', found '" << s << "'");
+}
+
+void NGonData::Print(std::ostream &os) const
+{
+   const Mesh &m = *cells;
+   const int dim = m.Dimension(), sdim = m.SpaceDimension();
+   MFEM_VERIFY(dim == 2, "NGonData::Print: only 2D cells are implemented");
+   Array<int> v;
+   os << "\nngon_user_topology\n" << dim << ' ' << sdim << '\n'
+      << "elements\n" << m.GetNE() << '\n';
+   for (int e = 0; e < m.GetNE(); e++)
+   {
+      m.GetElementVertices(e, v);
+      os << m.GetAttribute(e) << ' ' << v.Size();
+      for (int i : v) { os << ' ' << i; }
+      os << '\n';
+   }
+   os << "boundary\n" << m.GetNBE() << '\n';
+   for (int b = 0; b < m.GetNBE(); b++)
+   {
+      m.GetBdrElementVertices(b, v);
+      os << m.GetBdrAttribute(b) << ' ' << v.Size();
+      for (int i : v) { os << ' ' << i; }
+      os << '\n';
+   }
+   os << "vertices\n" << m.GetNV() << '\n';
+   for (int i = 0; i < m.GetNV(); i++)
+   {
+      const real_t *x = m.GetVertex(i);
+      for (int d = 0; d < sdim; d++) { os << (d ? " " : "") << x[d]; }
+      os << '\n';
+   }
+
+   os << "\nngon_cell_patches\n" << cell_patches.size() << '\n';
+   for (const Array<int> &cp : cell_patches)
+   {
+      os << cp.Size();
+      for (int p : cp) { os << ' ' << p; }
+      os << '\n';
+   }
+
+   os << "\nngon_cells\n" << ngons.size() << '\n';
+   os << "# element kind continuity geometry nblocks blocks... nhalves\n"
+      << "# half(block, dir)... ncuts (block0 dir0 block1 dir1)...\n";
+   for (const NGonCell &c : ngons)
+   {
+      os << c.element << ' ' << NGonKindName(c.kind) << ' ' << c.continuity
+         << ' ' << int(c.geom) << ' ' << c.blocks.Size();
+      for (int b : c.blocks) { os << ' ' << b; }
+      os << ' ' << c.nhalves;
+      for (int h : c.half) { os << ' ' << h; }
+      os << ' ' << c.cuts.size();
+      for (const NGonCut &k : c.cuts)
+      {
+         os << ' ' << k.block[0] << ' ' << k.dir[0] << ' ' << k.block[1] << ' '
+            << k.dir[1];
+      }
+      os << '\n';
+   }
+
+   os << "\ncomposite_interfaces\n" << composite.size() << '\n';
+   os << "# user_face conforming|dg pyramid_base, then per side: npieces and\n"
+      << "# per piece: patch normal_dir normal_side dir0 dir1 sgn0 sgn1 lo0 "
+      "lo1 hi0 hi1\n";
+   for (const CompositeInterface &I : composite)
+   {
+      os << I.user_face << ' ' << (I.conforming ? "conforming" : "dg") << ' '
+         << int(I.pyramid_base);
+      for (int s = 0; s < 2; s++)
+      {
+         os << "\n  " << I.side[s].size();
+         for (const CompositePiece &q : I.side[s])
+         {
+            os << "  " << q.patch << ' ' << q.normal_dir << ' ' << q.normal_side
+               << ' ' << q.dir[0] << ' ' << q.dir[1] << ' ' << q.sgn[0] << ' '
+               << q.sgn[1] << ' ' << q.lo[0] << ' ' << q.lo[1] << ' ' << q.hi[0]
+               << ' ' << q.hi[1];
+         }
+      }
+      os << '\n';
+   }
+}
+
+NGonData *NGonData::Load(std::istream &is)
+{
+   ExpectIdent(is, "ngon_user_topology");
+   int dim, sdim;
+   is >> dim >> sdim;
+   MFEM_VERIFY(is.good() && dim == 2 && sdim >= 2 && sdim <= 3,
+               "NURBS mesh v1.3: invalid 'ngon_user_topology' (only 2D cells "
+               "are implemented)");
+   ExpectIdent(is, "elements");
+   int ne;
+   is >> ne;
+   MFEM_VERIFY(is.good() && ne > 0, "NURBS mesh v1.3: invalid elements");
+   std::vector<std::pair<int, Array<int>>> el(ne);
+   for (auto &e : el)
+   {
+      int n;
+      is >> e.first >> n;
+      MFEM_VERIFY(is.good() && n >= 3, "NURBS mesh v1.3: invalid element");
+      e.second.SetSize(n);
+      for (int &i : e.second) { is >> i; }
+   }
+   ExpectIdent(is, "boundary");
+   int nb;
+   is >> nb;
+   MFEM_VERIFY(is.good() && nb >= 0, "NURBS mesh v1.3: invalid boundary");
+   std::vector<std::array<int, 3>> be(nb);
+   for (auto &b : be)
+   {
+      int n;
+      is >> b[0] >> n >> b[1] >> b[2];
+      MFEM_VERIFY(is.good() && n == 2, "NURBS mesh v1.3: invalid boundary "
+                  "element");
+   }
+   ExpectIdent(is, "vertices");
+   int nv;
+   is >> nv;
+   MFEM_VERIFY(is.good() && nv > 0, "NURBS mesh v1.3: invalid vertices");
+   Mesh m(dim, nv, ne, nb, sdim);
+   std::vector<real_t> x(sdim);
+   for (int i = 0; i < nv; i++)
+   {
+      for (real_t &c : x) { is >> c; }
+      m.AddVertex(x.data());
+   }
+   for (auto &e : el)
+   {
+      for (int i : e.second)
+      {
+         MFEM_VERIFY(0 <= i && i < nv, "NURBS mesh v1.3: invalid vertex");
+      }
+      if (e.second.Size() == 3) { m.AddTriangle(e.second.GetData(), e.first); }
+      else if (e.second.Size() == 4) { m.AddQuad(e.second.GetData(), e.first); }
+      else { m.AddElement(new Polygon(e.second, e.first)); }
+   }
+   for (auto &b : be) { m.AddBdrSegment(b[1], b[2], b[0]); }
+   MFEM_VERIFY(!is.fail(), "NURBS mesh v1.3: invalid 'ngon_user_topology'");
+   m.FinalizeTopology(false);
+
+   std::unique_ptr<NGonData> nd(new NGonData(m));
+   ExpectIdent(is, "ngon_cell_patches");
+   int nc;
+   is >> nc;
+   MFEM_VERIFY(is.good() && nc == ne, "NURBS mesh v1.3: invalid "
+               "'ngon_cell_patches'");
+   for (int c = 0; c < nc; c++)
+   {
+      int n;
+      is >> n;
+      MFEM_VERIFY(is.good() && n > 0, "NURBS mesh v1.3: invalid "
+                  "'ngon_cell_patches'");
+      Array<int> cp(n);
+      for (int &p : cp) { is >> p; }
+      nd->SetCellPatches(c, cp);
+   }
+
+   ExpectIdent(is, "ngon_cells");
+   int ng;
+   is >> ng;
+   MFEM_VERIFY(is.good() && ng >= 0, "NURBS mesh v1.3: invalid 'ngon_cells'");
+   for (int g = 0; g < ng; g++)
+   {
+      skip_comment_lines(is, '#');
+      NGonCell c;
+      std::string kind;
+      int geom, nbl, ncut;
+      is >> c.element >> kind >> c.continuity >> geom >> nbl;
+      MFEM_VERIFY(is.good() && 0 <= c.element && c.element < ne && nbl > 0,
+                  "NURBS mesh v1.3: invalid n-gon cell " << g);
+      c.kind = NGonKindFromName(kind);
+      c.geom = Geometry::Type(geom);
+      c.blocks.SetSize(nbl);
+      for (int &b : c.blocks) { is >> b; }
+      is >> c.nhalves;
+      c.half.SetSize(nbl*dim);
+      for (int &h : c.half)
+      {
+         is >> h;
+         MFEM_VERIFY(-1 <= h && h < c.nhalves, "NURBS mesh v1.3: invalid "
+                     "half in n-gon cell " << g);
+      }
+      is >> ncut;
+      MFEM_VERIFY(is.good() && ncut >= 0, "NURBS mesh v1.3: invalid n-gon "
+                  "cell " << g);
+      c.cuts.resize(ncut);
+      for (NGonCut &k : c.cuts)
+      {
+         is >> k.block[0] >> k.dir[0] >> k.block[1] >> k.dir[1];
+         for (int s = 0; s < 2; s++)
+         {
+            MFEM_VERIFY(0 <= k.block[s] && k.block[s] < nbl && 0 <= k.dir[s]
+                        && k.dir[s] < dim, "NURBS mesh v1.3: invalid cut in "
+                        "n-gon cell " << g);
+         }
+      }
+      MFEM_VERIFY(!is.fail(), "NURBS mesh v1.3: invalid n-gon cell " << g);
+      nd->AddNGon(c);
+   }
+
+   ExpectIdent(is, "composite_interfaces");
+   int ni;
+   is >> ni;
+   MFEM_VERIFY(is.good() && ni >= 0, "NURBS mesh v1.3: invalid "
+               "'composite_interfaces'");
+   for (int i = 0; i < ni; i++)
+   {
+      skip_comment_lines(is, '#');
+      CompositeInterface I;
+      std::string kind;
+      int pb;
+      is >> I.user_face >> kind >> pb;
+      MFEM_VERIFY(kind == "conforming" || kind == "dg", "NURBS mesh v1.3: "
+                  "invalid composite interface " << i);
+      I.conforming = (kind == "conforming");
+      I.pyramid_base = (pb != 0);
+      for (int s = 0; s < 2; s++)
+      {
+         int n;
+         is >> n;
+         MFEM_VERIFY(is.good() && n > 0, "NURBS mesh v1.3: invalid composite "
+                     "interface " << i);
+         I.side[s].resize(n);
+         for (CompositePiece &q : I.side[s])
+         {
+            is >> q.patch >> q.normal_dir >> q.normal_side >> q.dir[0]
+               >> q.dir[1] >> q.sgn[0] >> q.sgn[1] >> q.lo[0] >> q.lo[1]
+               >> q.hi[0] >> q.hi[1];
+         }
+      }
+      MFEM_VERIFY(!is.fail(), "NURBS mesh v1.3: invalid composite interface "
+                  << i);
+      nd->AddComposite(I);
+   }
+   return nd.release();
+}
+
+void NGonData::Verify(const MeshExtension &mext) const
+{
+   const int dim = mext.Dimension();
+   const int np = mext.NumPatches();
+   MFEM_VERIFY(Dimension() == dim, "n-gon data: dimension mismatch");
+   for (int g = 0; g < NumNGons(); g++)
+   {
+      const NGonCell &c = ngons[g];
+      MFEM_VERIFY(c.half.Size() == c.blocks.Size()*dim, "n-gon cell " << g
+                  << ": invalid halves");
+      // the directions carrying the same half: same knot class, same
+      // orientation (corner -> cut)
+      std::vector<ClassDirection> hd(c.nhalves);
+      std::vector<bool> seen(c.nhalves, false);
+      for (int b = 0; b < c.blocks.Size(); b++)
+      {
+         MFEM_VERIFY(0 <= c.blocks[b] && c.blocks[b] < np, "n-gon cell " << g
+                     << ": invalid patch " << c.blocks[b]);
+         for (int d = 0; d < dim; d++)
+         {
+            const int h = c.Half(b, d, dim);
+            if (h < 0) { continue; }
+            const ClassDirection cd = mext.PatchDirection(c.blocks[b], d);
+            if (!seen[h]) { hd[h] = cd; seen[h] = true; continue; }
+            MFEM_VERIFY(hd[h].kclass == cd.kclass &&
+                        hd[h].reversed == cd.reversed, "n-gon cell " << g
+                        << ": the blocks carrying half " << h << " do not "
+                        "have the same knots");
+         }
+      }
+      for (const NGonCut &k : c.cuts)
+      {
+         for (int s = 0; s < 2; s++)
+         {
+            MFEM_VERIFY(c.Half(k.block[s], k.dir[s], dim) >= 0, "n-gon cell "
+                        << g << ": a cut direction carries no half");
+         }
+      }
+   }
+   for (int i = 0; i < NumComposite(); i++)
+   {
+      for (int s = 0; s < 2; s++)
+      {
+         for (const CompositePiece &q : composite[i].side[s])
+         {
+            bool ok = (0 <= q.patch && q.patch < np && 0 <= q.normal_dir &&
+                       q.normal_dir < dim && 0 <= q.normal_side &&
+                       q.normal_side <= 1);
+            for (int a = 0; a < dim - 1; a++)
+            {
+               ok = ok && 0 <= q.dir[a] && q.dir[a] < dim &&
+                    q.dir[a] != q.normal_dir && std::abs(q.sgn[a]) == 1 &&
+                    0.0 <= q.lo[a] && q.lo[a] < q.hi[a] && q.hi[a] <= 1.0;
+            }
+            MFEM_VERIFY(ok, "composite interface " << i << ": invalid piece");
+         }
+      }
    }
 }
 

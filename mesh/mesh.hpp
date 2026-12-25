@@ -51,6 +51,7 @@ namespace nurbs
 class MeshExtension;
 struct SpaceSpec;
 class InterfaceCells;
+class NGonData;
 }
 
 /** @brief Which NURBS core a NURBS mesh file is read into (decision 1 of the
@@ -327,6 +328,9 @@ protected:
    /** The inserted breakpoints read from a v1.2 file (per knot class, in the
        class direction), until the conversion to the new core. */
    std::vector<Vector> nurbs_inserted_read;
+   /** The n-gon data read from a v1.3 file, until the conversion to the new
+       core (shared: Mesh copies need no deep copy of a pending read). */
+   std::shared_ptr<nurbs::NGonData> nurbs_ngon_read;
    ///@}
 
    /** Read the optional section "inserted_breakpoints" of a v1.2 NURBS mesh

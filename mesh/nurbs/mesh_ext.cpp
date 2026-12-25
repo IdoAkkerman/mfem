@@ -137,7 +137,7 @@ MeshExtension::MeshExtension(const MeshExtension &other)
 void MeshExtension::SetNGonData(NGonData *data)
 {
    ngon.reset(data);
-   if (ngon) { ngon->FinalizeMaps(NumPatches()); }
+   if (ngon) { ngon->FinalizeMaps(NumPatches()); ngon->Verify(*this); }
 }
 
 bool MeshExtension::HasDGInterfaces() const

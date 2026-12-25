@@ -17,6 +17,7 @@
 #include "../../linalg/densemat.hpp"
 #include "../../fem/geom.hpp"
 
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -152,6 +153,20 @@ public:
    int PatchCell(int p) const { return patch_cell[p]; }
    /// Build PatchNGon/PatchCell from the cell patches and the n-gon cells.
    void FinalizeMaps(int npatches);
+
+   /** @brief Write the sections "ngon_user_topology", "ngon_cell_patches",
+       "ngon_cells" and "composite_interfaces" of an "MFEM NURBS mesh v1.3"
+       file (ngon/IMPLEMENTATION.md, section 5). */
+   void Print(std::ostream &os) const;
+   /// Read the sections written by Print(). Caller owns the result.
+   static NGonData *Load(std::istream &is);
+
+   /** @brief Check the data against the mesh extension @a mext (patch
+       indices, the two sides of every cut in the same knot class with the
+       same orientation, the halves of a cell consistent, the pieces of the
+       composite interfaces on the boundary of their patches). Aborts with a
+       message on failure. */
+   void Verify(const class MeshExtension &mext) const;
 
    /** @brief True if some composite interface is DG coupled (in H1 a
        stopgap: not the desired result, needs further research). */

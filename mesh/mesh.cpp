@@ -4897,7 +4897,14 @@ void Mesh::Load(std::istream &input, int generate_edges, int refine,
 {
    Loader(input, generate_edges);
    Finalize(refine, fix_orientation);
-   if (nurbs_core_type == NURBSCoreType::New && CanConvertToNURBSCore())
+   if (nurbs_ngon_read)
+   {
+      // n-gon cells exist only on the new core
+      MFEM_VERIFY(nurbs_core_type == NURBSCoreType::New, "NURBS mesh v1.3 "
+                  "(n-gon cells) can only be read into the new NURBS core");
+      ConvertToNURBSCore();
+   }
+   else if (nurbs_core_type == NURBSCoreType::New && CanConvertToNURBSCore())
    {
       ConvertToNURBSCore();
    }
@@ -5451,6 +5458,14 @@ void Mesh::Loader(std::istream &input, int generate_edges,
       // v1.1 followed by the optional section with the inserted breakpoints
       ReadNURBSMesh(input, curved, read_gf, true);
       ReadNURBSInsertedBreakpoints(input);
+   }
+   else if (mesh_type == "MFEM NURBS mesh v1.3")
+   {
+      // v1.2 (the expanded patch topology) followed by the n-gon sections
+      // (ngon/IMPLEMENTATION.md, section 5); new core only
+      ReadNURBSMesh(input, curved, read_gf, true);
+      ReadNURBSInsertedBreakpoints(input);
+      nurbs_ngon_read.reset(nurbs::NGonData::Load(input));
    }
    else if (mesh_type == "MFEM INLINE mesh v1.0")
    {
@@ -13141,8 +13156,8 @@ void Mesh::Printer(std::ostream &os, std::string section_delimiter,
 void Mesh::PrintTopo(std::ostream &os, const Array<int> &e_to_k,
                      const int version, const std::string &comments) const
 {
-   MFEM_VERIFY(version == 10 || version == 11 || version == 12,
-               "Invalid NURBS mesh version");
+   MFEM_VERIFY(version == 10 || version == 11 || version == 12 ||
+               version == 13, "Invalid NURBS mesh version");
 
    int i;
    Array<int> vert;

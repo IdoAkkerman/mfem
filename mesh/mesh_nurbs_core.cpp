@@ -311,7 +311,25 @@ void Mesh::ConvertToNURBSCore()
    nurbs::TranslateLegacyNURBSMesh(*this, L, nurbs_inserted_read.empty() ?
                                    nullptr : &nurbs_inserted_read);
    nurbs_inserted_read.clear();
+   const bool ngon = (nurbs_ngon_read != nullptr);
+   if (ngon)
+   {
+      // a v1.3 file: the n-gon cells of the expanded topology (checked
+      // against it in SetNGonData)
+      L.mext->SetNGonData(new nurbs::NGonData(*nurbs_ngon_read));
+      nurbs_ngon_read.reset();
+   }
    SetNURBSCore(L.mext.release(), L.nodes, L.vdim, L.nets);
+   if (ngon)
+   {
+      // the control points must lie in the smooth space (decision 6)
+      const real_t err = NURBSNGonGeometryError();
+      MFEM_VERIFY(err <= 1e-10, "NURBS mesh v1.3: the control points are not "
+                  "in the smooth space of the n-gon cells (|PRx - x|/|x| = "
+                  << err << ")");
+      const std::string note = NURBSDGFallbackNote();
+      if (!note.empty()) { mfem::out << note << '\n'; }
+   }
 }
 
 void Mesh::SetNURBSCore(nurbs::MeshExtension *mext,
@@ -849,8 +867,10 @@ void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
    }
    // v1.1, or v1.2 (v1.1 and a section with the inserted breakpoints) if
    // the mesh has inserted breakpoints
-   const bool v12 = mext.HasInsertedBreakpoints();
-   topo.PrintTopo(os, e_to_k, v12 ? 12 : 11, comments);
+   topo.GetEdgeVertexTable(); // built on demand (owned by topo)
+   const nurbs::NGonData *ngon = mext.GetNGonData();
+   const bool v12 = mext.HasInsertedBreakpoints() || ngon;
+   topo.PrintTopo(os, e_to_k, ngon ? 13 : (v12 ? 12 : 11), comments);
 
    // The patch format: knot vectors in the patch directions and homogeneous
    // control points, first direction fastest.
@@ -898,6 +918,8 @@ void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
          os << '\n';
       }
    }
+   // v1.3: the n-gon cells, after the v1.2 sections
+   if (ngon) { ngon->Print(os); }
 }
 
 void Mesh::ReadNURBSInsertedBreakpoints(std::istream &input)
