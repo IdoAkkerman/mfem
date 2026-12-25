@@ -12101,9 +12101,9 @@ void Mesh::GeneralRefinement(const Array<int> &el_to_refine, int nonconforming,
 
 void Mesh::EnsureNCMesh(bool simplices_nonconforming)
 {
-   MFEM_VERIFY(!HasPolytopes(), "Mesh::EnsureNCMesh: " MFEM_POLYTOPE_MSG);
    MFEM_VERIFY(!NURBSext, "Cannot convert a NURBS mesh to an NC mesh. "
                "Please project the NURBS to Nodes first, with SetCurvature().");
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::EnsureNCMesh: " MFEM_POLYTOPE_MSG);
 
 #ifdef MFEM_USE_MPI
    MFEM_VERIFY(ncmesh != NULL || dynamic_cast<const ParMesh*>(this) == NULL,
@@ -12925,11 +12925,11 @@ void Mesh::Printer(std::ostream &os, std::string section_delimiter,
 void Mesh::PrintTopo(std::ostream &os, const Array<int> &e_to_k,
                      const int version, const std::string &comments) const
 {
-   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintTopo: " MFEM_POLYTOPE_MSG);
    MFEM_VERIFY(version == 10 || version == 11, "Invalid NURBS mesh version");
 
    int i;
    Array<int> vert;
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintTopo: " MFEM_POLYTOPE_MSG);
 
    os << "MFEM NURBS mesh v" << int(version / 10) << "." << version % 10 << "\n";
 
