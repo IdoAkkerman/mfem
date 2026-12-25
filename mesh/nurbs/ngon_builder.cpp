@@ -169,6 +169,104 @@ Vector Reversed(const Vector &b)
    return r;
 }
 
+/// Homogeneous point of the curve (@a k, @a cp) at @a u.
+void EvalCurve(const Knots &k, const DenseMatrix &cp, real_t u, Vector &X)
+{
+   const int p = k.Degree();
+   const int s = k.FindSpan(u);
+   Vector N;
+   k.EvalBasis(s, u, N);
+   X.SetSize(cp.Height());
+   X = 0.0;
+   for (int i = 0; i <= p; i++)
+   {
+      for (int r = 0; r < cp.Height(); r++) { X(r) += N(i)*cp(r, s - p + i); }
+   }
+}
+
+/** The curve (@a kc, homogeneous control points @a cp) on the knot vector
+    @a kt (its domain mapped affinely onto that of @a kt): X = T cp with the
+    exact transfer T. Aborts if the curve is not in the space of @a kt. */
+void CurveOnKnots(const Knots &kc, const DenseMatrix &cp, const Knots &kt,
+                  DenseMatrix &X)
+{
+   Vector v(kc.Size());
+   const real_t a = kc.Lo(), b = kc.Hi();
+   for (int i = 0; i < kc.Size(); i++)
+   {
+      v(i) = kt.Lo() + (kc[i] - a)*(kt.Hi() - kt.Lo())/(b - a);
+   }
+   const Knots km(kc.Degree(), v);
+   SparseMatrix T;
+   Transfer1D(km, kt, T);
+   X.SetSize(cp.Height(), kt.NumBasis());
+   Vector c(cp.Width()), x(kt.NumBasis());
+   for (int r = 0; r < cp.Height(); r++)
+   {
+      for (int j = 0; j < cp.Width(); j++) { c(j) = cp(r, j); }
+      T.Mult(c, x);
+      for (int j = 0; j < x.Size(); j++) { X(r, j) = x(j); }
+   }
+   // check: the transfer is exact only if the curve is in the space
+   real_t err = 0.0, scale = cp.MaxMaxNorm();
+   Vector y0, y1;
+   for (int e = 0; e < kt.NumSpans(); e++)
+   {
+      const int sp = kt.SpanIndex(e);
+      for (int q = 1; q <= 4; q++)
+      {
+         const real_t u = kt[sp] + (kt[sp + 1] - kt[sp])*q/5.0;
+         EvalCurve(km, cp, u, y0);
+         EvalCurve(kt, X, u, y1);
+         y0 -= y1;
+         err = std::max(err, y0.Normlinf());
+      }
+   }
+   MFEM_VERIFY(err <= 1e-10*scale, "NGonMeshBuilder: an edge curve is not "
+               "in the space of its edge (its breakpoints must be breakpoints "
+               "of the edge, at most C^(q-1) there, and its degree at most "
+               "the degree q of the geometry); deviation " << err);
+}
+
+/// The curve reversed (knots mirrored, control points in reverse order).
+void ReverseCurve(Knots &k, DenseMatrix &cp)
+{
+   Vector v(k.Size());
+   const real_t a = k[0] + k[k.Size() - 1];
+   for (int i = 0; i < k.Size(); i++) { v(i) = a - k[k.Size() - 1 - i]; }
+   k = Knots(k.Degree(), v);
+   DenseMatrix r(cp.Height(), cp.Width());
+   for (int j = 0; j < cp.Width(); j++)
+   {
+      for (int i = 0; i < cp.Height(); i++) { r(i, j) = cp(i, cp.Width() - 1 - j); }
+   }
+   cp = r;
+}
+
+/// The distinct knot values of @a k.
+void DistinctValues(const Knots &k, Vector &b)
+{
+   std::vector<real_t> v;
+   const real_t tol = 1e-12*(k[k.Size() - 1] - k[0]);
+   for (int i = 0; i < k.Size(); i++)
+   {
+      if (v.empty() || k[i] > v.back() + tol) { v.push_back(k[i]); }
+   }
+   b.SetSize(static_cast<int>(v.size()));
+   for (int i = 0; i < b.Size(); i++) { b(i) = v[i]; }
+}
+
+/// Knots of degree q from breakpoints: ends q+1, interior 1, @a c0 (an
+/// interior breakpoint index, or -1) with multiplicity q.
+Knots EdgeKnots(const Vector &bp, int q, int c0)
+{
+   Array<int> m(bp.Size());
+   m = 1;
+   m[0] = m[bp.Size() - 1] = q + 1;
+   if (c0 > 0) { m[c0] = q; }
+   return Knots(q, bp, m);
+}
+
 bool SameBreakpoints(const Vector &a, const Vector &b)
 {
    if (a.Size() != b.Size()) { return false; }
@@ -306,8 +404,6 @@ Mesh *NGonMeshBuilder::Build()
 
 Mesh *NGonMeshBuilder::Build2D()
 {
-   MFEM_VERIFY(curves.empty(), "NGonMeshBuilder: edge curves are not "
-               "implemented yet");
    const int nv = static_cast<int>(verts.size());
    const int nc = static_cast<int>(cells.size());
    const int q = degree;
@@ -731,13 +827,99 @@ Mesh *NGonMeshBuilder::Build2D()
    }
    mext->SetNGonData(nd);
 
-   // 8. Control points: C0 bilinear split (exact on the cell boundaries),
-   //    then the interior of every n-gon cell fitted in the smooth space.
+   // 8. Control points (homogeneous). The boundary of every cell: the edge
+   //    curves (exact, also rational) or straight lines; the interior of
+   //    an ordinary quadrilateral: the Coons patch of its sides; the
+   //    interior of an n-gon cell: fitted in the smooth space (the Coons
+   //    patches of the blocks are the initial values / the target of the
+   //    least-squares fit).
    SpaceExtension sext(*mext, geom, false);
    const int ndofs = sext.GetNDofs();
    std::vector<Vector> x0(sdim + 1, Vector(ndofs));
    Array<bool> fixed(ndofs);
    fixed = false;
+   // the curve of user edge {a, b}, oriented a -> b, on the knots kt
+   auto EdgeCurve = [&](int a, int b, const Knots &kt, DenseMatrix &X)
+   {
+      const std::pair<int, int> key(std::min(a, b), std::max(a, b));
+      auto it = curves.find(key);
+      if (it == curves.end()) { return false; }
+      Knots kc = it->second.knots;
+      DenseMatrix cp = it->second.cp;
+      const int start = curve_rev[key] ? key.second : key.first;
+      if (start != a) { ReverseCurve(kc, cp); }
+      MFEM_VERIFY(kc.Degree() <= q, "NGonMeshBuilder: the curve of edge ("
+                  << a << ", " << b << ") has a degree above " << q);
+      const int last = cp.Width() - 1;
+      MFEM_VERIFY(std::abs(cp(sdim, 0) - 1.0) < 1e-12 &&
+                  std::abs(cp(sdim, last) - 1.0) < 1e-12, "NGonMeshBuilder: "
+                  "the end weights of the curve of edge (" << a << ", " << b
+                  << ") must be 1");
+      real_t d = 0.0, sc = 0.0;
+      for (int r = 0; r < sdim; r++)
+      {
+         d = std::max(d, std::abs(cp(r, 0) - verts[a](r)));
+         d = std::max(d, std::abs(cp(r, last) - verts[b](r)));
+         sc = std::max(sc, std::abs(verts[a](r)) + std::abs(verts[b](r)));
+      }
+      MFEM_VERIFY(d <= 1e-10*std::max(sc, 1.0), "NGonMeshBuilder: the curve "
+                  "of edge (" << a << ", " << b << ") does not end at its "
+                  "vertices");
+      CurveOnKnots(kc, cp, kt, X);
+      return true;
+   };
+   // per patch and side (0: j = 0, 1: i = n0-1, 2: j = n1-1, 3: i = 0), the
+   // homogeneous values in increasing i (sides 0, 2) or j (sides 1, 3)
+   std::map<std::pair<int, int>, DenseMatrix> side_values;
+   for (int c = 0; c < nc; c++)
+   {
+      const Array<int> &v = cells[c];
+      const int n = v.Size();
+      if (n == 4)
+      {
+         const int p = cell_patches[c][0];
+         const Knots &K0 = sext.PatchKnots(p, 0), &K1 = sext.PatchKnots(p, 1);
+         DenseMatrix X;
+         // side 0: v0 -> v1 along dir 0; side 1: v1 -> v2 along dir 1;
+         // side 2: v3 -> v2 along dir 0; side 3: v0 -> v3 along dir 1
+         if (EdgeCurve(v[0], v[1], K0, X)) { side_values[ {p, 0}] = X; }
+         if (EdgeCurve(v[1], v[2], K1, X)) { side_values[ {p, 1}] = X; }
+         if (EdgeCurve(v[3], v[2], K0, X)) { side_values[ {p, 2}] = X; }
+         if (EdgeCurve(v[0], v[3], K1, X)) { side_values[ {p, 3}] = X; }
+         continue;
+      }
+      for (int i = 0; i < n; i++)
+      {
+         // local edge i: block i (dir 0, v_i -> c_i), then block i+1
+         // (dir 1, v_(i+1) -> c_i) reversed; C0 at the cut
+         const int pa = cell_patches[c][i], pb = cell_patches[c][(i + 1) % n];
+         const Knots &Ka = sext.PatchKnots(pa, 0), &Kb = sext.PatchKnots(pb, 1);
+         Vector ba, bb;
+         DistinctValues(Ka, ba);
+         DistinctValues(Kb, bb);
+         const real_t La = ba(ba.Size() - 1) - ba(0);
+         const real_t Lb = bb(bb.Size() - 1) - bb(0);
+         Vector bp(ba.Size() + bb.Size() - 1);
+         for (int k = 0; k < ba.Size(); k++) { bp(k) = ba(k) - ba(0); }
+         for (int k = 1; k < bb.Size(); k++)
+         {
+            bp(ba.Size() - 1 + k) = La + Lb - (bb(bb.Size() - 1 - k) - bb(0));
+         }
+         const Knots kt = EdgeKnots(bp, q, ba.Size() - 1);
+         DenseMatrix X;
+         if (!EdgeCurve(v[i], v[(i + 1) % n], kt, X)) { continue; }
+         const int na = Ka.NumBasis(), nb = Kb.NumBasis();
+         MFEM_VERIFY(na + nb - 1 == X.Width(), "internal error: edge DOFs");
+         DenseMatrix A(sdim + 1, na), B(sdim + 1, nb);
+         for (int r = 0; r <= sdim; r++)
+         {
+            for (int k = 0; k < na; k++) { A(r, k) = X(r, k); }
+            for (int k = 0; k < nb; k++) { B(r, k) = X(r, X.Width() - 1 - k); }
+         }
+         side_values[ {pa, 0}] = A;
+         side_values[ {pb, 3}] = B;
+      }
+   }
    for (int c = 0; c < nc; c++)
    {
       const bool ng = (ngon_of_cell[c] >= 0);
@@ -751,20 +933,68 @@ Mesh *NGonMeshBuilder::Build2D()
          K1.Greville(g1);
          const Array<int> &map = sext.PatchDofMap(p);
          const int n0 = K0.NumBasis(), n1 = K1.NumBasis();
+         Vector s(n0), t(n1);
+         for (int i = 0; i < n0; i++) { s(i) = (g0(i) - K0.Lo())/(K0.Hi() - K0.Lo()); }
+         for (int j = 0; j < n1; j++) { t(j) = (g1(j) - K1.Lo())/(K1.Hi() - K1.Lo()); }
+         // corners (homogeneous) 0: (0,0), 1: (n0-1,0), 2: (n0-1,n1-1),
+         // 3: (0,n1-1); sides: given or straight between the corners
+         Vector C[4];
+         for (int r = 0; r < 4; r++)
+         {
+            C[r].SetSize(sdim + 1);
+            for (int d = 0; d < sdim; d++) { C[r](d) = xv[qv[r]](d); }
+            C[r](sdim) = 1.0;
+         }
+         DenseMatrix S[4];
+         const int len[4] = {n0, n1, n0, n1};
+         for (int sd = 0; sd < 4; sd++)
+         {
+            auto it = side_values.find({p, sd});
+            if (it == side_values.end()) { continue; }
+            S[sd] = it->second;
+            MFEM_VERIFY(S[sd].Width() == len[sd], "internal error: side DOFs");
+         }
+         // corners of curved sides at the cuts (the cut vertices of curved
+         // edges): from the curves
+         auto SetCorner = [&](int r, int sd, int idx)
+         {
+            if (S[sd].Width() == 0) { return; }
+            for (int d = 0; d <= sdim; d++) { C[r](d) = S[sd](d, idx); }
+         };
+         SetCorner(1, 0, n0 - 1);
+         SetCorner(3, 3, n1 - 1);
+         SetCorner(2, 1, n1 - 1);
+         SetCorner(2, 2, n0 - 1);
+         SetCorner(1, 1, 0);
+         SetCorner(3, 2, 0);
+         const int ca[4] = {0, 1, 3, 0}, cb[4] = {1, 2, 2, 3};
+         for (int sd = 0; sd < 4; sd++)
+         {
+            if (S[sd].Width()) { continue; }
+            const Vector &par = (sd % 2 == 0) ? s : t;
+            S[sd].SetSize(sdim + 1, len[sd]);
+            for (int k2 = 0; k2 < len[sd]; k2++)
+            {
+               for (int d = 0; d <= sdim; d++)
+               {
+                  S[sd](d, k2) = (1 - par(k2))*C[ca[sd]](d) + par(k2)*C[cb[sd]](d);
+               }
+            }
+         }
          for (int j = 0; j < n1; j++)
          {
-            const real_t t = (g1(j) - K1.Lo())/(K1.Hi() - K1.Lo());
             for (int i = 0; i < n0; i++)
             {
-               const real_t s = (g0(i) - K0.Lo())/(K0.Hi() - K0.Lo());
                const int dof = map[i + n0*j];
-               for (int d = 0; d < sdim; d++)
+               for (int d = 0; d <= sdim; d++)
                {
-                  x0[d](dof) = (1 - s)*(1 - t)*xv[qv[0]](d) +
-                               s*(1 - t)*xv[qv[1]](d) + s*t*xv[qv[2]](d) +
-                               (1 - s)*t*xv[qv[3]](d);
+                  // Coons patch of the four sides
+                  x0[d](dof) = (1 - t(j))*S[0](d, i) + t(j)*S[2](d, i) +
+                               (1 - s(i))*S[3](d, j) + s(i)*S[1](d, j) -
+                               ((1 - s(i))*(1 - t(j))*C[0](d) +
+                                s(i)*(1 - t(j))*C[1](d) + s(i)*t(j)*C[2](d) +
+                                (1 - s(i))*t(j)*C[3](d));
                }
-               x0[sdim](dof) = 1.0;
                if (!ng || i == 0 || j == 0) { fixed[dof] = true; }
             }
          }
@@ -850,6 +1080,23 @@ Mesh *NGonMeshBuilder::Build2D()
          xs[d].SetSize(ndofs);
          P.Mult(y, xs[d]);
       }
+   }
+   // the fixed DOFs (cell boundaries) must be reproduced by the smooth
+   // space: e.g. an edge curve must be C^(q-1) at the cut points
+   {
+      real_t err = 0.0, sc = 0.0;
+      for (int i = 0; i < ndofs; i++)
+      {
+         if (!fixed[i]) { continue; }
+         for (int d = 0; d <= sdim; d++)
+         {
+            err = std::max(err, std::abs(xs[d](i) - x0[d](i)));
+            sc = std::max(sc, std::abs(x0[d](i)));
+         }
+      }
+      MFEM_VERIFY(err <= 1e-10*sc, "NGonMeshBuilder: the boundary of an n-gon "
+                  "cell is not in its smooth space (an edge curve must be "
+                  "C^(q-1) at the cut points); deviation " << err);
    }
    std::vector<Vector> nets(np);
    for (int p = 0; p < np; p++)
