@@ -182,6 +182,12 @@ if (MFEM_ENABLE_TESTING)
     COMMAND $<TARGET_FILE:nurbs_dg> -no-vis
     -m ${PROJECT_SOURCE_DIR}/miniapps/nurbs/meshes/two-cubes-nurbs-rot.mesh
     -o 2 -r 0 -p0r 2 -p0o 3 -p0g 2 -c 2)
+  add_test(NAME nurbs_ngon_tri_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m tri -o 2 -r 2)
+  add_test(NAME nurbs_ngon_mixed_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m mixed -o 3 -q 3 -r 1)
+  add_test(NAME nurbs_ngon_patch_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m tri -o 3 -q 2 -r 1 -prob l)
   add_test(NAME nurbs_printfunc
     COMMAND $<TARGET_FILE:nurbs_printfunc>)
 

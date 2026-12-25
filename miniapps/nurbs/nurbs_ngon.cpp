@@ -6,6 +6,7 @@
 //    nurbs_ngon -m tri -o 2 -r 3
 //    nurbs_ngon -m mixed -o 3 -q 3 -r 3
 //    nurbs_ngon -m tri -o 4 -prob n -r 3
+//    nurbs_ngon -m tri -o 3 -q 2 -r 1 -prob l
 //
 // Description: Builds a NURBS mesh with triangular or polygonal patches with
 //              the n-gon generator of the new NURBS core
@@ -182,6 +183,7 @@ int main(int argc, char *argv[])
    int ref_levels = 3;
    string prob = "d";
    bool print_mesh = false;
+   bool visualization = false;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_name, "-m", "--mesh", "Mesh: tri, mixed.");
@@ -195,7 +197,16 @@ int main(int argc, char *argv[])
                   "l: linear patch test (Neumann, exact in the space).");
    args.AddOption(&print_mesh, "-pm", "--print-mesh", "-no-pm",
                   "--no-print-mesh", "Save the coarse mesh (ngon.mesh).");
+   args.AddOption(&visualization, "-vis", "--visualization", "-no-vis",
+                  "--no-visualization", "Enable or disable GLVis "
+                  "visualization (not available yet: GLVis cannot read "
+                  "NURBS mesh v1.3).");
    args.ParseCheck();
+   if (visualization)
+   {
+      cout << "Note: no visualization, GLVis cannot read NURBS mesh v1.3 "
+           "(n-gon cells) yet.\n";
+   }
    dirichlet = (prob == "d");
    linear = (prob == "l");
 
@@ -290,6 +301,11 @@ int main(int argc, char *argv[])
       cout << "  " << scientific << setprecision(3) << h1 << "  ";
       if (l > 0) { cout << fixed << setprecision(2) << log2(h1_old/h1); }
       cout << '\n' << defaultfloat;
+      if (linear)
+      {
+         // the linear function is in the space: exact up to quadrature
+         MFEM_VERIFY(l2 < 1e-9 && h1 < 1e-8, "patch test failed");
+      }
       l2_old = l2;
       h1_old = h1;
       delete fec;

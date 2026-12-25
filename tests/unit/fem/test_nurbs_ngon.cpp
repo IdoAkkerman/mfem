@@ -1,0 +1,853 @@
+// Copyright (c) 2010-2026, Lawrence Livermore National Security, LLC. Produced
+// at the Lawrence Livermore National Laboratory. All Rights reserved. See files
+// LICENSE and NOTICE for details. LLNL-CODE-806117.
+//
+// This file is part of the MFEM library. For more information and source code
+// availability visit https://mfem.org.
+//
+// MFEM is free software; you can redistribute it and/or modify it under the
+// terms of the BSD-3 license. We welcome feedback and contributions, see file
+// CONTRIBUTING.md for details.
+
+// Tests of the n-gon NURBS patches on the new core (ngon/IMPLEMENTATION.md):
+// the smooth prolongation P of a triangular patch against the NumPy
+// reference ngon/verify_design.py, the properties of P (partition of unity,
+// non-negativity, R P = I, geometry in every space), Poisson convergence on a
+// triangle and on a triangle with quadrilateral neighbours, refinement that
+// keeps the geometry, the v1.3 file round trip and the linear patch test.
+
+#include "mfem.hpp"
+#include "unit_tests.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <vector>
+
+using namespace mfem;
+
+namespace
+{
+
+// One entry of a column of P: C0 DOF (block, i, j) and value. A DOF shared
+// by several blocks is labelled by its smallest (block, i, j).
+struct Entry { int b, i, j; real_t v; };
+using Column = std::vector<Entry>;
+
+// Reference columns from ngon/triangle_reference.py (verify_design.Patch in
+// the block numbering of the C++ implementation), the halves H_0, H_1, H_2
+// and the smooth rows m as arguments:
+//    python3 triangle_reference.py 2 "0 1" "0 1" "0 1" 1 1 1
+const std::vector<Column> ref_p2_111 =
+{
+   {{0,1,0,1}, {0,2,0,0.5}},
+   {{0,2,0,0.5}, {1,0,1,1}},
+   {{0,0,1,1}, {0,0,2,0.5}},
+   {{0,0,2,0.5}, {2,1,0,1}},
+   {{1,1,0,1}, {1,2,0,0.5}},
+   {{1,2,0,0.5}, {2,0,1,1}},
+   {{0,0,0,1}},
+   {{0,1,1,1}},
+   {{0,1,2,1}},
+   {{0,2,1,1}},
+   {{0,2,2,1}},
+   {{1,0,0,1}},
+   {{1,1,1,1}},
+   {{1,2,1,1}},
+   {{2,0,0,1}},
+   {{2,1,1,1}},
+};
+
+// python3 triangle_reference.py 3 "0 1 2" "0 1" "0 1" 2 1 1
+const char *ref_0 = R"(
+{{0,1,0,1}, {0,2,0,0.5}, {0,3,0,0.25}},
+{{0,2,0,0.5}, {0,3,0,0.5}, {1,0,2,0.5}},
+{{0,3,0,0.25}, {1,0,1,1}, {1,0,2,0.5}},
+{{0,1,1,1}, {0,2,1,0.5}, {0,3,1,0.25}},
+{{0,2,1,0.5}, {0,3,1,0.5}, {1,1,2,0.5}},
+{{0,3,1,0.25}, {1,1,1,1}, {1,1,2,0.5}},
+{{0,0,2,1}, {0,0,3,0.33333333333333337}, {0,0,4,0.16666666666666669}},
+{{0,0,3,0.66666666666666663}, {0,0,4,0.58333333333333326}, {2,2,0,0.5}},
+{{0,0,4,0.25}, {2,1,0,1}, {2,2,0,0.5}},
+{{1,2,0,1}, {1,3,0,0.33333333333333337}, {1,4,0,0.16666666666666669}},
+{{1,3,0,0.66666666666666663}, {1,4,0,0.58333333333333326}, {2,0,2,0.5}},
+{{1,4,0,0.25}, {2,0,1,1}, {2,0,2,0.5}},
+{{0,0,0,1}},
+{{0,0,1,1}},
+{{0,1,2,1}},
+{{0,1,3,1}},
+{{0,1,4,1}},
+{{0,2,2,1}},
+{{0,2,3,1}},
+{{0,2,4,1}},
+{{0,3,2,1}},
+{{0,3,3,1}},
+{{0,3,4,1}},
+{{1,0,0,1}},
+{{1,1,0,1}},
+{{1,2,1,1}},
+{{1,3,1,1}},
+{{1,4,1,1}},
+{{1,2,2,1}},
+{{1,3,2,1}},
+{{1,4,2,1}},
+{{2,0,0,1}},
+{{2,1,1,1}},
+{{2,2,1,1}},
+{{2,1,2,1}},
+{{2,2,2,1}},
+)";
+
+// python3 triangle_reference.py 2 "0 2.25 2.625 3" "0 2.25 2.625 3" "0 2.25 2.625 3" 3 3 3
+const char *ref_1 = R"(
+{{0,3,0,1}, {0,4,0,0.5}},
+{{0,4,0,0.5}, {1,0,3,1}},
+{{0,3,1,1}, {0,4,1,0.5}},
+{{0,4,1,0.5}, {1,1,3,1}},
+{{0,3,2,1}, {0,4,2,0.5}},
+{{0,4,2,0.5}, {1,2,3,1}},
+{{0,0,3,1}, {0,0,4,0.5}},
+{{0,0,4,0.5}, {2,3,0,1}},
+{{0,1,3,1}, {0,1,4,0.5}},
+{{0,1,4,0.5}, {2,3,1,1}},
+{{0,2,3,1}, {0,2,4,0.5}},
+{{0,2,4,0.5}, {2,3,2,1}},
+{{1,3,0,1}, {1,4,0,0.5}},
+{{1,4,0,0.5}, {2,0,3,1}},
+{{1,3,1,1}, {1,4,1,0.5}},
+{{1,4,1,0.5}, {2,1,3,1}},
+{{1,3,2,1}, {1,4,2,0.5}},
+{{1,4,2,0.5}, {2,2,3,1}},
+{{0,0,0,1}},
+{{0,0,1,1}},
+{{0,0,2,1}},
+{{0,1,0,1}},
+{{0,1,1,1}},
+{{0,1,2,1}},
+{{0,2,0,1}},
+{{0,2,1,1}},
+{{0,2,2,1}},
+{{0,3,3,1}},
+{{0,3,4,1}},
+{{0,4,3,1}},
+{{0,4,4,1}},
+{{1,0,0,1}},
+{{1,1,0,1}},
+{{1,2,0,1}},
+{{1,0,1,1}},
+{{1,1,1,1}},
+{{1,2,1,1}},
+{{1,0,2,1}},
+{{1,1,2,1}},
+{{1,2,2,1}},
+{{1,3,3,1}},
+{{1,4,3,1}},
+{{2,0,0,1}},
+{{2,1,0,1}},
+{{2,2,0,1}},
+{{2,0,1,1}},
+{{2,1,1,1}},
+{{2,2,1,1}},
+{{2,0,2,1}},
+{{2,1,2,1}},
+{{2,2,2,1}},
+{{2,3,3,1}},
+)";
+
+// python3 triangle_reference.py 2 "0 1.125 2.25 2.4375 2.625 2.8125 3" "0 1.125 2.25 2.4375 2.625 2.8125 3" "0 1.125 2.25 2.4375 2.625 2.8125 3" 4 4 4
+const char *ref_2 = R"(
+{{0,6,0,1}, {0,7,0,0.5}},
+{{0,7,0,0.5}, {1,0,6,1}},
+{{0,6,1,1}, {0,7,1,0.5}},
+{{0,7,1,0.5}, {1,1,6,1}},
+{{0,6,2,1}, {0,7,2,0.5}},
+{{0,7,2,0.5}, {1,2,6,1}},
+{{0,6,3,1}, {0,7,3,0.5}},
+{{0,7,3,0.5}, {1,3,6,1}},
+{{0,0,6,1}, {0,0,7,0.5}},
+{{0,0,7,0.5}, {2,6,0,1}},
+{{0,1,6,1}, {0,1,7,0.5}},
+{{0,1,7,0.5}, {2,6,1,1}},
+{{0,2,6,1}, {0,2,7,0.5}},
+{{0,2,7,0.5}, {2,6,2,1}},
+{{0,3,6,1}, {0,3,7,0.5}},
+{{0,3,7,0.5}, {2,6,3,1}},
+{{1,6,0,1}, {1,7,0,0.5}},
+{{1,7,0,0.5}, {2,0,6,1}},
+{{1,6,1,1}, {1,7,1,0.5}},
+{{1,7,1,0.5}, {2,1,6,1}},
+{{1,6,2,1}, {1,7,2,0.5}},
+{{1,7,2,0.5}, {2,2,6,1}},
+{{1,6,3,1}, {1,7,3,0.5}},
+{{1,7,3,0.5}, {2,3,6,1}},
+{{0,0,0,1}},
+{{0,0,1,1}},
+{{0,0,2,1}},
+{{0,0,3,1}},
+{{0,0,4,1}},
+{{0,0,5,1}},
+{{0,1,0,1}},
+{{0,1,1,1}},
+{{0,1,2,1}},
+{{0,1,3,1}},
+{{0,1,4,1}},
+{{0,1,5,1}},
+{{0,2,0,1}},
+{{0,2,1,1}},
+{{0,2,2,1}},
+{{0,2,3,1}},
+{{0,2,4,1}},
+{{0,2,5,1}},
+{{0,3,0,1}},
+{{0,3,1,1}},
+{{0,3,2,1}},
+{{0,3,3,1}},
+{{0,3,4,1}},
+{{0,3,5,1}},
+{{0,4,0,1}},
+{{0,4,1,1}},
+{{0,4,2,1}},
+{{0,4,3,1}},
+{{0,4,4,1}},
+{{0,4,5,1}},
+{{0,4,6,1}},
+{{0,4,7,1}},
+{{0,5,0,1}},
+{{0,5,1,1}},
+{{0,5,2,1}},
+{{0,5,3,1}},
+{{0,5,4,1}},
+{{0,5,5,1}},
+{{0,5,6,1}},
+{{0,5,7,1}},
+{{0,6,4,1}},
+{{0,6,5,1}},
+{{0,6,6,1}},
+{{0,6,7,1}},
+{{0,7,4,1}},
+{{0,7,5,1}},
+{{0,7,6,1}},
+{{0,7,7,1}},
+{{1,0,0,1}},
+{{1,1,0,1}},
+{{1,2,0,1}},
+{{1,3,0,1}},
+{{1,4,0,1}},
+{{1,5,0,1}},
+{{1,0,1,1}},
+{{1,1,1,1}},
+{{1,2,1,1}},
+{{1,3,1,1}},
+{{1,4,1,1}},
+{{1,5,1,1}},
+{{1,0,2,1}},
+{{1,1,2,1}},
+{{1,2,2,1}},
+{{1,3,2,1}},
+{{1,4,2,1}},
+{{1,5,2,1}},
+{{1,0,3,1}},
+{{1,1,3,1}},
+{{1,2,3,1}},
+{{1,3,3,1}},
+{{1,4,3,1}},
+{{1,5,3,1}},
+{{1,0,4,1}},
+{{1,1,4,1}},
+{{1,2,4,1}},
+{{1,3,4,1}},
+{{1,4,4,1}},
+{{1,5,4,1}},
+{{1,6,4,1}},
+{{1,7,4,1}},
+{{1,0,5,1}},
+{{1,1,5,1}},
+{{1,2,5,1}},
+{{1,3,5,1}},
+{{1,4,5,1}},
+{{1,5,5,1}},
+{{1,6,5,1}},
+{{1,7,5,1}},
+{{1,4,6,1}},
+{{1,5,6,1}},
+{{1,6,6,1}},
+{{1,7,6,1}},
+{{2,0,0,1}},
+{{2,1,0,1}},
+{{2,2,0,1}},
+{{2,3,0,1}},
+{{2,4,0,1}},
+{{2,5,0,1}},
+{{2,0,1,1}},
+{{2,1,1,1}},
+{{2,2,1,1}},
+{{2,3,1,1}},
+{{2,4,1,1}},
+{{2,5,1,1}},
+{{2,0,2,1}},
+{{2,1,2,1}},
+{{2,2,2,1}},
+{{2,3,2,1}},
+{{2,4,2,1}},
+{{2,5,2,1}},
+{{2,0,3,1}},
+{{2,1,3,1}},
+{{2,2,3,1}},
+{{2,3,3,1}},
+{{2,4,3,1}},
+{{2,5,3,1}},
+{{2,0,4,1}},
+{{2,1,4,1}},
+{{2,2,4,1}},
+{{2,3,4,1}},
+{{2,4,4,1}},
+{{2,5,4,1}},
+{{2,6,4,1}},
+{{2,0,5,1}},
+{{2,1,5,1}},
+{{2,2,5,1}},
+{{2,3,5,1}},
+{{2,4,5,1}},
+{{2,5,5,1}},
+{{2,6,5,1}},
+{{2,4,6,1}},
+{{2,5,6,1}},
+{{2,6,6,1}},
+)";
+
+// python3 triangle_reference.py 4 "0 1 2" "0 1 2" "0 1 2" 2 2 2
+const char *ref_3 = R"(
+{{0,2,0,1}, {0,3,0,0.33333333333333337}, {0,4,0,0.11111111111111113}, {0,5,0,0.055555555555555566}},
+{{0,3,0,0.66666666666666663}, {0,4,0,0.55555555555555558}, {0,5,0,0.44444444444444448}, {1,0,4,0.33333333333333337}},
+{{0,4,0,0.33333333333333331}, {0,5,0,0.44444444444444442}, {1,0,3,0.66666666666666674}, {1,0,4,0.55555555555555558}},
+{{0,5,0,0.055555555555555552}, {1,0,2,1}, {1,0,3,0.33333333333333331}, {1,0,4,0.1111111111111111}},
+{{0,2,1,1}, {0,3,1,0.33333333333333337}, {0,4,1,0.11111111111111113}, {0,5,1,0.055555555555555566}},
+{{0,3,1,0.66666666666666663}, {0,4,1,0.55555555555555558}, {0,5,1,0.44444444444444448}, {1,1,4,0.33333333333333337}},
+{{0,4,1,0.33333333333333331}, {0,5,1,0.44444444444444442}, {1,1,3,0.66666666666666674}, {1,1,4,0.55555555555555558}},
+{{0,5,1,0.055555555555555552}, {1,1,2,1}, {1,1,3,0.33333333333333331}, {1,1,4,0.1111111111111111}},
+{{0,0,2,1}, {0,0,3,0.33333333333333337}, {0,0,4,0.11111111111111113}, {0,0,5,0.055555555555555566}},
+{{0,0,3,0.66666666666666663}, {0,0,4,0.55555555555555558}, {0,0,5,0.44444444444444448}, {2,4,0,0.33333333333333337}},
+{{0,0,4,0.33333333333333331}, {0,0,5,0.44444444444444442}, {2,3,0,0.66666666666666674}, {2,4,0,0.55555555555555558}},
+{{0,0,5,0.055555555555555552}, {2,2,0,1}, {2,3,0,0.33333333333333331}, {2,4,0,0.1111111111111111}},
+{{0,1,2,1}, {0,1,3,0.33333333333333337}, {0,1,4,0.11111111111111113}, {0,1,5,0.055555555555555566}},
+{{0,1,3,0.66666666666666663}, {0,1,4,0.55555555555555558}, {0,1,5,0.44444444444444448}, {2,4,1,0.33333333333333337}},
+{{0,1,4,0.33333333333333331}, {0,1,5,0.44444444444444442}, {2,3,1,0.66666666666666674}, {2,4,1,0.55555555555555558}},
+{{0,1,5,0.055555555555555552}, {2,2,1,1}, {2,3,1,0.33333333333333331}, {2,4,1,0.1111111111111111}},
+{{1,2,0,1}, {1,3,0,0.33333333333333337}, {1,4,0,0.11111111111111113}, {1,5,0,0.055555555555555566}},
+{{1,3,0,0.66666666666666663}, {1,4,0,0.55555555555555558}, {1,5,0,0.44444444444444448}, {2,0,4,0.33333333333333337}},
+{{1,4,0,0.33333333333333331}, {1,5,0,0.44444444444444442}, {2,0,3,0.66666666666666674}, {2,0,4,0.55555555555555558}},
+{{1,5,0,0.055555555555555552}, {2,0,2,1}, {2,0,3,0.33333333333333331}, {2,0,4,0.1111111111111111}},
+{{1,2,1,1}, {1,3,1,0.33333333333333337}, {1,4,1,0.11111111111111113}, {1,5,1,0.055555555555555566}},
+{{1,3,1,0.66666666666666663}, {1,4,1,0.55555555555555558}, {1,5,1,0.44444444444444448}, {2,1,4,0.33333333333333337}},
+{{1,4,1,0.33333333333333331}, {1,5,1,0.44444444444444442}, {2,1,3,0.66666666666666674}, {2,1,4,0.55555555555555558}},
+{{1,5,1,0.055555555555555552}, {2,1,2,1}, {2,1,3,0.33333333333333331}, {2,1,4,0.1111111111111111}},
+{{0,0,0,1}},
+{{0,0,1,1}},
+{{0,1,0,1}},
+{{0,1,1,1}},
+{{0,2,2,1}},
+{{0,2,3,1}},
+{{0,2,4,1}},
+{{0,2,5,1}},
+{{0,3,2,1}},
+{{0,3,3,1}},
+{{0,3,4,1}},
+{{0,3,5,1}},
+{{0,4,2,1}},
+{{0,4,3,1}},
+{{0,4,4,1}},
+{{0,4,5,1}},
+{{0,5,2,1}},
+{{0,5,3,1}},
+{{0,5,4,1}},
+{{0,5,5,1}},
+{{1,0,0,1}},
+{{1,1,0,1}},
+{{1,0,1,1}},
+{{1,1,1,1}},
+{{1,2,2,1}},
+{{1,3,2,1}},
+{{1,4,2,1}},
+{{1,5,2,1}},
+{{1,2,3,1}},
+{{1,3,3,1}},
+{{1,4,3,1}},
+{{1,5,3,1}},
+{{1,2,4,1}},
+{{1,3,4,1}},
+{{1,4,4,1}},
+{{1,5,4,1}},
+{{2,0,0,1}},
+{{2,1,0,1}},
+{{2,0,1,1}},
+{{2,1,1,1}},
+{{2,2,2,1}},
+{{2,3,2,1}},
+{{2,4,2,1}},
+{{2,2,3,1}},
+{{2,3,3,1}},
+{{2,4,3,1}},
+{{2,2,4,1}},
+{{2,3,4,1}},
+{{2,4,4,1}},
+)";
+
+// Parse the columns printed by triangle_reference.py.
+std::vector<Column> Parse(const char *text)
+{
+   std::vector<Column> cols;
+   std::istringstream is(text);
+   std::string line;
+   while (std::getline(is, line))
+   {
+      if (line.empty() || line[0] != '{') { continue; }
+      for (char &ch : line) { if (ch == '{' || ch == '}' || ch == ',') { ch = ' '; } }
+      std::istringstream ls(line);
+      Column c;
+      Entry e;
+      while (ls >> e.b >> e.i >> e.j >> e.v) { c.push_back(e); }
+      cols.push_back(c);
+   }
+   return cols;
+}
+
+nurbs::SpaceExtension const &Core(const FiniteElementSpace &fes)
+{
+   return *fes.GetNURBSCore();
+}
+
+// The columns of P of the scalar space @a fes on the triangle mesh @a m
+// (patches 0, 1, 2 = blocks 0, 1, 2), labelled as in the reference.
+std::vector<Column> Columns(const FiniteElementSpace &fes)
+{
+   const nurbs::SpaceExtension &se = Core(fes);
+   std::map<int, std::array<int, 3>> lab;
+   for (int q = 0; q < 3; q++)
+   {
+      const Array<int> &map = se.PatchDofMap(q);
+      const int n0 = se.PatchKnots(q, 0).NumBasis();
+      for (int t = 0; t < map.Size(); t++)
+      {
+         const std::array<int, 3> l{q, t % n0, t / n0};
+         auto it = lab.find(map[t]);
+         if (it == lab.end() || l < it->second) { lab[map[t]] = l; }
+      }
+   }
+   const SparseMatrix *P = fes.GetConformingProlongation();
+   REQUIRE(P != nullptr);
+   std::unique_ptr<SparseMatrix> Pt(Transpose(*P));
+   std::vector<Column> cols(Pt->Height());
+   for (int c = 0; c < Pt->Height(); c++)
+   {
+      for (int k = 0; k < Pt->RowSize(c); k++)
+      {
+         const real_t v = Pt->GetRowEntries(c)[k];
+         if (std::abs(v) < 1e-15) { continue; }
+         const auto &l = lab[Pt->GetRowColumns(c)[k]];
+         cols[c].push_back({l[0], l[1], l[2], v});
+      }
+   }
+   return cols;
+}
+
+bool Less(const Column &a, const Column &b)
+{
+   const size_t n = std::min(a.size(), b.size());
+   for (size_t k = 0; k < n; k++)
+   {
+      const std::array<int, 3> x{a[k].b, a[k].i, a[k].j}, y{b[k].b, b[k].i, b[k].j};
+      if (x != y) { return x < y; }
+      if (std::abs(a[k].v - b[k].v) > 1e-12) { return a[k].v < b[k].v; }
+   }
+   return a.size() < b.size();
+}
+
+void Canonical(std::vector<Column> &cols)
+{
+   for (Column &c : cols)
+   {
+      std::sort(c.begin(), c.end(), [](const Entry &x, const Entry &y)
+      {
+         return std::array<int, 3> {x.b, x.i, x.j} <
+                std::array<int, 3> {y.b, y.i, y.j};
+      });
+   }
+   std::sort(cols.begin(), cols.end(), Less);
+}
+
+real_t MaxDiff(std::vector<Column> a, std::vector<Column> b)
+{
+   Canonical(a);
+   Canonical(b);
+   if (a.size() != b.size()) { return infinity(); }
+   real_t d = 0.0;
+   for (size_t c = 0; c < a.size(); c++)
+   {
+      if (a[c].size() != b[c].size()) { return infinity(); }
+      for (size_t k = 0; k < a[c].size(); k++)
+      {
+         if (a[c][k].b != b[c][k].b || a[c][k].i != b[c][k].i ||
+             a[c][k].j != b[c][k].j) { return infinity(); }
+         d = std::max(d, std::abs(a[c][k].v - b[c][k].v));
+      }
+   }
+   return d;
+}
+
+Mesh *TriangleMesh(int q, int s01, int s12, int s20, real_t cap = 0.25)
+{
+   nurbs::NGonMeshBuilder b(2);
+   b.SetDegree(q);
+   b.SetCapSize(cap);
+   b.AddVertex(0.0, 0.0);
+   b.AddVertex(1.0, 0.0);
+   b.AddVertex(0.3, 0.9);
+   b.AddPolygon({0, 1, 2});
+   b.SetEdgeSpans(0, 1, s01);
+   b.SetEdgeSpans(1, 2, s12);
+   b.SetEdgeSpans(2, 0, s20);
+   return b.Build();
+}
+
+// A triangle with a quadrilateral on every edge.
+Mesh *Mixed(int q, int spans)
+{
+   nurbs::NGonMeshBuilder b(2);
+   b.SetDegree(q);
+   b.SetDefaultSpans(spans);
+   const real_t X[9][2] = {{0, 0}, {1, 0}, {0.5, 0.8}, {0, -0.6}, {1, -0.6},
+      {1.6, 0.3}, {1.1, 1.1}, {-0.1, 1.1}, {-0.6, 0.3}
+   };
+   for (int i = 0; i < 9; i++) { b.AddVertex(X[i][0], X[i][1]); }
+   b.AddPolygon({0, 1, 2});
+   b.AddPolygon({3, 4, 1, 0});
+   b.AddPolygon({1, 5, 6, 2});
+   b.AddPolygon({2, 7, 8, 0});
+   return b.Build();
+}
+
+// Smooth exact solution of -Delta u + u = f with natural boundary data.
+real_t U(const Vector &x) { return std::sin(2*x(0) + 1)*std::cos(3*x(1)); }
+void GradU(const Vector &x, Vector &g)
+{
+   g.SetSize(2);
+   g(0) = 2*std::cos(2*x(0) + 1)*std::cos(3*x(1));
+   g(1) = -3*std::sin(2*x(0) + 1)*std::sin(3*x(1));
+}
+real_t F(const Vector &x) { return 14*U(x); }
+
+// Solve -Delta u + u = f, natural boundary conditions; return the L2 and H1
+// errors. With @a linear, u = 1 + x + 2 y (patch test).
+void Solve(Mesh &mesh, int order, bool linear, real_t &l2, real_t &h1)
+{
+   std::unique_ptr<FiniteElementCollection> fec(
+      mesh.NewNaturalFECollection(order));
+   FiniteElementSpace fes(&mesh, fec.get());
+   FunctionCoefficient u_lin([](const Vector &x) { return 1 + x(0) + 2*x(1); });
+   VectorFunctionCoefficient g_lin(2, [](const Vector &, Vector &g)
+   {
+      g.SetSize(2);
+      g(0) = 1.0;
+      g(1) = 2.0;
+   });
+   FunctionCoefficient u_s(U), f_s(F);
+   VectorFunctionCoefficient g_s(2, GradU);
+   Coefficient &u = linear ? (Coefficient&) u_lin : (Coefficient&) u_s;
+   Coefficient &f = linear ? (Coefficient&) u_lin : (Coefficient&) f_s;
+   VectorCoefficient &g = linear ? (VectorCoefficient&) g_lin :
+                          (VectorCoefficient&) g_s;
+   const int qo = 2*order + 6;
+   const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, qo);
+   const IntegrationRule &irb = IntRules.Get(Geometry::SEGMENT, qo);
+   LinearForm b(&fes);
+   b.AddDomainIntegrator(new DomainLFIntegrator(f, &ir));
+   auto *bn = new BoundaryNormalLFIntegrator(g);
+   bn->SetIntRule(&irb);
+   b.AddBoundaryIntegrator(bn);
+   b.Assemble();
+   BilinearForm a(&fes);
+   a.AddDomainIntegrator(new DiffusionIntegrator(&ir));
+   a.AddDomainIntegrator(new MassIntegrator(&ir));
+   a.Assemble();
+   GridFunction x(&fes);
+   x = 0.0;
+   Array<int> ess;
+   OperatorPtr A;
+   Vector B, X;
+   a.FormLinearSystem(ess, x, b, A, X, B);
+   GSSmoother M((SparseMatrix&)(*A));
+   CGSolver cg;
+   cg.SetOperator(*A);
+   cg.SetPreconditioner(M);
+   cg.SetRelTol(1e-14);
+   cg.SetAbsTol(0.0);
+   cg.SetMaxIter(100000);
+   cg.SetPrintLevel(0);
+   cg.Mult(B, X);
+   REQUIRE(cg.GetConverged());
+   a.RecoverFEMSolution(X, b, x);
+   const IntegrationRule *irs[Geometry::NumGeom];
+   for (int i = 0; i < Geometry::NumGeom; i++) { irs[i] = nullptr; }
+   irs[Geometry::SQUARE] = &ir;
+   l2 = x.ComputeL2Error(u, irs);
+   h1 = x.ComputeGradError(&g, irs);
+}
+
+// Area and first and second moments of the domain (to check that refinement
+// keeps the geometry).
+void Moments(Mesh &mesh, real_t m[6])
+{
+   for (int k = 0; k < 6; k++) { m[k] = 0.0; }
+   const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, 12);
+   Vector x;
+   for (int e = 0; e < mesh.GetNE(); e++)
+   {
+      ElementTransformation *T = mesh.GetElementTransformation(e);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+         const IntegrationPoint &ip = ir.IntPoint(i);
+         T->SetIntPoint(&ip);
+         T->Transform(ip, x);
+         const real_t w = ip.weight*T->Weight();
+         const real_t v[6] = {1, x(0), x(1), x(0)*x(0), x(0)*x(1), x(1)*x(1)};
+         for (int k = 0; k < 6; k++) { m[k] += w*v[k]; }
+      }
+   }
+}
+
+} // namespace
+
+TEST_CASE("NGon smoothing matrix", "[NURBSNew][NGon]")
+{
+   // C^1 cut of degree 2 with uniform knots: the C0 functions next to the
+   // cut are (1, 1/2, 0), (0, 1/2, 1) in the smooth ones
+   Vector kl({-2.0, -1.0}), kr({1.0, 2.0});
+   DenseMatrix E;
+   nurbs::SmoothingMatrix(kl, 0.0, kr, 2, 1, E);
+   REQUIRE(E.Height() == 3);
+   REQUIRE(E.Width() == 2);
+   CHECK(E(0, 0) == MFEM_Approx(1.0));
+   CHECK(E(1, 0) == MFEM_Approx(0.5));
+   CHECK(E(1, 1) == MFEM_Approx(0.5));
+   CHECK(E(2, 1) == MFEM_Approx(1.0));
+   CHECK(std::abs(E(0, 1)) < 1e-15);
+   CHECK(std::abs(E(2, 0)) < 1e-15);
+   // every column of E is a partition of unity piece: rows sum to one
+   for (int p = 2; p <= 4; p++)
+   {
+      for (int k = 1; k < p; k++)
+      {
+         Vector a(p), b(p);
+         for (int i = 0; i < p; i++) { a(i) = -0.7*(p - i); b(i) = 1.3*(i + 1); }
+         nurbs::SmoothingMatrix(a, 0.0, b, p, k, E);
+         REQUIRE(E.Height() == 2*k + 1);
+         REQUIRE(E.Width() == k + 1);
+         for (int r = 0; r < E.Height(); r++)
+         {
+            real_t s = 0.0;
+            for (int c = 0; c < E.Width(); c++)
+            {
+               s += E(r, c);
+               CHECK(E(r, c) >= -1e-15);
+            }
+            CHECK(s == MFEM_Approx(1.0));
+         }
+      }
+   }
+}
+
+TEST_CASE("NGon triangle prolongation vs NumPy", "[NURBSNew][NGon]")
+{
+   SECTION("p = 2, halves (1, 1, 1), stored reference")
+   {
+      std::unique_ptr<Mesh> m(TriangleMesh(2, 2, 2, 2));
+      std::unique_ptr<FiniteElementCollection> fec(m->NewNaturalFECollection(2));
+      FiniteElementSpace fes(m.get(), fec.get());
+      CHECK(MaxDiff(Columns(fes), ref_p2_111) < 1e-12);
+   }
+   SECTION("unequal halves, higher degree, graded cap, refined")
+   {
+      // (degree, edge spans (0,1), (1,2), (2,0), refinements, reference);
+      // the edge spans give the halves (s0, s1, s2) of the reference; the
+      // graded knots are those of the cap size 0.25
+      struct Case { int p, s01, s12, s20, ref; const char *cols; };
+      const Case cases[] =
+      {
+         {3, 2, 3, 3, 0, ref_0},
+         {2, 6, 6, 6, 0, ref_1},
+         {2, 6, 6, 6, 1, ref_2},
+         {4, 4, 4, 4, 0, ref_3},
+      };
+      for (const Case &c : cases)
+      {
+         CAPTURE(c.p, c.s01, c.s12, c.s20, c.ref);
+         std::unique_ptr<Mesh> m(TriangleMesh(c.p, c.s01, c.s12, c.s20));
+         for (int l = 0; l < c.ref; l++) { m->UniformRefinement(); }
+         std::unique_ptr<FiniteElementCollection> fec(
+            m->NewNaturalFECollection(c.p));
+         FiniteElementSpace fes(m.get(), fec.get());
+         CHECK(MaxDiff(Columns(fes), Parse(c.cols)) < 1e-12);
+      }
+   }
+}
+
+TEST_CASE("NGon prolongation properties", "[NURBSNew][NGon]")
+{
+   for (int p = 2; p <= 4; p++)
+   {
+      for (int q = 2; q <= p; q++)
+      {
+         for (int mixed = 0; mixed <= 1; mixed++)
+         {
+            CAPTURE(p, q, mixed);
+            std::unique_ptr<Mesh> m(mixed ? Mixed(q, 4) : TriangleMesh(q, 5, 4, 3));
+            for (int l = 0; l < 2; l++)
+            {
+               if (l) { m->UniformRefinement(); }
+               CHECK(m->NURBSNGonGeometryError() < 1e-12);
+               std::unique_ptr<FiniteElementCollection> fec(
+                  m->NewNaturalFECollection(p));
+               FiniteElementSpace fes(m.get(), fec.get());
+               const SparseMatrix &P = *fes.GetConformingProlongation();
+               const SparseMatrix &R = *fes.GetConformingRestriction();
+               // partition of unity and non-negativity
+               Vector one(P.Width()), y(P.Height());
+               one = 1.0;
+               P.Mult(one, y);
+               for (int i = 0; i < y.Size(); i++) { CHECK(y(i) == MFEM_Approx(1.0)); }
+               real_t pmin = infinity();
+               for (int k = 0; k < P.NumNonZeroElems(); k++)
+               {
+                  pmin = std::min(pmin, P.GetData()[k]);
+               }
+               CHECK(pmin > -1e-14);
+               // R P = I
+               std::unique_ptr<SparseMatrix> RP(Mult(R, P));
+               for (int i = 0; i < RP->Height(); i++)
+               {
+                  for (int k = 0; k < RP->RowSize(i); k++)
+                  {
+                     const int j = RP->GetRowColumns(i)[k];
+                     const real_t v = RP->GetRowEntries(i)[k];
+                     CHECK(std::abs(v - (i == j ? 1.0 : 0.0)) < 1e-12);
+                  }
+               }
+               // the geometry is in the space of order p >= q
+               const FiniteElementSpace *nfes = m->GetNodes()->FESpace();
+               FiniteElementSpace vfes(m.get(), fec.get(), 2, Ordering::byVDIM);
+               nurbs::TransferOperator T(*nfes->GetNURBSCore(),
+                                         *vfes.GetNURBSCore(), 2,
+                                         Ordering::byVDIM);
+               Vector xg(vfes.GetVSize()), t(vfes.GetTrueVSize()), z(xg.Size());
+               T.Mult(*m->GetNodes(), xg);
+               vfes.GetConformingRestriction()->Mult(xg, t);
+               vfes.GetConformingProlongation()->Mult(t, z);
+               z -= xg;
+               CHECK(z.Normlinf() < 1e-12*xg.Normlinf());
+            }
+         }
+      }
+   }
+}
+
+TEST_CASE("NGon refinement keeps the geometry", "[NURBSNew][NGon]")
+{
+   for (int mixed = 0; mixed <= 1; mixed++)
+   {
+      for (int q = 2; q <= 3; q++)
+      {
+         CAPTURE(mixed, q);
+         std::unique_ptr<Mesh> m(mixed ? Mixed(q, 4) : TriangleMesh(q, 6, 6, 6));
+         real_t m0[6], m1[6];
+         Moments(*m, m0);
+         m->UniformRefinement();
+         m->UniformRefinement(2);
+         Moments(*m, m1);
+         for (int k = 0; k < 6; k++) { CHECK(std::abs(m1[k] - m0[k]) < 1e-12); }
+      }
+   }
+}
+
+TEST_CASE("NGon file round trip", "[NURBSNew][NGon]")
+{
+   for (int ref = 0; ref <= 1; ref++)
+   {
+      CAPTURE(ref);
+      std::unique_ptr<Mesh> m(Mixed(2, 4));
+      for (int l = 0; l < ref; l++) { m->UniformRefinement(); }
+      std::ostringstream os;
+      os.precision(17);
+      m->Print(os);
+      CHECK(os.str().rfind("MFEM NURBS mesh v1.3", 0) == 0);
+      std::istringstream is(os.str());
+      Mesh m2(is, 1, 1);
+      REQUIRE(m2.HasNURBSNGons());
+      REQUIRE(m2.GetNE() == m->GetNE());
+      GridFunction d(*m->GetNodes());
+      d -= *m2.GetNodes();
+      CHECK(d.Normlinf() < 1e-14);
+      for (int p = 2; p <= 3; p++)
+      {
+         std::unique_ptr<FiniteElementCollection> fec(m->NewNaturalFECollection(p));
+         FiniteElementSpace f1(m.get(), fec.get()), f2(&m2, fec.get());
+         REQUIRE(f1.GetTrueVSize() == f2.GetTrueVSize());
+         SparseMatrix D(*f1.GetConformingProlongation());
+         D.Add(-1.0, *f2.GetConformingProlongation());
+         CHECK(D.MaxNorm() < 1e-14);
+      }
+   }
+}
+
+TEST_CASE("NGon patch test", "[NURBSNew][NGon]")
+{
+   for (int mixed = 0; mixed <= 1; mixed++)
+   {
+      for (int q = 2; q <= 3; q++)
+      {
+         for (int p = q; p <= q + 1; p++)
+         {
+            CAPTURE(mixed, q, p);
+            std::unique_ptr<Mesh> m(mixed ? Mixed(q, 4) : TriangleMesh(q, 4, 5, 3));
+            real_t l2, h1;
+            Solve(*m, p, true, l2, h1);
+            CHECK(l2 < 1e-10);
+            CHECK(h1 < 1e-9);
+         }
+      }
+   }
+}
+
+TEST_CASE("NGon Poisson convergence", "[NURBSNew][NGon]")
+{
+   struct Case { int mixed, q, p, spans, levels; };
+   const Case cases[] =
+   {
+      {0, 2, 2, 6, 3}, {0, 3, 3, 6, 3}, {0, 4, 4, 6, 2}, {0, 2, 3, 6, 3},
+      {1, 2, 2, 4, 3}, {1, 3, 3, 4, 3}, {1, 4, 4, 4, 2},
+   };
+   for (const Case &c : cases)
+   {
+      CAPTURE(c.mixed, c.q, c.p);
+      std::unique_ptr<Mesh> m(c.mixed ? Mixed(c.q, c.spans) :
+                              TriangleMesh(c.q, c.spans, c.spans, c.spans));
+      real_t l2o = 0, h1o = 0, rl2 = 0, rh1 = 0;
+      for (int l = 0; l <= c.levels; l++)
+      {
+         if (l) { m->UniformRefinement(); }
+         real_t l2, h1;
+         Solve(*m, c.p, false, l2, h1);
+         if (l)
+         {
+            rl2 = std::log2(l2o/l2);
+            rh1 = std::log2(h1o/h1);
+         }
+         l2o = l2;
+         h1o = h1;
+      }
+      CHECK(rl2 > c.p + 1 - 0.25);
+      CHECK(rh1 > c.p - 0.15);
+   }
+}

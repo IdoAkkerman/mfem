@@ -23,7 +23,7 @@ MFEM_LIB_FILE = mfem_is_not_built
 SEQ_MINIAPPS = nurbs_ex1 nurbs_patch_ex1 nurbs_ex3 nurbs_ex5 nurbs_ex10 \
    nurbs_ex24 nurbs_curveint nurbs_printfunc nurbs_solenoidal nurbs_naca_cmesh \
    nurbs_mesh_info nurbs_surface nurbs_vector_diffusion nurbs_stokes \
-   nurbs_lagrange nurbs_dg
+   nurbs_lagrange nurbs_dg nurbs_ngon
 PAR_MINIAPPS = nurbs_ex1p nurbs_ex10p nurbs_ex11p nurbs_dgp
 
 ifeq ($(MFEM_USE_MPI),NO)
@@ -185,6 +185,15 @@ nurbs_dg-test-seq: nurbs_dg
 	@$(call mfem-test,$<,, NURBS miniapp,$(DG_ARGS_3))
 	@$(call mfem-test,$<,, NURBS miniapp,$(DG_ARGS_4))
 
+NGON_ARGS_1 := -m tri -o 2 -r 2
+NGON_ARGS_2 := -m mixed -o 3 -q 3 -r 1
+NGON_ARGS_3 := -m tri -o 3 -q 2 -r 1 -prob l
+
+nurbs_ngon-test-seq: nurbs_ngon
+	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_1))
+	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_2))
+	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_3))
+
 nurbs_printfunc-test-seq: nurbs_printfunc
 	@$(call mfem-test,$<,, NURBS miniapp)
 
@@ -266,5 +275,6 @@ clean-exec:
 	@rm -rf Example1* Example3* Example5* Solenoidal_* ParaView
 	@rm -rf CurveInt Naca_cmesh glvis_naca-cmesh.mesh solution.dat
 	@rm -rf velocity.* elastic_energy.* deformed.*
+	@rm -f ngon.mesh
 	@rm -rf vdif.mesh stokes.mesh Stokes* VectorDiffusion*
 
