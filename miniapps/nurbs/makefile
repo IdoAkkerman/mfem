@@ -188,11 +188,15 @@ nurbs_dg-test-seq: nurbs_dg
 NGON_ARGS_1 := -m tri -o 2 -r 2
 NGON_ARGS_2 := -m mixed -o 3 -q 3 -r 1
 NGON_ARGS_3 := -m tri -o 3 -q 2 -r 1 -prob l
+NGON_ARGS_4 := -m mixed -s 4 -ez 2 -o 2 -r 1
+NGON_ARGS_5 := -m poly -s 2 -ez 1 -o 2 -r 0 -prob l
 
 nurbs_ngon-test-seq: nurbs_ngon
 	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_1))
 	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_2))
 	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_3))
+	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_4))
+	@$(call mfem-test,$<,, NURBS miniapp,$(NGON_ARGS_5))
 
 nurbs_printfunc-test-seq: nurbs_printfunc
 	@$(call mfem-test,$<,, NURBS miniapp)

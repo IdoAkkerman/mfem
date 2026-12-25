@@ -7,6 +7,8 @@
 //    nurbs_ngon -m mixed -o 3 -q 3 -r 3
 //    nurbs_ngon -m tri -o 4 -prob n -r 3
 //    nurbs_ngon -m tri -o 3 -q 2 -r 1 -prob l
+//    nurbs_ngon -m mixed -ez 2 -o 2 -r 2
+//    nurbs_ngon -m poly -ez 1 -o 2 -r 1 -prob l
 //
 // Description: Builds a NURBS mesh with triangular or polygonal patches with
 //              the n-gon generator of the new NURBS core
@@ -22,6 +24,11 @@
 //              (u = B s with B vanishing on the boundary, the ex1 path);
 //              -prob n: -Delta u + u = f with the exact normal derivative
 //              (no essential conditions).
+//
+//              -ez N extrudes the 2D mesh into N layers over 0 <= z <= 1
+//              (prisms, extruded polygons and hexahedra,
+//              nurbs::ExtrudeNGonMesh); the exact solutions then also depend
+//              on z, and B has the factor z (1 - z).
 
 #include "mfem.hpp"
 #include <array>
@@ -38,16 +45,22 @@ using namespace mfem;
 static vector<array<real_t, 3>> lines;
 static bool circle = false;
 
-static real_t S(const Vector &x) { return sin(x(0) + 1.0)*cos(2.0*x(1)) + 1.5; }
+// In 3D (extruded meshes) S has the factor cos(z) and B the factor z (1-z).
+static real_t Cz(const Vector &x) { return (x.Size() == 3) ? cos(x(2)) : 1.0; }
+static real_t S(const Vector &x)
+{
+   return sin(x(0) + 1.0)*cos(2.0*x(1))*Cz(x) + 1.5;
+}
 static void GradS(const Vector &x, Vector &g)
 {
-   g.SetSize(2);
-   g(0) = cos(x(0) + 1.0)*cos(2.0*x(1));
-   g(1) = -2.0*sin(x(0) + 1.0)*sin(2.0*x(1));
+   g.SetSize(x.Size());
+   g(0) = cos(x(0) + 1.0)*cos(2.0*x(1))*Cz(x);
+   g(1) = -2.0*sin(x(0) + 1.0)*sin(2.0*x(1))*Cz(x);
+   if (x.Size() == 3) { g(2) = -sin(x(0) + 1.0)*cos(2.0*x(1))*sin(x(2)); }
 }
 static real_t LapS(const Vector &x)
 {
-   return -5.0*sin(x(0) + 1.0)*cos(2.0*x(1));
+   return -(x.Size() == 3 ? 6.0 : 5.0)*sin(x(0) + 1.0)*cos(2.0*x(1))*Cz(x);
 }
 
 // The product of the lines: value, gradient, Laplacian
@@ -57,15 +70,28 @@ static void Lfun(const Vector &x, real_t &B, Vector &gB, real_t &lB);
 static void Bfun(const Vector &x, real_t &B, Vector &gB, real_t &lB)
 {
    Lfun(x, B, gB, lB);
-   if (!circle) { return; }
-   const real_t C = 1.0 - x*x, lC = -4.0;
-   Vector gC(2);
-   gC(0) = -2.0*x(0);
-   gC(1) = -2.0*x(1);
-   lB = C*lB + 2.0*(gC*gB) + B*lC;
-   gB *= C;
-   gB.Add(B, gC);
-   B *= C;
+   if (circle)
+   {
+      const real_t C = 1.0 - (x(0)*x(0) + x(1)*x(1)), lC = -4.0;
+      Vector gC(2);
+      gC(0) = -2.0*x(0);
+      gC(1) = -2.0*x(1);
+      lB = C*lB + 2.0*(gC*gB) + B*lC;
+      gB *= C;
+      gB.Add(B, gC);
+      B *= C;
+   }
+   if (x.Size() == 3)
+   {
+      const real_t z = x(2), Z = z*(1.0 - z), dZ = 1.0 - 2.0*z, lZ = -2.0;
+      lB = lB*Z + B*lZ;
+      const real_t g0 = gB(0), g1 = gB(1);
+      gB.SetSize(3); // (does not keep the values)
+      gB(0) = g0*Z;
+      gB(1) = g1*Z;
+      gB(2) = B*dZ;
+      B *= Z;
+   }
 }
 
 static void Lfun(const Vector &x, real_t &B, Vector &gB, real_t &lB)
@@ -102,7 +128,10 @@ static bool linear = false; // patch test: u = 1 + x + 2 y
 
 static real_t Exact(const Vector &x)
 {
-   if (linear) { return 1.0 + x(0) + 2.0*x(1); }
+   if (linear)
+   {
+      return 1.0 + x(0) + 2.0*x(1) - ((x.Size() == 3) ? 0.5*x(2) : 0.0);
+   }
    if (!dirichlet) { return S(x); }
    real_t B, lB;
    Vector gB;
@@ -112,7 +141,14 @@ static real_t Exact(const Vector &x)
 
 static void ExactGrad(const Vector &x, Vector &g)
 {
-   if (linear) { g.SetSize(2); g(0) = 1.0; g(1) = 2.0; return; }
+   if (linear)
+   {
+      g.SetSize(x.Size());
+      g(0) = 1.0;
+      g(1) = 2.0;
+      if (x.Size() == 3) { g(2) = -0.5; }
+      return;
+   }
    GradS(x, g);
    if (!dirichlet) { return; }
    real_t B, lB;
@@ -303,6 +339,8 @@ int main(int argc, char *argv[])
    bool print_mesh = false;
    bool visualization = false;
    int qorder = -1;
+   int layers = 0;
+   int zspans = 2;
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_name, "-m", "--mesh",
@@ -314,6 +352,11 @@ int main(int argc, char *argv[])
    args.AddOption(&spans, "-s", "--spans", "Knot spans per edge.");
    args.AddOption(&cap, "-cap", "--cap", "Relative size of the C0 cap.");
    args.AddOption(&ref_levels, "-r", "--refine", "Refinement levels.");
+   args.AddOption(&layers, "-ez", "--extrude",
+                  "Extrude the mesh into this many layers over 0 <= z <= 1 "
+                  "(0: 2D).");
+   args.AddOption(&zspans, "-es", "--extrude-spans",
+                  "Knot spans in z per layer.");
    args.AddOption(&prob, "-prob", "--problem",
                   "d: Dirichlet Poisson, n: Neumann reaction-diffusion, "
                   "l: linear patch test (Neumann, exact in the space).");
@@ -336,6 +379,21 @@ int main(int argc, char *argv[])
 
    string report;
    Mesh *mesh = MakeMesh(mesh_name, q, spans, cap, report);
+   if (layers > 0)
+   {
+      Vector levels(layers + 1);
+      for (int l = 0; l <= layers; l++) { levels(l) = real_t(l)/layers; }
+      Array<int> zs(layers);
+      zs = zspans;
+      Mesh *m3 = nurbs::ExtrudeNGonMesh(*mesh, levels, zs);
+      delete mesh;
+      mesh = m3;
+      report += "extruded into " + to_string(layers) + " layers\n";
+   }
+   const int dim = mesh->Dimension();
+   const Geometry::Type egeom = (dim == 3) ? Geometry::CUBE : Geometry::SQUARE;
+   const Geometry::Type bgeom = (dim == 3) ? Geometry::SQUARE :
+                                Geometry::SEGMENT;
    // the patch test is exact only with accurate quadrature (the default
    // rule of the integrators is too low on distorted blocks)
    // (rational geometries need more points)
@@ -351,27 +409,27 @@ int main(int argc, char *argv[])
       for (int be = 0; be < mesh->GetNBE(); be++)
       {
          ElementTransformation *T = mesh->GetBdrElementTransformation(be);
-         const IntegrationRule &ir = IntRules.Get(Geometry::SEGMENT, 10);
+         const IntegrationRule &ir = IntRules.Get(bgeom, 10);
          for (int i = 0; i < ir.GetNPoints(); i++)
          {
             T->Transform(ir.IntPoint(i), xp);
             real_t B, lB;
-            Lfun(xp, B, gB, lB);
-            if (circle) { B *= 1.0 - (xp*xp); }
+            Bfun(xp, B, gB, lB);
             bmax = max(bmax, std::abs(B));
          }
       }
       for (int e = 0; e < mesh->GetNE(); e++)
       {
          ElementTransformation *T = mesh->GetElementTransformation(e);
-         const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, 16);
+         const IntegrationRule &ir = IntRules.Get(egeom, 16);
          for (int i = 0; i < ir.GetNPoints(); i++)
          {
             T->SetIntPoint(&ir.IntPoint(i));
             area += ir.IntPoint(i).weight*T->Weight();
          }
       }
-      cout << "max |B| on the boundary: " << bmax << ", area: "
+      cout << "max |B| on the boundary: " << bmax << ", "
+           << (dim == 3 ? "volume" : "area") << ": "
            << setprecision(15) << area << setprecision(6) << '\n';
    }
    if (print_mesh)
@@ -382,7 +440,7 @@ int main(int argc, char *argv[])
    }
 
    FunctionCoefficient u(Exact), f(Rhs);
-   VectorFunctionCoefficient gu(2, ExactGrad);
+   VectorFunctionCoefficient gu(dim, ExactGrad);
    real_t l2_old = 0.0, h1_old = 0.0;
    cout << "level  true dofs     L2 error  rate     H1 error  rate\n";
    for (int l = 0; l <= ref_levels; l++)
@@ -394,9 +452,10 @@ int main(int argc, char *argv[])
          // check: the geometry lies in the smooth space of order p (exact
          // transfer into the C0 space, then x = P R x)
          const FiniteElementSpace *nfes = mesh->GetNodes()->FESpace();
-         FiniteElementSpace vfes(mesh, fec, 2, Ordering::byVDIM);
+         FiniteElementSpace vfes(mesh, fec, dim, Ordering::byVDIM);
          nurbs::TransferOperator T(*nfes->GetNURBSCore(),
-                                   *vfes.GetNURBSCore(), 2, Ordering::byVDIM);
+                                   *vfes.GetNURBSCore(), dim,
+                                   Ordering::byVDIM);
          Vector xg(vfes.GetVSize()), t(vfes.GetTrueVSize()), y(xg.Size());
          T.Mult(*mesh->GetNodes(), xg);
          vfes.GetConformingRestriction()->Mult(xg, t);
@@ -416,9 +475,9 @@ int main(int argc, char *argv[])
       }
       LinearForm b(&fes);
       const IntegrationRule *ir = (qorder > 0) ?
-                                  &IntRules.Get(Geometry::SQUARE, qorder) : nullptr;
+                                  &IntRules.Get(egeom, qorder) : nullptr;
       const IntegrationRule *irb = (qorder > 0) ?
-                                   &IntRules.Get(Geometry::SEGMENT, qorder) : nullptr;
+                                   &IntRules.Get(bgeom, qorder) : nullptr;
       b.AddDomainIntegrator(new DomainLFIntegrator(f, ir));
       if (!dirichlet)
       {
@@ -458,7 +517,7 @@ int main(int argc, char *argv[])
       a.RecoverFEMSolution(X, b, x);
 
       const IntegrationRule *irs[Geometry::NumGeom] = {};
-      irs[Geometry::SQUARE] = ir;
+      irs[egeom] = ir;
       const real_t l2 = x.ComputeL2Error(u, ir ? irs : nullptr);
       const real_t h1 = x.ComputeGradError(&gu, ir ? irs : nullptr);
       cout << setw(5) << l << setw(11) << fes.GetTrueVSize() << "  "
