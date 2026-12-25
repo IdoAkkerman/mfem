@@ -15,6 +15,22 @@
 
 namespace mfem
 {
+
+/* Values of the basis of the boundary element @a el at @a ip, the current
+   point of @a T: the rational values u_hat / W for RATIONAL_VALUE (NURBS,
+   new core), otherwise CalcShape() as before. */
+static void BdrShape(const FiniteElement &el, ElementTransformation &T,
+                     const IntegrationPoint &ip, Vector &shape)
+{
+   if (el.GetMapType() == FiniteElement::RATIONAL_VALUE)
+   {
+      el.CalcPhysShape(T, shape);
+   }
+   else
+   {
+      el.CalcShape(ip, shape);
+   }
+}
 void LinearFormIntegrator::AssembleDevice(const FiniteElementSpace &fes,
                                           const Array<int> &markers,
                                           Vector &b)
@@ -160,7 +176,7 @@ void BoundaryLFIntegrator::AssembleRHSElementVect(
       Tr.SetIntPoint (&ip);
       real_t val = Tr.Weight() * Q.Eval(Tr, ip);
 
-      el.CalcShape(ip, shape);
+      BdrShape(el, Tr, ip, shape);
 
       add(elvect, ip.weight * val, shape, elvect);
    }
@@ -233,7 +249,7 @@ void BoundaryNormalLFIntegrator::AssembleRHSElementVect(
       }
       Q.Eval(Qvec, Tr, ip);
 
-      el.CalcShape(ip, shape);
+      BdrShape(el, Tr, ip, shape);
 
       elvect.Add(ip.weight*(Qvec*nor), shape);
    }
@@ -313,7 +329,7 @@ void BoundaryTangentialLFIntegrator::AssembleRHSElementVect(
 
       Q.Eval(Qvec, Tr, ip);
 
-      el.CalcShape(ip, shape);
+      BdrShape(el, Tr, ip, shape);
 
       add(elvect, ip.weight*(Qvec*tangent), shape, elvect);
    }
@@ -459,7 +475,7 @@ void VectorBoundaryLFIntegrator::AssembleRHSElementVect(
       Tr.SetIntPoint (&ip);
       Q.Eval(vec, Tr, ip);
       vec *= Tr.Weight() * ip.weight;
-      el.CalcShape(ip, shape);
+      BdrShape(el, Tr, ip, shape);
       for (int k = 0; k < vdim; k++)
          for (int s = 0; s < dof; s++)
          {
