@@ -109,6 +109,8 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
    , glob_offset_sequence(-1)
    , gtopo(comm)
 {
+   MFEM_VERIFY(!mesh.HasPolytopes(), "ParMesh does not support meshes with "
+               "POLYGON or POLYHEDRON elements (topology only)");
    MyComm = comm;
    MPI_Comm_size(MyComm, &NRanks);
    MPI_Comm_rank(MyComm, &MyRank);
@@ -955,6 +957,8 @@ void ParMesh::Load(istream &input, int generate_edges, int refine,
    // 'mfem_mesh_end', as we have additional parallel mesh data to load in from
    // the stream.
    Loader(input, generate_edges, "mfem_serial_mesh_end");
+   MFEM_VERIFY(!HasPolytopes(), "ParMesh does not support meshes with "
+               "POLYGON or POLYHEDRON elements (topology only)");
 
    ReduceMeshGen(); // determine the global 'meshgen'
 

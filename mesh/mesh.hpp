@@ -612,6 +612,17 @@ protected:
 
    void AddQuadFaceElement (int lf, int gf, int el,
                             int v0, int v1, int v2, int v3);
+
+   /** Add the polygonal face @a gf (local face @a lf of element @a el) with
+       the @a nv >= 5 vertices @a v; the face orientation is that of
+       Polygon::Orientation(). */
+   void AddPolygonFaceElement(int lf, int gf, int el, int nv, const int *v);
+
+   /// Signed area of the POLYGON element @a i (2D, straight edges).
+   real_t PolygonSignedArea(int i) const;
+   /// Signed volume of the POLYHEDRON element @a i (fan-triangulated faces).
+   real_t PolyhedronSignedVolume(int i) const;
+
    /** For a serial Mesh, return true if the face is interior. For a parallel
        ParMesh return true if the face is interior or shared. In parallel, this
        method only works if the face neighbor data is exchanged. */
@@ -1340,6 +1351,8 @@ public:
        - bit 1 - tensor product elements are present in the mesh (quads, hexes),
        - bit 2 - the mesh has wedge elements.
        - bit 3 - the mesh has pyramid elements.
+       - bit 4 - the mesh has topology-only polygon or polyhedron elements
+                 (Geometry::POLYGON, Geometry::POLYHEDRON).
 
        In parallel, the result takes into account elements on all processors.
    */
@@ -1352,6 +1365,16 @@ public:
        Geometries of dimensions lower than Dimension() are counted as well. */
    bool HasGeometry(Geometry::Type geom) const
    { return mesh_geoms & (1 << geom); }
+
+   /** @brief Return true iff the mesh has topology-only polygon or
+       polyhedron elements (or polygonal faces or boundary elements); such a
+       mesh supports topology queries and the "MFEM mesh v1.4" file format
+       only. Valid after the topology is finalized. */
+   bool HasPolytopes() const
+   {
+      return HasGeometry(Geometry::POLYGON) ||
+             HasGeometry(Geometry::POLYHEDRON);
+   }
 
    /** @brief Return the number of geometries of the given dimension present in
        the mesh. */
