@@ -187,6 +187,13 @@ private:
        ldof_ltdof from the groups of the scalar DOFs. */
    void FinishTrueNURBSDofs(const Array<int> &scalar_ldof_group,
                             ListOfIntegerSets &groups);
+   /** N-gon cells (ngon/IMPLEMENTATION.md, section 2, "Parallel"): the true
+       DOFs are the smooth DOFs of the global (replicated) prolongation; a
+       smooth DOF is owned by the lowest rank that holds all C0 DOFs of its
+       restriction row. Builds P (HypreParMatrix) and R and switches the
+       space to the P-based (nonconf_P) code paths. Call after
+       GenerateGlobalOffsets(); calls it again. */
+   void BuildTrueNURBSNGonDofs();
 
    void ApplyLDofSigns(Array<int> &dofs) const;
    void ApplyLDofSigns(Table &el_dof) const;

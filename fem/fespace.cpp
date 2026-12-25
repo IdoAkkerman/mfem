@@ -2852,10 +2852,11 @@ void FiniteElementSpace::UpdateNURBSCore()
 #ifdef MFEM_USE_MPI
    serial_space = (dynamic_cast<ParFiniteElementSpace*>(this) == nullptr);
 #endif
-   if (serial_space && nurbs_sext->GetMeshExtension().GetNGonData())
+   // A serial space on the local part of a ParMesh (e.g. the weights of the
+   // geometry) has no global smooth DOFs: it stays the local C0 space.
+   if (serial_space && nurbs_sext->GetMeshExtension().GetNGonData() &&
+       nurbs_ldof_gdof.Size() == 0)
    {
-      MFEM_VERIFY(nurbs_ldof_gdof.Size() == 0, "n-gon NURBS cells: a serial "
-                  "space needs the whole mesh");
       nurbs::SmoothProlongation sp(*nurbs_sext, mesh->GetNURBSGeometrySpec());
       cP.reset(new SparseMatrix(sp.P()));
       cR.reset(new SparseMatrix(sp.R()));
@@ -2865,8 +2866,6 @@ void FiniteElementSpace::UpdateNURBSCore()
       R_transpose.reset();
       cP_is_set = true;
    }
-   MFEM_VERIFY(serial_space || !nurbs_sext->GetMeshExtension().GetNGonData(),
-               "n-gon NURBS cells: parallel spaces are not implemented yet");
    mesh_sequence = mesh->GetSequence();
    sequence++;
 }

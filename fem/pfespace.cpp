@@ -17,6 +17,7 @@
 #include "prestriction.hpp"
 #include "transfer.hpp"
 #include "nurbs/space_ext.hpp"
+#include "nurbs/ngon_space.hpp"
 
 #include "../general/forall.hpp"
 #include "../general/sort_pairs.hpp"
@@ -29,6 +30,7 @@
 #include <array>
 #include <limits>
 #include <map>
+#include <iterator>
 #include <list>
 #include <unordered_map>
 #include <unordered_set>
@@ -218,6 +220,10 @@ void ParFiniteElementSpace::Construct()
    {
       ConstructTrueNURBSCoreDofs();
       GenerateGlobalOffsets();
+      if (nurbs_sext->GetMeshExtension().GetNGonData())
+      {
+         BuildTrueNURBSNGonDofs();
+      }
    }
    else if (Conforming())
    {
@@ -2718,6 +2724,151 @@ void ParFiniteElementSpace::ConstructTrueNURBSCoreDofs()
    }
 
    FinishTrueNURBSDofs(scalar_ldof_group, groups);
+}
+
+void ParFiniteElementSpace::BuildTrueNURBSNGonDofs()
+{
+   const nurbs::MeshExtension &mext = nurbs_sext->GetMeshExtension();
+   const nurbs::NGonData &ng = *mext.GetNGonData();
+   const Array<int> &elem_rank = pmesh->GetNURBSCoreElementRanks();
+   const Array<int> &ldof_gdof = GetNURBSCoreGlobalDofs();
+   const int ngd = nurbs_sext->GetNDofs();
+   const int n = ndofs; // local C0 DOFs (scalar)
+
+   // all blocks of an n-gon cell on one rank
+   for (int c = 0; c < ng.NumNGons(); c++)
+   {
+      int r = -1;
+      for (int p : ng.NGon(c).blocks)
+      {
+         const int e0 = mext.PatchElementOffset(p);
+         int ne = 1;
+         for (int d = 0; d < mext.Dimension(); d++) { ne *= mext.PatchSpans(p, d); }
+         for (int e = e0; e < e0 + ne; e++)
+         {
+            if (r < 0) { r = elem_rank[e]; }
+            MFEM_VERIFY(elem_rank[e] == r, "n-gon NURBS cells: all blocks of "
+                        "an n-gon cell must be on one rank (use the default "
+                        "partitioning, Mesh::GenerateNURBSCorePartitioning)");
+         }
+      }
+   }
+
+   // the global prolongation and restriction (replicated)
+   nurbs::SmoothProlongation sp(*nurbs_sext, pmesh->GetNURBSGeometrySpec());
+   const SparseMatrix &Pg = sp.P(), &Rg = sp.R();
+   const int ns = Pg.Width();
+
+   // the ranks holding every global C0 DOF (sorted, unique)
+   Table dof_el;
+   {
+      Table el_dof(nurbs_sext->GetElementDofTable());
+      Transpose(el_dof, dof_el, ngd);
+   }
+   std::vector<std::vector<int>> dof_ranks(ngd);
+   for (int g = 0; g < ngd; g++)
+   {
+      std::vector<int> &r = dof_ranks[g];
+      for (int k = 0; k < dof_el.RowSize(g); k++)
+      {
+         r.push_back(elem_rank[dof_el.GetRow(g)[k]]);
+      }
+      std::sort(r.begin(), r.end());
+      r.erase(std::unique(r.begin(), r.end()), r.end());
+   }
+   // owner of every smooth DOF; numbering by owner rank, then by index
+   Array<int> owner(ns), lidx(ns), count(NRanks);
+   count = 0;
+   for (int s = 0; s < ns; s++)
+   {
+      std::vector<int> cand;
+      const int *J = Rg.GetRowColumns(s);
+      for (int k = 0; k < Rg.RowSize(s); k++)
+      {
+         const std::vector<int> &r = dof_ranks[J[k]];
+         if (k == 0) { cand = r; continue; }
+         std::vector<int> x;
+         std::set_intersection(cand.begin(), cand.end(), r.begin(), r.end(),
+                               std::back_inserter(x));
+         cand.swap(x);
+      }
+      MFEM_VERIFY(!cand.empty(), "n-gon NURBS cells: smooth DOF " << s
+                  << " has no rank holding its whole restriction row");
+      owner[s] = cand[0];
+      lidx[s] = count[owner[s]]++;
+   }
+   Array<HYPRE_BigInt> off(NRanks + 1);
+   off[0] = 0;
+   for (int r = 0; r < NRanks; r++) { off[r + 1] = off[r] + count[r]; }
+   const int nown = count[MyRank];
+
+   // the true DOFs: the owned smooth DOFs; gcomm (the C0 groups) stays for
+   // Synchronize(); ldof_ltdof: no local DOF is a true DOF as such
+   ltdof_size = vdim*nown;
+   ldof_ltdof = -1;
+   GenerateGlobalOffsets();
+   const bool bynodes = (ordering == Ordering::byNODES);
+   auto gcol = [&](int s, int c) -> HYPRE_BigInt
+   {
+      const int o = owner[s];
+      const HYPRE_BigInt base = vdim*off[o];
+      return bynodes ? base + HYPRE_BigInt(c)*count[o] + lidx[s] :
+      base + HYPRE_BigInt(lidx[s])*vdim + c;
+   };
+   auto ltdof = [&](int s, int c)
+   { return bynodes ? c*nown + lidx[s] : lidx[s]*vdim + c; };
+
+   // P: local C0 vdofs x global true DOFs
+   const int nv = vdim*n;
+   Array<int> I(nv + 1);
+   Array<HYPRE_BigInt> J;
+   Array<real_t> V;
+   I[0] = 0;
+   for (int i = 0; i < nv; i++)
+   {
+      const int l = bynodes ? i % n : i / vdim;
+      const int c = bynodes ? i / n : i % vdim;
+      MFEM_ASSERT(DofToVDof(l, c) == i, "internal error");
+      const int g = ldof_gdof[l];
+      for (int k = 0; k < Pg.RowSize(g); k++)
+      {
+         J.Append(gcol(Pg.GetRowColumns(g)[k], c));
+         V.Append(Pg.GetRowEntries(g)[k]);
+      }
+      I[i + 1] = J.Size();
+   }
+   delete P;
+   // (GlobalVSize() would build the conforming P: use the offsets)
+   const bool apc = HYPRE_AssumedPartitionCheck();
+   const HYPRE_BigInt glob_nv = apc ? dof_offsets[2] : dof_offsets[NRanks];
+   const HYPRE_BigInt glob_nt = vdim*off[NRanks];
+   MFEM_VERIFY(glob_nt == (apc ? tdof_offsets[2] : tdof_offsets[NRanks]),
+               "internal error: true DOF offsets");
+   P = new HypreParMatrix(MyComm, nv, glob_nv, glob_nt, I.GetData(),
+                          J.GetData(), V.GetData(), GetDofOffsets(),
+                          GetTrueDofOffsets());
+   // R: local true DOFs x local C0 vdofs (the owner holds the whole row)
+   std::unordered_map<int, int> gl;
+   for (int l = 0; l < n; l++) { gl[ldof_gdof[l]] = l; }
+   delete R;
+   R = new SparseMatrix(ltdof_size, nv);
+   for (int s = 0; s < ns; s++)
+   {
+      if (owner[s] != MyRank) { continue; }
+      const int *Jr = Rg.GetRowColumns(s);
+      const real_t *Vr = Rg.GetRowEntries(s);
+      for (int k = 0; k < Rg.RowSize(s); k++)
+      {
+         auto it = gl.find(Jr[k]);
+         MFEM_VERIFY(it != gl.end(), "internal error: restriction row");
+         for (int c = 0; c < vdim; c++)
+         {
+            R->Set(ltdof(s, c), DofToVDof(it->second, c), Vr[k]);
+         }
+      }
+   }
+   R->Finalize();
+   nonconf_P = true;
 }
 
 bool ParFiniteElementSpace::NURBSInterfaceDataCurrent() const

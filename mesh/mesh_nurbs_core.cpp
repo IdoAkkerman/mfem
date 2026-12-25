@@ -138,6 +138,32 @@ int *Mesh::GenerateNURBSCorePartitioning(int nparts, int part_method) const
       for (int e = 0; e < GetNE(); e++) { part[e] = e; }
       return part;
    }
+   if (const nurbs::NGonData *ng = mext.GetNGonData())
+   {
+      // n-gon cells are never split: partition the user cells (ordinary
+      // patches and whole n-gon cells)
+      const Mesh &cells = ng->Cells();
+      const int nc = cells.GetNE();
+      MFEM_VERIFY(nparts <= nc, "a NURBS mesh with n-gon cells has " << nc
+                  << " cells and cannot be split into " << nparts << " parts "
+                  "(an n-gon cell is never split)");
+      Array<int> cpart(nc);
+      if (nparts == 1) { cpart = 0; }
+      else
+      {
+         Mesh ctopo(cells);
+         int *cp = ctopo.GeneratePartitioning(nparts, part_method);
+         for (int c = 0; c < nc; c++) { cpart[c] = cp[c]; }
+         delete [] cp;
+      }
+      int *part = new int[GetNE()];
+      for (int e = 0; e < GetNE(); e++)
+      {
+         int ijk[3];
+         part[e] = cpart[ng->PatchCell(mext.GetElementPatch(e, ijk))];
+      }
+      return part;
+   }
    if (np < nparts) { return GenerateNURBSCoreBoxPartitioning(nparts); }
    Array<int> ppart(np);
    if (nparts == 1) { ppart = 0; }
