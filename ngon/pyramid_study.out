@@ -1,0 +1,42 @@
+== apex centred [0.5 0.5 0.8]
+A. two tets, p=2, halves (2, 2, 2, 2) per tet
+  refine x1: smooth dofs    302 (2 tets) L2 6.553e-04  Jacobian min 7.633e-05 min/max 6.518e-03
+  refine x2: smooth dofs   1294 (2 tets) L2 7.933e-05  rate 3.05  Jacobian min 5.138e-05 min/max 4.246e-03
+  refine x3: smooth dofs   3342 (2 tets) L2 2.315e-05  rate 3.04  Jacobian min 4.458e-05 min/max 3.644e-03
+  refine x4: smooth dofs   6830 (2 tets) L2 9.699e-06  rate 3.02  Jacobian min 4.145e-05 min/max 3.370e-03
+B. collapsed hexahedron, p=2, 2 spans per direction
+  refine x1: dofs     49  L2 2.857e-03  Jacobian min 9.642e-04 min/max 1.293e-03
+  refine x2: dofs    181  L2 4.941e-04  rate 2.53  Jacobian min 2.410e-04 min/max 3.120e-04
+  refine x4: dofs    901  L2 5.933e-05  rate 3.06  Jacobian min 6.026e-05 min/max 7.665e-05
+  refine x8: dofs   5509  L2 7.334e-06  rate 3.02  Jacobian min 1.506e-05 min/max 1.900e-05
+A. two tets, p=3, halves (2, 2, 2, 2) per tet
+  refine x1: smooth dofs    642 (2 tets) L2 9.897e-05  Jacobian min 2.990e-05 min/max 2.496e-03
+  refine x2: smooth dofs   2114 (2 tets) L2 8.675e-06  rate 3.51  Jacobian min 1.668e-05 min/max 1.363e-03
+  refine x3: smooth dofs   4834 (2 tets) L2 1.669e-06  rate 4.07  Jacobian min 1.330e-05 min/max 1.079e-03
+  refine x4: smooth dofs   9186 (2 tets) L2 5.239e-07  rate 4.03  Jacobian min 1.180e-05 min/max 9.537e-04
+B. collapsed hexahedron, p=3, 2 spans per direction
+  refine x1: dofs    101  L2 4.720e-04  Jacobian min 4.401e-04 min/max 5.769e-04
+  refine x2: dofs    295  L2 4.150e-05  rate 3.51  Jacobian min 1.100e-04 min/max 1.408e-04
+  refine x4: dofs   1211  L2 2.584e-06  rate 4.01  Jacobian min 2.751e-05 min/max 3.479e-05
+  refine x8: dofs   6499  L2 1.654e-07  rate 3.97  Jacobian min 6.877e-06 min/max 8.647e-06
+== apex skewed [0.2 0.3 0.9]
+A. two tets, p=2, halves (2, 2, 2, 2) per tet
+  refine x1: smooth dofs    302 (2 tets) L2 7.332e-04  Jacobian min 8.587e-05 min/max 6.518e-03
+  refine x2: smooth dofs   1294 (2 tets) L2 8.991e-05  rate 3.03  Jacobian min 5.780e-05 min/max 4.246e-03
+  refine x3: smooth dofs   3342 (2 tets) L2 2.627e-05  rate 3.03  Jacobian min 5.016e-05 min/max 3.644e-03
+  refine x4: smooth dofs   6830 (2 tets) L2 1.099e-05  rate 3.03  Jacobian min 4.663e-05 min/max 3.370e-03
+B. collapsed hexahedron, p=2, 2 spans per direction
+  refine x1: dofs     49  L2 3.344e-03  Jacobian min 1.085e-03 min/max 1.293e-03
+  refine x2: dofs    181  L2 5.829e-04  rate 2.52  Jacobian min 2.712e-04 min/max 3.120e-04
+  refine x4: dofs    901  L2 6.942e-05  rate 3.07  Jacobian min 6.779e-05 min/max 7.665e-05
+  refine x8: dofs   5509  L2 8.576e-06  rate 3.02  Jacobian min 1.695e-05 min/max 1.900e-05
+A. two tets, p=3, halves (2, 2, 2, 2) per tet
+  refine x1: smooth dofs    642 (2 tets) L2 1.128e-04  Jacobian min 3.364e-05 min/max 2.496e-03
+  refine x2: smooth dofs   2114 (2 tets) L2 9.706e-06  rate 3.54  Jacobian min 1.877e-05 min/max 1.363e-03
+  refine x3: smooth dofs   4834 (2 tets) L2 1.883e-06  rate 4.04  Jacobian min 1.497e-05 min/max 1.079e-03
+  refine x4: smooth dofs   9186 (2 tets) L2 5.936e-07  rate 4.01  Jacobian min 1.327e-05 min/max 9.537e-04
+B. collapsed hexahedron, p=3, 2 spans per direction
+  refine x1: dofs    101  L2 6.154e-04  Jacobian min 4.951e-04 min/max 5.769e-04
+  refine x2: dofs    295  L2 5.626e-05  rate 3.45  Jacobian min 1.238e-04 min/max 1.408e-04
+  refine x4: dofs   1211  L2 3.548e-06  rate 3.99  Jacobian min 3.095e-05 min/max 3.479e-05
+  refine x8: dofs   6499  L2 2.249e-07  rate 3.98  Jacobian min 7.736e-06 min/max 8.647e-06
