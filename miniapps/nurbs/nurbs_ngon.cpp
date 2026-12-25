@@ -178,10 +178,12 @@ static Mesh *MakeMesh(const string &name, int q, int spans, real_t cap,
          Line(X[a][0], X[a][1], X[c][0], X[c][1]);
       }
    }
-   else if (name == "pent" || name == "hex" || name == "oct")
+   else if (name == "pent" || name == "hex" || name == "hept" ||
+            name == "oct")
    {
       // a regular polygon
-      const int n = (name == "pent") ? 5 : (name == "hex") ? 6 : 8;
+      const int n = (name == "pent") ? 5 : (name == "hex") ? 6 :
+                    (name == "hept") ? 7 : 8;
       Array<int> v(n);
       for (int i = 0; i < n; i++)
       {
@@ -304,7 +306,7 @@ int main(int argc, char *argv[])
 
    OptionsParser args(argc, argv);
    args.AddOption(&mesh_name, "-m", "--mesh",
-                  "Mesh: tri, mixed (triangle + 3 quads), pent, hex, oct (regular "
+                  "Mesh: tri, mixed (triangle + 3 quads), pent, hex, hept, oct (regular "
                   "polygons), poly (hexagon + quad + triangle + pentagon), disc, disc5 (unit disc "
                   "as a triangle/pentagon with arcs), sector (quarter disc).");
    args.AddOption(&order, "-o", "--order", "Order p of the space.");

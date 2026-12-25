@@ -923,17 +923,17 @@ TEST_CASE("NGon Poisson convergence", "[NURBSNew][NGon]")
 
 TEST_CASE("NGon polygons", "[NURBSNew][NGon]")
 {
-   // pentagon, hexagon, octagon (n divisible by 4: the halves are not
-   // unique), hexagon + quad + triangle + pentagon
-   for (int k = 0; k < 4; k++)
+   // pentagon, hexagon, heptagon, octagon (n divisible by 4: the halves
+   // are not unique), hexagon + quad + triangle + pentagon
+   for (int k = 0; k < 5; k++)
    {
       for (int q = 2; q <= 3; q++)
       {
          CAPTURE(k, q);
          auto make = [&]() -> Mesh*
          {
-            return (k < 3) ? RegularPolygon(k == 0 ? 5 : k == 1 ? 6 : 8, q, 4)
-            : Poly(q, 4);
+            const int nk[4] = {5, 6, 7, 8};
+            return (k < 4) ? RegularPolygon(nk[k], q, 4) : Poly(q, 4);
          };
          std::unique_ptr<Mesh> m(make());
          CHECK(m->NURBSNGonGeometryError() < 1e-12);
