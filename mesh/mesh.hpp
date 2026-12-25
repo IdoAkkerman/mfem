@@ -301,6 +301,20 @@ protected:
    GridFunction *nurbs_weights = nullptr;
    /// The cells of the detached interfaces, built on demand (nurbs-dg).
    mutable nurbs::InterfaceCells *nurbs_icells = nullptr;
+   /** The cells with both elements in this mesh (all in serial; in a
+       ParMesh those with both elements on this rank), as cell indices of
+       nurbs_icells, and the map core element -> local element (ParMesh;
+       empty in serial). Built with nurbs_icells. */
+   mutable Array<int> nurbs_icell_local, nurbs_el_g2l;
+   /// Delete the interface cells and the data derived from them.
+   void ResetNURBSInterfaceCells() const;
+   /** Fill @a FElTr for interface cell @a cell (an index of nurbs_icells)
+       whose element transformations @a T1 (side 0) and @a T2 (side 1) are
+       set; @a e1 and @a e2 are the element numbers to report. */
+   void SetNURBSInterfaceCellTransformations(
+      int cell, int e1, int e2, IsoparametricTransformation &T1,
+      IsoparametricTransformation &T2, FaceElementTransformations &FElTr)
+   const;
    /** Parallel (ParMesh): the core is the global one; these map the local
        elements and boundary elements to those of the core, and give the
        rank of every element of the core. Empty in serial (identity). */
@@ -341,6 +355,13 @@ protected:
        polynomial per span, represented by a Lagrange element of the
        element's degree with the points and weights at its nodes. */
    void GetNURBSCoreTraceTransformation(int e,
+                                        IsoparametricTransformation &loc,
+                                        Geometry::Type fgeom,
+                                        IsoparametricTransformation &FTr) const;
+   /** Like GetNURBSCoreTraceTransformation(int, ...) for the element
+       transformation @a T of an element of degree @a order. */
+   void GetNURBSCoreTraceTransformation(IsoparametricTransformation &T,
+                                        int order,
                                         IsoparametricTransformation &loc,
                                         Geometry::Type fgeom,
                                         IsoparametricTransformation &FTr) const;
@@ -1573,7 +1594,9 @@ public:
    void ElevateNURBSGeometry(const Array<int> &degrees);
    /// The cells of the detached interfaces, or nullptr if there are none.
    const nurbs::InterfaceCells *GetNURBSInterfaceCells() const;
-   /// Number of interface cells (0 if no interface is detached).
+   /** Number of interface cells (0 if no interface is detached). In a
+       ParMesh: the cells with both elements on this rank; the others are
+       the shared interface cells of ParMesh. */
    int GetNumNURBSInterfaceFaces() const;
    /** The transformations of interface cell @a i, like those of an interior
        face: Elem1 and Elem2 are the elements on the two sides, Loc1 and
@@ -1587,7 +1610,8 @@ public:
       IsoparametricTransformation &ElTr2) const;
    /** The largest distance between the two sides of the detached interfaces
        (Elem1 o Loc1 and Elem2 o Loc2 at the Gauss-Lobatto points of degree
-       @a order + 1 on every cell); 0 without detached interfaces. */
+       @a order + 1 on every cell); 0 without detached interfaces. In a
+       ParMesh: over the cells with both elements on this rank. */
    real_t NURBSInterfaceGap(int order = 4) const;
    ///@}
 

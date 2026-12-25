@@ -11774,6 +11774,8 @@ void Mesh::Swap(Mesh& other, bool non_geometry)
       mfem::Swap(nurbs_geom, other.nurbs_geom);
       mfem::Swap(nurbs_weights, other.nurbs_weights);
       mfem::Swap(nurbs_icells, other.nurbs_icells);
+      mfem::Swap(nurbs_icell_local, other.nurbs_icell_local);
+      mfem::Swap(nurbs_el_g2l, other.nurbs_el_g2l);
       mfem::Swap(nurbs_el_map, other.nurbs_el_map);
       mfem::Swap(nurbs_bel_map, other.nurbs_bel_map);
       mfem::Swap(nurbs_elem_rank, other.nurbs_elem_rank);

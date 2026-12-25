@@ -32,10 +32,17 @@ const nurbs::SpaceSpec &Mesh::GetNURBSGeometrySpec() const
    return *nurbs_geom;
 }
 
-void Mesh::DestroyNURBSCore()
+void Mesh::ResetNURBSInterfaceCells() const
 {
    delete nurbs_icells;
    nurbs_icells = nullptr;
+   nurbs_icell_local.DeleteAll();
+   nurbs_el_g2l.DeleteAll();
+}
+
+void Mesh::DestroyNURBSCore()
+{
+   ResetNURBSInterfaceCells();
    // the weights' space refers to the mesh extension: delete it first
    delete nurbs_weights;
    nurbs_weights = nullptr;
@@ -110,8 +117,7 @@ void Mesh::BuildNURBSCoreTopology()
    MakeNURBSCoreTopology(*nurbs_core, spaceDim, tmp);
 
    // the interface cells refer to the elements
-   delete nurbs_icells;
-   nurbs_icells = nullptr;
+   ResetNURBSInterfaceCells();
    // Take the new topology; keep the names of the attribute sets.
    Swap(tmp, false);
    mfem::Swap(attribute_sets.attr_sets, tmp.attribute_sets.attr_sets);
@@ -591,8 +597,7 @@ void Mesh::ElevateNURBSGeometry(const Array<int> &degrees)
    TW.Mult(*old_weights, *nurbs_weights);
    if (old_own_nodes) { delete old_nodes; }
    delete old_weights;
-   delete nurbs_icells;
-   nurbs_icells = nullptr;
+   ResetNURBSInterfaceCells();
    SetNURBSCoreVertices();
    NodesUpdated();
 }
@@ -604,8 +609,17 @@ void Mesh::GetNURBSCoreTraceTransformation(int e,
 {
    IsoparametricTransformation T;
    GetElementTransformation(e, &T);
-   const int q = Nodes->FESpace()->GetFE(e)->GetOrder();
-   const FiniteElement &tfe = nurbs::TraceElement(fgeom, q);
+   GetNURBSCoreTraceTransformation(T, Nodes->FESpace()->GetFE(e)->GetOrder(),
+                                   loc, fgeom, FTr);
+}
+
+void Mesh::GetNURBSCoreTraceTransformation(IsoparametricTransformation &T,
+                                           int order,
+                                           IsoparametricTransformation &loc,
+                                           Geometry::Type fgeom,
+                                           IsoparametricTransformation &FTr) const
+{
+   const FiniteElement &tfe = nurbs::TraceElement(fgeom, order);
    const IntegrationRule &nodes = tfe.GetNodes();
    const int n = nodes.GetNPoints();
    DenseMatrix &pm = FTr.GetPointMat();
@@ -632,6 +646,27 @@ const nurbs::InterfaceCells *Mesh::GetNURBSInterfaceCells() const
    if (!nurbs_icells)
    {
       nurbs_icells = new nurbs::InterfaceCells(*nurbs_core);
+      // the cells with both elements here; in a ParMesh, the local elements
+      nurbs_icell_local.SetSize(0);
+      nurbs_el_g2l.SetSize(0);
+      if (nurbs_el_map.Size() > 0 || nurbs_elem_rank.Size() > 0)
+      {
+         nurbs_el_g2l.SetSize(nurbs_core->GetNE());
+         nurbs_el_g2l = -1;
+         for (int e = 0; e < nurbs_el_map.Size(); e++)
+         {
+            nurbs_el_g2l[nurbs_el_map[e]] = e;
+         }
+      }
+      for (int i = 0; i < nurbs_icells->Size(); i++)
+      {
+         const nurbs::InterfaceCell &c = nurbs_icells->Cell(i);
+         if (nurbs_el_g2l.Size() == 0 ||
+             (nurbs_el_g2l[c.elem[0]] >= 0 && nurbs_el_g2l[c.elem[1]] >= 0))
+         {
+            nurbs_icell_local.Append(i);
+         }
+      }
       if (Nodes && NURBSCoreNodes())
       {
          // the two sides must describe the same interface
@@ -651,8 +686,7 @@ const nurbs::InterfaceCells *Mesh::GetNURBSInterfaceCells() const
 
 int Mesh::GetNumNURBSInterfaceFaces() const
 {
-   const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
-   return ic ? ic->Size() : 0;
+   return GetNURBSInterfaceCells() ? nurbs_icell_local.Size() : 0;
 }
 
 FaceElementTransformations *Mesh::GetNURBSInterfaceFaceTransformations(int i)
@@ -668,20 +702,30 @@ void Mesh::GetNURBSInterfaceFaceTransformations(
    IsoparametricTransformation &ElTr2) const
 {
    const nurbs::InterfaceCells *ic = GetNURBSInterfaceCells();
-   MFEM_VERIFY(ic && 0 <= i && i < ic->Size(), "invalid interface cell " << i);
-   MFEM_VERIFY(nurbs_el_map.Size() == 0, "interface cells of a ParMesh: not "
-               "implemented");
-   const nurbs::InterfaceCell &c = ic->Cell(i);
-   const Geometry::Type fg = ic->FaceGeometry();
+   MFEM_VERIFY(ic && 0 <= i && i < nurbs_icell_local.Size(),
+               "invalid interface cell " << i);
+   const int cell = nurbs_icell_local[i];
+   const nurbs::InterfaceCell &c = ic->Cell(cell);
+   const int e1 = nurbs_el_g2l.Size() ? nurbs_el_g2l[c.elem[0]] : c.elem[0];
+   const int e2 = nurbs_el_g2l.Size() ? nurbs_el_g2l[c.elem[1]] : c.elem[1];
+   GetElementTransformation(e1, &ElTr1);
+   GetElementTransformation(e2, &ElTr2);
+   SetNURBSInterfaceCellTransformations(cell, e1, e2, ElTr1, ElTr2, FElTr);
+}
+
+void Mesh::SetNURBSInterfaceCellTransformations(
+   int cell, int e1, int e2, IsoparametricTransformation &T1,
+   IsoparametricTransformation &T2, FaceElementTransformations &FElTr) const
+{
+   const nurbs::InterfaceCells &ic = *nurbs_icells;
+   const Geometry::Type fg = ic.FaceGeometry();
    const Element::Type ft = Element::TypeFromGeometry(fg);
 
    FElTr.SetConfigurationMask(0);
-   FElTr.Elem1No = c.elem[0];
-   FElTr.Elem2No = c.elem[1];
-   GetElementTransformation(c.elem[0], &ElTr1);
-   GetElementTransformation(c.elem[1], &ElTr2);
-   FElTr.Elem1 = &ElTr1;
-   FElTr.Elem2 = &ElTr2;
+   FElTr.Elem1No = e1;
+   FElTr.Elem2No = e2;
+   FElTr.Elem1 = &T1;
+   FElTr.Elem2 = &T2;
    IsoparametricTransformation *L[2] = {&FElTr.Loc1.Transf,
                                         &FElTr.Loc2.Transf
                                        };
@@ -689,9 +733,12 @@ void Mesh::GetNURBSInterfaceFaceTransformations(
    {
       L[s]->Reset();
       L[s]->SetFE(GetTransformationFEforElementType(ft));
-      ic->GetCorners(i, s, L[s]->GetPointMat());
+      ic.GetCorners(cell, s, L[s]->GetPointMat());
    }
-   GetNURBSCoreTraceTransformation(c.elem[0], *L[0], fg, FElTr);
+   // the degree of the geometry on side 0 (its point matrix has one column
+   // per geometry DOF of the element)
+   GetNURBSCoreTraceTransformation(T1, T1.GetFE()->GetOrder(), *L[0], fg,
+                                   FElTr);
    FElTr.Attribute = 1;
    FElTr.ElementNo = -1;
    FElTr.ElementType = ElementTransformation::FACE;

@@ -119,6 +119,7 @@ void ParMesh::TakeNURBSCoreTopology(ParMesh &pm)
    // Take the local topology and the parallel data of pm; keep the names of
    // the attribute sets.
    DeleteFaceNbrData();
+   ResetNURBSInterfaceCells();
    Mesh::Swap(pm, false);
    mfem::Swap(attribute_sets.attr_sets, pm.attribute_sets.attr_sets);
    mfem::Swap(bdr_attribute_sets.attr_sets, pm.bdr_attribute_sets.attr_sets);
