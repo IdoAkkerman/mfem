@@ -130,7 +130,19 @@ MeshExtension::MeshExtension(const MeshExtension &other)
      edge_dir(other.edge_dir), patch_dir(other.patch_dir),
      bdr_dir(other.bdr_dir), bp(other.bp)
 {
+   if (other.ngon) { ngon.reset(new NGonData(*other.ngon)); }
    if (other.vertex_numbering) { Finalize(); }
+}
+
+void MeshExtension::SetNGonData(NGonData *data)
+{
+   ngon.reset(data);
+   if (ngon) { ngon->FinalizeMaps(NumPatches()); }
+}
+
+bool MeshExtension::HasDGInterfaces() const
+{
+   return HasDetachedFaces() || (ngon && ngon->HasDGComposite());
 }
 
 bool MeshExtension::HasDetachedFaces() const

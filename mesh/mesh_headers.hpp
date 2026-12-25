@@ -34,6 +34,8 @@
 #include "nurbs/spec.hpp"
 #include "nurbs/legacy.hpp"
 #include "nurbs/interface.hpp"
+#include "nurbs/ngon.hpp"
+#include "nurbs/ngon_builder.hpp"
 #include "submesh/ncsubmesh.hpp"
 #include "submesh/submesh.hpp"
 #include "submesh/submesh_utils.hpp"

@@ -601,8 +601,10 @@ void FiniteElementSpace::GetEssentialVDofs(const Array<int> &bdr_attr_is_ess,
    }
 
    // mark possible hidden boundary edges in a non-conforming mesh, also
-   // local DOFs affected by boundary elements on other processors
-   if (Nonconforming())
+   // local DOFs affected by boundary elements on other processors (a space
+   // with a prolongation on a conforming mesh, e.g. NURBS n-gon cells, has
+   // no NCMesh and no hidden boundary entities)
+   if (Nonconforming() && mesh->ncmesh)
    {
       Array<int> bdr_verts, bdr_edges, bdr_faces;
       mesh->ncmesh->GetBoundaryClosure(bdr_attr_is_ess, bdr_verts, bdr_edges,
@@ -2842,6 +2844,29 @@ void FiniteElementSpace::UpdateNURBSCore()
       elem_dof = Restrict(gel, emap);
       bdr_elem_dof = Restrict(gbel, bmap);
    }
+   // N-gon cells (ngon/IMPLEMENTATION.md, section 2): the space is the range
+   // of the smooth prolongation P (true DOFs: the smooth DOFs; local DOFs:
+   // the C0 DOFs of the blocks). A ParFiniteElementSpace builds its parallel
+   // P from the same relations (ParFiniteElementSpace::ConstructTrueNURBSCoreDofs).
+   bool serial_space = true;
+#ifdef MFEM_USE_MPI
+   serial_space = (dynamic_cast<ParFiniteElementSpace*>(this) == nullptr);
+#endif
+   if (serial_space && nurbs_sext->GetMeshExtension().GetNGonData())
+   {
+      MFEM_VERIFY(nurbs_ldof_gdof.Size() == 0, "n-gon NURBS cells: a serial "
+                  "space needs the whole mesh");
+      nurbs::SmoothProlongation sp(*nurbs_sext, mesh->GetNURBSGeometrySpec());
+      cP.reset(new SparseMatrix(sp.P()));
+      cR.reset(new SparseMatrix(sp.R()));
+      MakeVDimMatrix(*cP);
+      MakeVDimMatrix(*cR);
+      cR_hp.reset();
+      R_transpose.reset();
+      cP_is_set = true;
+   }
+   MFEM_VERIFY(serial_space || !nurbs_sext->GetMeshExtension().GetNGonData(),
+               "n-gon NURBS cells: parallel spaces are not implemented yet");
    mesh_sequence = mesh->GetSequence();
    sequence++;
 }
@@ -4832,7 +4857,7 @@ void FiniteElementSpace
       }
    }
 
-   if (Nonconforming())
+   if (Nonconforming() && mesh->ncmesh)
    {
       Array<int> bdr_verts, bdr_edges, bdr_faces;
       mesh->ncmesh->GetBoundaryClosure(bdr_attr_is_ess, bdr_verts, bdr_edges,

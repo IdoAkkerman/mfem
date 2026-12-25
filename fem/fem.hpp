@@ -29,6 +29,7 @@
 #include "fespace.hpp"
 #include "nurbs/elements.hpp"
 #include "nurbs/space_ext.hpp"
+#include "nurbs/ngon_space.hpp"
 #include "gridfunc.hpp"
 #include "kdtree.hpp"
 #include "linearform.hpp"

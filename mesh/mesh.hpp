@@ -1560,6 +1560,24 @@ public:
        elements and vertices keep their numbers and attributes; the Nodes
        space and the DOF numbering change. */
    void ConvertToNURBSCore();
+   /** Make this mesh a new-core NURBS mesh with the mesh extension @a mext
+       (owned from now on), the geometry spec @a geom, space dimension
+       @a sdim and, per patch, the homogeneous control net @a nets[p]
+       ((w x_1, ..., w x_sdim, w) in the patch's tensor numbering, the
+       components slowest). Used by the readers and the n-gon builder. */
+   void SetNURBSCore(nurbs::MeshExtension *mext, const nurbs::SpaceSpec &geom,
+                     int sdim, const std::vector<Vector> &nets);
+   /// True if the new NURBS core of this mesh has n-gon cells
+   /// (ngon/IMPLEMENTATION.md).
+   bool HasNURBSNGons() const;
+   /** The one-line note listing the interfaces of the n-gon cells that fall
+       back to DG coupling (empty if none). In H1 every such fallback is a
+       stopgap: not the desired result, needs further research. */
+   std::string NURBSDGFallbackNote() const;
+   /** For a mesh with n-gon cells: the largest relative deviation of the
+       homogeneous control points from the smooth space, |P R x - x| /
+       |x| (max norms). Should be at round-off. */
+   real_t NURBSNGonGeometryError() const;
    /** Partitioning of the elements of a new-core NURBS mesh into @a nparts
        parts (DESIGN.md, "Parallel partitioning"). With at least as many
        patches as parts, whole patches (the patch topology is partitioned

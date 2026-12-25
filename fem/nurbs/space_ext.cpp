@@ -52,6 +52,10 @@ SpaceExtension::SpaceExtension(const MeshExtension &mext_,
       BuildBdrElementTables();
       return;
    }
+   MFEM_VERIFY(!mext.GetNGonData(), "SpaceExtension: H(curl), H(div) and L2 "
+               "de Rham spaces on a mesh with n-gon NURBS cells are not "
+               "supported (out of scope: H1 only; for L2 use the DG mode, "
+               "Mesh::DetachNURBSInterfaces)");
    MFEM_VERIFY(type == SpaceType::L2 || mext.Dimension() >= 2,
                "SpaceExtension: H(div) and H(curl) need dimension 2 or 3");
    // the stitching of H(div) and H(curl) reads the topology directly

@@ -311,16 +311,21 @@ void Mesh::ConvertToNURBSCore()
    nurbs::TranslateLegacyNURBSMesh(*this, L, nurbs_inserted_read.empty() ?
                                    nullptr : &nurbs_inserted_read);
    nurbs_inserted_read.clear();
-   const int sdim = L.vdim;
+   SetNURBSCore(L.mext.release(), L.nodes, L.vdim, L.nets);
+}
 
+void Mesh::SetNURBSCore(nurbs::MeshExtension *mext,
+                        const nurbs::SpaceSpec &geom, int sdim,
+                        const std::vector<Vector> &nets)
+{
    // Drop the old Nodes, and with them the old NURBSExtension.
    if (own_nodes) { delete Nodes; }
    Nodes = nullptr;
    own_nodes = 1;
    DestroyNURBSCore();
 
-   nurbs_core = L.mext.release();
-   nurbs_geom = new nurbs::SpaceSpec(L.nodes);
+   nurbs_core = mext;
+   nurbs_geom = new nurbs::SpaceSpec(geom);
    spaceDim = sdim;
    BuildNURBSCoreTopology();
    // spaces built on the old-core mesh are invalid now
@@ -345,7 +350,7 @@ void Mesh::ConvertToNURBSCore()
    {
       const Array<int> &map = nsext->PatchDofMap(p);
       const int n = map.Size();
-      const Vector &net = L.nets[p];
+      const Vector &net = nets[p];
       MFEM_VERIFY(net.Size() == (sdim + 1)*n, "internal error: net size");
       for (int t = 0; t < n; t++)
       {
@@ -359,6 +364,46 @@ void Mesh::ConvertToNURBSCore()
 
    SetNURBSCoreVertices();
    NodesUpdated();
+}
+
+bool Mesh::HasNURBSNGons() const
+{
+   return nurbs_core && nurbs_core->GetNGonData();
+}
+
+std::string Mesh::NURBSDGFallbackNote() const
+{
+   return HasNURBSNGons() ? nurbs_core->GetNGonData()->DGFallbackNote() :
+          std::string();
+}
+
+real_t Mesh::NURBSNGonGeometryError() const
+{
+   MFEM_VERIFY(HasNURBSNGons() && NURBSCoreNodes(), "not a NURBS mesh with "
+               "n-gon cells");
+   const FiniteElementSpace &nfes = *Nodes->FESpace();
+   const FiniteElementSpace &wfes = *nurbs_weights->FESpace();
+   const SparseMatrix *P = nfes.GetConformingProlongation();
+   const SparseMatrix *R = nfes.GetConformingRestriction();
+   const SparseMatrix *Pw = wfes.GetConformingProlongation();
+   const SparseMatrix *Rw = wfes.GetConformingRestriction();
+   MFEM_VERIFY(P && R && Pw && Rw, "internal error: no smooth prolongation");
+   real_t err = 0.0;
+   auto Check = [&](const SparseMatrix &Pm, const SparseMatrix &Rm,
+                    const Vector &x)
+   {
+      Vector t(Rm.Height()), y(x.Size());
+      Rm.Mult(x, t);
+      Pm.Mult(t, y);
+      y -= x;
+      const real_t s = std::max(x.Normlinf(), real_t(1e-300));
+      err = std::max(err, y.Normlinf()/s);
+   };
+   Nodes->HostRead();
+   nurbs_weights->HostRead();
+   Check(*P, *R, *Nodes);
+   Check(*Pw, *Rw, *nurbs_weights);
+   return err;
 }
 
 void Mesh::NURBSCoreUniformRefinement(int rf)

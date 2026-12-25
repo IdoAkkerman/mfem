@@ -2128,8 +2128,9 @@ void GridFunction::AccumulateAndCountBdrValues(
    // (depend on) internal faces/elements, or for internal boundaries in 2 or
    // 3D. We use the virtual method GetBoundaryClosure from NCMesh to resolve
    // the dependencies.
-   if (fes->Nonconforming() && (fes->GetMesh()->Dimension() == 2 ||
-                                fes->GetMesh()->Dimension() == 3))
+   if (fes->Nonconforming() && fes->GetMesh()->ncmesh &&
+       (fes->GetMesh()->Dimension() == 2 ||
+        fes->GetMesh()->Dimension() == 3))
    {
       Vector vals;
       Mesh *mesh = fes->GetMesh();
@@ -2254,8 +2255,9 @@ void GridFunction::AccumulateAndCountBdrTangentValues(
       accumulate_dofs(dofs, lvec, *this, values_counter);
    }
 
-   if (fes->Nonconforming() && (fes->GetMesh()->Dimension() == 2 ||
-                                fes->GetMesh()->Dimension() == 3))
+   if (fes->Nonconforming() && fes->GetMesh()->ncmesh &&
+       (fes->GetMesh()->Dimension() == 2 ||
+        fes->GetMesh()->Dimension() == 3))
    {
       Mesh *mesh = fes->GetMesh();
       NCMesh *ncmesh = mesh->ncmesh;

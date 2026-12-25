@@ -14,6 +14,7 @@
 
 #include "../../config/config.hpp"
 #include "knots.hpp"
+#include "ngon.hpp"
 
 #include <memory>
 #include <vector>
@@ -265,10 +266,24 @@ public:
    const EntityCopies &Copies() const { return *copies; }
    ///@}
 
+   /// @name N-gon cells (ngon/IMPLEMENTATION.md).
+   ///@{
+   /** @brief The n-gon cells, or null. The topology of this extension is
+       then the expanded one (n-gon cells replaced by their blocks). */
+   const NGonData *GetNGonData() const { return ngon.get(); }
+   NGonData *GetNGonData() { return ngon.get(); }
+   /// Take ownership of @a data (may be null).
+   void SetNGonData(NGonData *data);
+   /** @brief True if some interface is DG coupled: a detached face, or a
+       composite interface of n-gon cells that is not conforming. */
+   bool HasDGInterfaces() const;
+   ///@}
+
 private:
    Mesh *topo;
    std::vector<bool> detached; // per topology face (empty: none)
    std::unique_ptr<EntityCopies> copies;
+   std::unique_ptr<NGonData> ngon;
    int nclasses = 0;
    std::vector<ClassDirection> edge_dir;
    std::vector<ClassDirection> patch_dir, bdr_dir;

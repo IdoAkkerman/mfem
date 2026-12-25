@@ -32,6 +32,8 @@ set(SRCS
   nurbs/patch.cpp
   nurbs/legacy.cpp
   nurbs/interface.cpp
+  nurbs/ngon.cpp
+  nurbs/ngon_builder.cpp
   point.cpp
   pyramid.cpp
   quadrilateral.cpp
@@ -73,6 +75,8 @@ set(HDRS
   nurbs/spec.hpp
   nurbs/legacy.hpp
   nurbs/interface.hpp
+  nurbs/ngon.hpp
+  nurbs/ngon_builder.hpp
   point.hpp
   pyramid.hpp
   quadrilateral.hpp

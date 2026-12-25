@@ -77,6 +77,7 @@ set(SRCS
   nurbs/elements.cpp
   nurbs/space_ext.cpp
   nurbs/space_ext_derham.cpp
+  nurbs/ngon_space.cpp
   fe/fe_fixed_order.cpp
   fe/fe_h1.cpp
   fe/fe_l2.cpp
@@ -241,6 +242,7 @@ set(HDRS
   fe/fe_base.hpp
   nurbs/elements.hpp
   nurbs/space_ext.hpp
+  nurbs/ngon_space.hpp
   fe/fe_fixed_order.hpp
   fe/fe_h1.hpp
   fe/fe_l2.hpp
