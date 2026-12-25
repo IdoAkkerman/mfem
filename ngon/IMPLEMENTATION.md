@@ -357,3 +357,24 @@ convergence table + ex1-type solve), registered in ctest and in the makefile
   ("not implemented yet") until milestone 3. Paths that assumed
   `Nonconforming()` implies an NCMesh are guarded (GetEssentialVDofs,
   boundary closure, GridFunction/ComplexGridFunction load paths).
+
+### Milestone 2 (2D n-gons)
+
+- Pentagon, hexagon, heptagon, octagon (4 | n: the generator picks the
+  halves with the smallest spread and says so) and a mixed mesh (hexagon
+  with a quad, a triangle and a pentagon) work with the same code: patch
+  test exact (p = q, q+1, ...), optimal rates.
+- Edge curves (`NGonMeshBuilder::SetEdgeCurve`): transferred exactly onto
+  the edge knots (C0 at the cut, split between the two blocks), checked to
+  be in the space and to end at the vertices with weight 1. Patches get the
+  Coons patch of their sides; n-gon interiors are fitted (harmonic) as
+  before; the fixed boundary DOFs must survive the smoothing (an edge curve
+  must be C^(q-1) at the cut points). Unit disc as a triangle/pentagon with
+  three/five rational arcs and the quarter disc: boundary on the circle to
+  1e-15, area pi to 1e-15, optimal rates, Neumann patch test exact (up to
+  the quadrature of the rational terms).
+- Found and fixed (separate commit) a new-core bug outside the n-gon code:
+  the boundary linear-form integrators used B-splines without 1/W on
+  rational spaces (Neumann data wrong on every rational new-core mesh).
+- Cap smoothness: NumPy study ngon/cap_study.py, results in
+  ngon/CAP_STUDY.md: keep the C0 cap.
