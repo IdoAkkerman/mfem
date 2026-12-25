@@ -137,12 +137,12 @@ ngon_user_topology
 2 2
 elements
 1
-1 3 0 1 2
+1 2 0 1 2
 boundary
 3
-1 2 0 1
-1 2 1 2
-1 2 2 0
+1 1 0 1
+1 1 1 2
+1 1 2 0
 vertices
 3
 0 0

@@ -157,6 +157,14 @@ void NGonData::FinalizeMaps(int npatches)
 // ---------------------------------------------------------------------------
 // File sections of "MFEM NURBS mesh v1.3" (ngon/IMPLEMENTATION.md, section 5)
 
+static int ElementDim(const Element *el)
+{
+   const Geometry::Type g = el->GetGeometryType();
+   if (g == Geometry::POLYGON) { return 2; }
+   if (g == Geometry::POLYHEDRON) { return 3; }
+   return Geometry::Dimension[g];
+}
+
 static void ExpectIdent(std::istream &is, const char *ident)
 {
    skip_comment_lines(is, '#');
@@ -170,24 +178,15 @@ void NGonData::Print(std::ostream &os) const
 {
    const Mesh &m = *cells;
    const int dim = m.Dimension(), sdim = m.SpaceDimension();
-   MFEM_VERIFY(dim == 2, "NGonData::Print: only 2D cells are implemented");
-   Array<int> v;
+   // element lines as in "MFEM mesh v1.4": <attr> <geometry> <vertices>,
+   // POLYGON: <attr> 16 <n> <v_0> ..., POLYHEDRON: <attr> 17 <nf> <faces>
    os << "\nngon_user_topology\n" << dim << ' ' << sdim << '\n'
       << "elements\n" << m.GetNE() << '\n';
-   for (int e = 0; e < m.GetNE(); e++)
-   {
-      m.GetElementVertices(e, v);
-      os << m.GetAttribute(e) << ' ' << v.Size();
-      for (int i : v) { os << ' ' << i; }
-      os << '\n';
-   }
+   for (int e = 0; e < m.GetNE(); e++) { Mesh::PrintElement(m.GetElement(e), os); }
    os << "boundary\n" << m.GetNBE() << '\n';
    for (int b = 0; b < m.GetNBE(); b++)
    {
-      m.GetBdrElementVertices(b, v);
-      os << m.GetBdrAttribute(b) << ' ' << v.Size();
-      for (int i : v) { os << ' ' << i; }
-      os << '\n';
+      Mesh::PrintElement(m.GetBdrElement(b), os);
    }
    os << "vertices\n" << m.GetNV() << '\n';
    for (int i = 0; i < m.GetNV(); i++)
@@ -252,56 +251,59 @@ NGonData *NGonData::Load(std::istream &is)
    ExpectIdent(is, "ngon_user_topology");
    int dim, sdim;
    is >> dim >> sdim;
-   MFEM_VERIFY(is.good() && dim == 2 && sdim >= 2 && sdim <= 3,
-               "NURBS mesh v1.3: invalid 'ngon_user_topology' (only 2D cells "
-               "are implemented)");
+   MFEM_VERIFY(is.good() && 2 <= dim && dim <= 3 && dim <= sdim && sdim <= 3,
+               "NURBS mesh v1.3: invalid 'ngon_user_topology'");
+   Mesh m(dim, 0, 0, 0, sdim);
    ExpectIdent(is, "elements");
    int ne;
    is >> ne;
    MFEM_VERIFY(is.good() && ne > 0, "NURBS mesh v1.3: invalid elements");
-   std::vector<std::pair<int, Array<int>>> el(ne);
-   for (auto &e : el)
+   for (int e = 0; e < ne; e++)
    {
-      int n;
-      is >> e.first >> n;
-      MFEM_VERIFY(is.good() && n >= 3, "NURBS mesh v1.3: invalid element");
-      e.second.SetSize(n);
-      for (int &i : e.second) { is >> i; }
+      Element *el = m.ReadElement(is);
+      MFEM_VERIFY(is.good() && el && ElementDim(el) == dim,
+                  "NURBS mesh v1.3: invalid user topology element " << e);
+      m.AddElement(el);
    }
    ExpectIdent(is, "boundary");
    int nb;
    is >> nb;
    MFEM_VERIFY(is.good() && nb >= 0, "NURBS mesh v1.3: invalid boundary");
-   std::vector<std::array<int, 3>> be(nb);
-   for (auto &b : be)
+   for (int b = 0; b < nb; b++)
    {
-      int n;
-      is >> b[0] >> n >> b[1] >> b[2];
-      MFEM_VERIFY(is.good() && n == 2, "NURBS mesh v1.3: invalid boundary "
-                  "element");
+      Element *el = m.ReadElement(is);
+      MFEM_VERIFY(is.good() && el && ElementDim(el) == dim - 1,
+                  "NURBS mesh v1.3: invalid user boundary element " << b);
+      m.AddBdrElement(el);
    }
    ExpectIdent(is, "vertices");
    int nv;
    is >> nv;
    MFEM_VERIFY(is.good() && nv > 0, "NURBS mesh v1.3: invalid vertices");
-   Mesh m(dim, nv, ne, nb, sdim);
    std::vector<real_t> x(sdim);
    for (int i = 0; i < nv; i++)
    {
       for (real_t &c : x) { is >> c; }
       m.AddVertex(x.data());
    }
-   for (auto &e : el)
+   for (int e = 0; e < m.GetNE(); e++)
    {
-      for (int i : e.second)
+      Array<int> v;
+      m.GetElementVertices(e, v);
+      for (int i : v)
       {
          MFEM_VERIFY(0 <= i && i < nv, "NURBS mesh v1.3: invalid vertex");
       }
-      if (e.second.Size() == 3) { m.AddTriangle(e.second.GetData(), e.first); }
-      else if (e.second.Size() == 4) { m.AddQuad(e.second.GetData(), e.first); }
-      else { m.AddElement(new Polygon(e.second, e.first)); }
    }
-   for (auto &b : be) { m.AddBdrSegment(b[1], b[2], b[0]); }
+   for (int b = 0; b < m.GetNBE(); b++)
+   {
+      Array<int> v;
+      m.GetBdrElementVertices(b, v);
+      for (int i : v)
+      {
+         MFEM_VERIFY(0 <= i && i < nv, "NURBS mesh v1.3: invalid vertex");
+      }
+   }
    MFEM_VERIFY(!is.fail(), "NURBS mesh v1.3: invalid 'ngon_user_topology'");
    m.FinalizeTopology(false);
 

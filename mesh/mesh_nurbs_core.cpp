@@ -871,6 +871,102 @@ real_t Mesh::NURBSInterfaceGap(int order) const
    return gap;
 }
 
+void Mesh::MergeNGonFileKnotVectors(Array<int> &e_to_k) const
+{
+   // In 3D, an edge of the expanded topology can be shared by two patches on
+   // the two sides of a crack (composite interface) that are not connected
+   // through faces, e.g. the vertical edges of an extruded n-gon next to a
+   // hexahedron: the edge has two copies, in two knot classes. The file has
+   // one knot vector per topology edge, so such classes share one file knot
+   // vector; they must have the same knots. (The reader derives the classes
+   // from the topology again, and their knots from the patches.)
+   const nurbs::MeshExtension &mext = *nurbs_core;
+   const nurbs::SpaceExtension &sext = *Nodes->FESpace()->GetNURBSCore();
+   const Mesh &topo = mext.Topology();
+   const int nc = mext.NumClasses();
+   std::vector<int> par(nc), flip(nc, 0);
+   for (int c = 0; c < nc; c++) { par[c] = c; }
+   auto Find = [&](int x, int &f)
+   {
+      f = 0;
+      while (par[x] != x) { f ^= flip[x]; x = par[x]; }
+      return x;
+   };
+   // per class: its knots in the class direction
+   std::vector<nurbs::Knots> ck(nc);
+   std::vector<bool> have(nc, false);
+   // per topology edge: (class, edge runs against the class direction)
+   std::vector<std::pair<int, int>> first(topo.GetNEdges(), {-1, 0});
+   Array<int> v, edges, ori;
+   for (int p = 0; p < mext.NumPatches(); p++)
+   {
+      const Element *el = topo.GetElement(p);
+      const Geometry::Type g = el->GetGeometryType();
+      const IntegrationRule &rv = *Geometries.GetVertices(g);
+      topo.GetElementVertices(p, v);
+      topo.GetElementEdges(p, edges, ori);
+      for (int le = 0; le < edges.Size(); le++)
+      {
+         const int *ev = el->GetEdgeVertices(le);
+         const IntegrationPoint &a = rv.IntPoint(ev[0]), &b = rv.IntPoint(ev[1]);
+         const real_t da[3] = {b.x - a.x, b.y - a.y, b.z - a.z};
+         int d = 0;
+         for (int k = 1; k < 3; k++)
+         {
+            if (std::abs(da[k]) > std::abs(da[d])) { d = k; }
+         }
+         // the patch direction from the edge's lower to its higher vertex
+         const bool lo_first = (v[ev[0]] < v[ev[1]]);
+         const int against_patch = ((da[d] > 0) != lo_first) ? 1 : 0;
+         const nurbs::ClassDirection cd = mext.PatchDirection(p, d);
+         const int rel = against_patch ^ (cd.reversed ? 1 : 0);
+         if (!have[cd.kclass])
+         {
+            const nurbs::Knots k = sext.PatchKnots(p, d);
+            ck[cd.kclass] = cd.reversed ? k.Reversed() : k;
+            have[cd.kclass] = true;
+         }
+         const int e = edges[le];
+         if (first[e].first < 0) { first[e] = {cd.kclass, rel}; continue; }
+         if (first[e].first == cd.kclass) { continue; }
+         // b's direction = a's ^ (rel_a ^ rel_b)
+         const int ca = first[e].first, cb = cd.kclass;
+         const int r = first[e].second ^ rel;
+         int fa, fb;
+         const int ra = Find(ca, fa), rb = Find(cb, fb);
+         if (ra == rb)
+         {
+            MFEM_VERIFY((fa ^ fb) == r, "the knot classes sharing a topology "
+                        "edge have inconsistent directions; cannot write "
+                        "the mesh");
+            continue;
+         }
+         nurbs::VerifyKnotMatch(ck[ca], 1, ck[cb], r ? -1 : 1, "knot classes "
+                                "sharing a topology edge (writing an n-gon "
+                                "NURBS mesh)");
+         const int lo = std::min(ra, rb), hi = std::max(ra, rb);
+         par[hi] = lo;
+         flip[hi] = fa ^ fb ^ r;
+      }
+   }
+   // file knot vectors: the roots, numbered in class order
+   std::vector<int> num(nc, -1);
+   int n = 0;
+   for (int c = 0; c < nc; c++)
+   {
+      int f;
+      if (Find(c, f) == c) { num[c] = n++; }
+   }
+   for (int e = 0; e < e_to_k.Size(); e++)
+   {
+      const int k = (e_to_k[e] < 0) ? -1 - e_to_k[e] : e_to_k[e];
+      int f;
+      const int r = Find(k, f);
+      const bool rev = (e_to_k[e] < 0) != (f != 0);
+      e_to_k[e] = rev ? -1 - num[r] : num[r];
+   }
+}
+
 void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
 {
    MFEM_VERIFY(NURBSCoreNodes(), "the Nodes are not in a new-core NURBS space");
@@ -895,6 +991,7 @@ void Mesh::PrintNURBSCore(std::ostream &os, const std::string &comments) const
    // the mesh has inserted breakpoints
    topo.GetEdgeVertexTable(); // built on demand (owned by topo)
    const nurbs::NGonData *ngon = mext.GetNGonData();
+   if (ngon && dim == 3) { MergeNGonFileKnotVectors(e_to_k); }
    const bool v12 = mext.HasInsertedBreakpoints() || ngon;
    topo.PrintTopo(os, e_to_k, ngon ? 13 : (v12 ? 12 : 11), comments);
 

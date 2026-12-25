@@ -16,9 +16,11 @@
 #include "transfer1d.hpp"
 #include "../mesh.hpp"
 #include "../polygon.hpp"
+#include "../polyhedron.hpp"
 #include "../../fem/nurbs/space_ext.hpp"
 #include "../../fem/nurbs/ngon_space.hpp"
 #include "../../fem/fespace.hpp"
+#include "../../fem/gridfunc.hpp"
 #include "../../fem/intrules.hpp"
 #include "../../linalg/solvers.hpp"
 
@@ -1137,6 +1139,355 @@ Mesh *NGonMeshBuilder::Build2D()
       mfem::out << note << '\n';
    }
    report = rep.str();
+   return mesh;
+}
+
+
+Mesh *ExtrudeNGonMesh(const Mesh &m2, const Vector &levels,
+                      const Array<int> &spans, int bottom_attr, int top_attr)
+{
+   const MeshExtension *mx2 = m2.GetNURBSCore();
+   MFEM_VERIFY(mx2 && mx2->GetNGonData() && m2.Dimension() == 2 &&
+               m2.SpaceDimension() == 2, "ExtrudeNGonMesh: a 2D new-core "
+               "NURBS mesh with n-gon cells in the plane is required");
+   const int L = spans.Size();
+   MFEM_VERIFY(L >= 1 && levels.Size() == L + 1, "ExtrudeNGonMesh: need "
+               "levels.Size() == spans.Size() + 1 >= 2");
+   for (int l = 0; l < L; l++)
+   {
+      MFEM_VERIFY(spans[l] >= 1 && levels(l + 1) > levels(l), "ExtrudeNGonMesh: "
+                  "the levels must increase and the spans be positive");
+   }
+   const NGonData &nd2 = *mx2->GetNGonData();
+   const Mesh &t2 = mx2->Topology();
+   const Mesh &u2 = nd2.Cells();
+   const SpaceSpec &g2 = m2.GetNURBSGeometrySpec();
+   const int np2 = mx2->NumPatches();
+   const int nv2 = t2.GetNV(), nu2 = u2.GetNV(), nc2 = u2.GetNE();
+   const int q = g2.MaxDegree();
+   Array<int> v;
+
+   // 1. The expanded topology: the 2D patches x the layers.
+   const int nbe = L*t2.GetNBE() + 2*np2;
+   Mesh et(3, nv2*(L + 1), np2*L, nbe, 3);
+   for (int l = 0; l <= L; l++)
+   {
+      // (the patch topology of a NURBS file may have no coordinates; the
+      // vertices are recomputed from the control points in SetNURBSCore)
+      for (int i = 0; i < nv2; i++) { et.AddVertex(0.0, 0.0, levels(l)); }
+   }
+   for (int l = 0; l < L; l++)
+   {
+      for (int p = 0; p < np2; p++)
+      {
+         t2.GetElementVertices(p, v);
+         int h[8];
+         for (int i = 0; i < 4; i++)
+         {
+            h[i] = v[i] + l*nv2;
+            h[i + 4] = v[i] + (l + 1)*nv2;
+         }
+         et.AddHex(h, t2.GetAttribute(p));
+      }
+   }
+   for (int l = 0; l < L; l++)
+   {
+      for (int b = 0; b < t2.GetNBE(); b++)
+      {
+         t2.GetBdrElementVertices(b, v);
+         et.AddBdrQuad(v[0] + l*nv2, v[1] + l*nv2, v[1] + (l + 1)*nv2,
+                       v[0] + (l + 1)*nv2, t2.GetBdrAttribute(b));
+      }
+   }
+   for (int p = 0; p < np2; p++)
+   {
+      t2.GetElementVertices(p, v);
+      et.AddBdrQuad(v[0], v[3], v[2], v[1], bottom_attr);
+      et.AddBdrQuad(v[0] + L*nv2, v[1] + L*nv2, v[2] + L*nv2, v[3] + L*nv2,
+                    top_attr);
+   }
+   et.FinalizeTopology(false);
+
+   // 2. The mesh extension: the 2D breakpoints and degrees, uniform in z.
+   std::unique_ptr<MeshExtension> mext(new MeshExtension(et));
+   const int np = mext->NumPatches();
+   MFEM_VERIFY(np == np2*L, "internal error: extruded patches");
+   SpaceSpec geom;
+   geom.cls.resize(mext->NumClasses());
+   std::vector<bool> set(mext->NumClasses(), false);
+   for (int l = 0; l < L; l++)
+   {
+      for (int p2 = 0; p2 < np2; p2++)
+      {
+         const int p = l*np2 + p2;
+         for (int d = 0; d < 3; d++)
+         {
+            // in the patch direction
+            Breakpoints bk;
+            ClassSpace cs;
+            if (d < 2)
+            {
+               const ClassDirection c2 = mx2->PatchDirection(p2, d);
+               const Breakpoints &b2 = mx2->GetBreakpoints(c2.kclass);
+               const ClassSpace &s2 = g2.cls[c2.kclass];
+               bk.values = c2.reversed ? Reversed(b2.values) : b2.values;
+               const int n = b2.NumValues();
+               bk.inserted.SetSize(n);
+               cs.degree = s2.degree;
+               cs.mult.SetSize(n);
+               for (int i = 0; i < n; i++)
+               {
+                  const int j = c2.reversed ? n - 1 - i : i;
+                  bk.inserted[i] = b2.inserted[j];
+                  cs.mult[i] = s2.mult[j];
+               }
+            }
+            else
+            {
+               const int s = spans[l];
+               bk.values.SetSize(s + 1);
+               for (int i = 0; i <= s; i++) { bk.values(i) = i; }
+               bk.inserted.SetSize(s + 1);
+               bk.inserted = false;
+               cs.degree = q;
+               cs.mult.SetSize(s + 1);
+               cs.mult = 1;
+               cs.mult[0] = cs.mult[s] = q + 1;
+            }
+            const ClassDirection cd = mext->PatchDirection(p, d);
+            if (cd.reversed)
+            {
+               bk.values = Reversed(bk.values);
+               const int n = bk.values.Size();
+               for (int i = 0; i < n/2; i++)
+               {
+                  std::swap(bk.inserted[i], bk.inserted[n - 1 - i]);
+                  std::swap(cs.mult[i], cs.mult[n - 1 - i]);
+               }
+            }
+            if (set[cd.kclass])
+            {
+               const Breakpoints &b0 = mext->GetBreakpoints(cd.kclass);
+               bool same = SameBreakpoints(bk.values, b0.values) &&
+                           std::abs(bk.values(0) - b0.values(0)) < 1e-12 &&
+                           geom.cls[cd.kclass].degree == cs.degree;
+               for (int i = 0; same && i < cs.mult.Size(); i++)
+               {
+                  same = (cs.mult[i] == geom.cls[cd.kclass].mult[i]) &&
+                         (bk.inserted[i] == b0.inserted[i]);
+               }
+               MFEM_VERIFY(same, "ExtrudeNGonMesh: inconsistent knots in "
+                           "knot class " << cd.kclass);
+               continue;
+            }
+            mext->SetBreakpoints(cd.kclass, bk);
+            geom.cls[cd.kclass] = cs;
+            set[cd.kclass] = true;
+         }
+      }
+   }
+   mext->Finalize();
+
+   // 3. The user topology: hexahedra, prisms, extruded polygons.
+   int nbu = L*u2.GetNBE() + 2*nc2;
+   Mesh u3(3, nu2*(L + 1), nc2*L, nbu, 3);
+   for (int l = 0; l <= L; l++)
+   {
+      for (int i = 0; i < nu2; i++)
+      {
+         const real_t *x = u2.GetVertex(i);
+         u3.AddVertex(x[0], x[1], levels(l));
+      }
+   }
+   for (int l = 0; l < L; l++)
+   {
+      for (int c = 0; c < nc2; c++)
+      {
+         u2.GetElementVertices(c, v);
+         const int n = v.Size(), lo = l*nu2, hi = (l + 1)*nu2;
+         const int attr = u2.GetAttribute(c);
+         if (n == 4 || n == 3)
+         {
+            int h[8];
+            for (int i = 0; i < n; i++) { h[i] = v[i] + lo; h[i + n] = v[i] + hi; }
+            if (n == 4) { u3.AddHex(h, attr); }
+            else { u3.AddWedge(h, attr); }
+            continue;
+         }
+         Array<int> fs(n + 2), fv;
+         fs = 4;
+         fs[0] = fs[1] = n;
+         for (int i = n - 1; i >= 0; i--) { fv.Append(v[i] + lo); }
+         for (int i = 0; i < n; i++) { fv.Append(v[i] + hi); }
+         for (int i = 0; i < n; i++)
+         {
+            const int a = v[i], b = v[(i + 1) % n];
+            fv.Append(a + lo);
+            fv.Append(b + lo);
+            fv.Append(b + hi);
+            fv.Append(a + hi);
+         }
+         u3.AddElement(new Polyhedron(fs, fv, attr));
+      }
+   }
+   for (int l = 0; l < L; l++)
+   {
+      for (int b = 0; b < u2.GetNBE(); b++)
+      {
+         u2.GetBdrElementVertices(b, v);
+         u3.AddBdrQuad(v[0] + l*nu2, v[1] + l*nu2, v[1] + (l + 1)*nu2,
+                       v[0] + (l + 1)*nu2, u2.GetBdrAttribute(b));
+      }
+   }
+   for (int s = 0; s < 2; s++)
+   {
+      for (int c = 0; c < nc2; c++)
+      {
+         u2.GetElementVertices(c, v);
+         const int n = v.Size();
+         Array<int> f(n);
+         for (int i = 0; i < n; i++)
+         {
+            f[i] = (s == 0) ? v[(n - i) % n] : v[i] + L*nu2;
+         }
+         const int attr = (s == 0) ? bottom_attr : top_attr;
+         if (n == 3) { u3.AddBdrTriangle(f.GetData(), attr); }
+         else if (n == 4) { u3.AddBdrQuad(f.GetData(), attr); }
+         else { u3.AddBdrElement(new Polygon(f, attr)); }
+      }
+   }
+   u3.FinalizeTopology(false);
+   std::map<std::vector<int>, int> face_of;
+   for (int f = 0; f < u3.GetNumFaces(); f++)
+   {
+      u3.GetFaceVertices(f, v);
+      std::vector<int> key(v.begin(), v.end());
+      std::sort(key.begin(), key.end());
+      face_of[key] = f;
+   }
+
+   // 4. The n-gon data.
+   NGonData *nd = new NGonData(u3);
+   for (int l = 0; l < L; l++)
+   {
+      for (int c = 0; c < nc2; c++)
+      {
+         Array<int> cp(nd2.CellPatches(c));
+         for (int &p : cp) { p += l*np2; }
+         nd->SetCellPatches(l*nc2 + c, cp);
+      }
+      for (int g = 0; g < nd2.NumNGons(); g++)
+      {
+         const NGonCell &c2 = nd2.NGon(g);
+         NGonCell c3;
+         c3.element = l*nc2 + c2.element;
+         c3.geom = (c2.blocks.Size() == 3) ? Geometry::PRISM :
+                   Geometry::POLYHEDRON;
+         c3.kind = NGonKind::Extruded;
+         c3.continuity = c2.continuity;
+         c2.blocks.Copy(c3.blocks);
+         for (int &b : c3.blocks) { b += l*np2; }
+         c3.nhalves = c2.nhalves;
+         c3.half.SetSize(3*c2.blocks.Size());
+         for (int b = 0; b < c2.blocks.Size(); b++)
+         {
+            c3.half[3*b] = c2.Half(b, 0, 2);
+            c3.half[3*b + 1] = c2.Half(b, 1, 2);
+            c3.half[3*b + 2] = -1;
+         }
+         c3.cuts = c2.cuts;
+         nd->AddNGon(c3);
+      }
+      for (int i = 0; i < nd2.NumComposite(); i++)
+      {
+         const CompositeInterface &I2 = nd2.Composite(i);
+         CompositeInterface I;
+         u2.GetEdgeVertices(I2.user_face, v);
+         std::vector<int> key = {v[0] + l*nu2, v[1] + l*nu2,
+                                 v[0] + (l + 1)*nu2, v[1] + (l + 1)*nu2
+                                };
+         std::sort(key.begin(), key.end());
+         auto it = face_of.find(key);
+         MFEM_VERIFY(it != face_of.end(), "internal error: extruded face");
+         I.user_face = it->second;
+         I.conforming = I2.conforming;
+         I.pyramid_base = false;
+         for (int s = 0; s < 2; s++)
+         {
+            for (CompositePiece P : I2.side[s])
+            {
+               // axis 0: along the user edge (from its first vertex), axis 1:
+               // z
+               P.patch += l*np2;
+               P.dir[1] = 2;
+               P.sgn[1] = 1;
+               P.lo[1] = 0.0;
+               P.hi[1] = 1.0;
+               I.side[s].push_back(P);
+            }
+         }
+         nd->AddComposite(I);
+      }
+   }
+   mext->SetNGonData(nd);
+
+   // 5. Control points: the 2D net times the linear map in z.
+   SpaceExtension sext2(*mx2, g2, true);
+   const GridFunction &X2 = *m2.GetNodes();
+   const GridFunction &W2 = *m2.GetNURBSWeights();
+   const FiniteElementSpace &xfes = *X2.FESpace();
+   std::vector<Vector> nets(np);
+   for (int l = 0; l < L; l++)
+   {
+      const int s = spans[l];
+      Vector bp(s + 1);
+      for (int i = 0; i <= s; i++) { bp(i) = i; }
+      Array<int> mult(s + 1);
+      mult = 1;
+      mult[0] = mult[s] = q + 1;
+      const Knots Kz(q, bp, mult);
+      Vector gz;
+      Kz.Greville(gz);
+      const int nz = Kz.NumBasis();
+      for (int p2 = 0; p2 < np2; p2++)
+      {
+         const Array<int> &map = sext2.PatchDofMap(p2);
+         const int n2 = map.Size(), n = n2*nz;
+         Vector &net = nets[l*np2 + p2];
+         net.SetSize(4*n);
+         for (int k = 0; k < nz; k++)
+         {
+            const real_t z = levels(l) + (levels(l + 1) - levels(l))*gz(k)/s;
+            for (int t = 0; t < n2; t++)
+            {
+               const real_t w = W2(map[t]);
+               const int t3 = t + n2*k;
+               net(0*n + t3) = X2(xfes.DofToVDof(map[t], 0));
+               net(1*n + t3) = X2(xfes.DofToVDof(map[t], 1));
+               net(2*n + t3) = w*z;
+               net(3*n + t3) = w;
+            }
+         }
+      }
+   }
+
+   Mesh *mesh = new Mesh;
+   mesh->SetNURBSCore(mext.release(), geom, 3, nets);
+   real_t jmin = infinity();
+   for (int e = 0; e < mesh->GetNE(); e++)
+   {
+      ElementTransformation *T = mesh->GetElementTransformation(e);
+      const IntegrationRule &ir = IntRules.Get(mesh->GetElementGeometry(e),
+                                               2*q + 2);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+         T->SetIntPoint(&ir.IntPoint(i));
+         jmin = std::min(jmin, T->Weight());
+      }
+   }
+   MFEM_VERIFY(jmin > 0.0, "ExtrudeNGonMesh: non-positive Jacobian");
+   const std::string note = mesh->NURBSDGFallbackNote();
+   if (!note.empty()) { mfem::out << note << '\n'; }
    return mesh;
 }
 

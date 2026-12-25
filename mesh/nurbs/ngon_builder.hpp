@@ -117,6 +117,23 @@ private:
    Mesh *Build2D();
 };
 
+/** @brief Extrude a 2D new-core NURBS mesh with n-gon cells (e.g. from
+    NGonMeshBuilder, space dimension 2) in z (milestone 4,
+    ngon/IMPLEMENTATION.md section 6): every user cell of layer l becomes a
+    hexahedron (quadrilaterals), a prism (triangles) or an extruded polygon,
+    between z = @a levels(l) and @a levels(l+1) with @a spans[l] uniform knot
+    spans in z. The n-gon cells become NGonKind::Extruded cells (blocks =
+    the 2D blocks x the layer, the z direction is full); the composite
+    interfaces of the 2D mesh become the composite interfaces of the side
+    faces (same conforming/DG decision; the z knots always match); cells of
+    neighbouring layers are glued. The geometry is the 2D geometry times the
+    linear map in z (degree of the 2D geometry), so it lies in the smooth
+    space. The side faces keep the 2D boundary attributes; the bottom and
+    top get @a bottom_attr and @a top_attr. Caller owns the result. */
+Mesh *ExtrudeNGonMesh(const Mesh &mesh2d, const Vector &levels,
+                      const Array<int> &spans, int bottom_attr = 1,
+                      int top_attr = 1);
+
 } // namespace nurbs
 
 } // namespace mfem

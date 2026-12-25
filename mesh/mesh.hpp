@@ -85,6 +85,7 @@ class Mesh
    friend class NURBSExtension;
    friend class NCNURBSExtension;
    friend class gmsh::GmshReader;
+   friend class nurbs::NGonData; // reads/writes its user topology elements
 #ifdef MFEM_USE_MPI
    friend class ParMesh;
    friend class ParNCMesh;
@@ -380,6 +381,9 @@ protected:
                                      const nurbs::SpaceSpec &geom);
    virtual void NURBSCoreUniformRefinement(int rf);
    void PrintNURBSCore(std::ostream &os, const std::string &comments) const;
+   /** In 3D n-gon meshes: give knot classes that share a topology edge (on
+       the two sides of a crack) one file knot vector, see the .cpp. */
+   void MergeNGonFileKnotVectors(Array<int> &e_to_k) const;
 
    static const int vtk_quadratic_tet[10];
    static const int vtk_quadratic_pyramid[13];
