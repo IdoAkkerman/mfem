@@ -201,6 +201,8 @@ if (MFEM_ENABLE_TESTING)
     COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m tet -prob n -o 2 -r 1)
   add_test(NAME nurbs_ngon_hpt_patch_ser
     COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m hpt -s 4 -o 2 -r 0 -prob l)
+  add_test(NAME nurbs_ngon_pyramid_ser
+    COMMAND $<TARGET_FILE:nurbs_ngon> -no-vis -m pyr -s 2 -prob n -o 2 -r 1)
   add_test(NAME nurbs_printfunc
     COMMAND $<TARGET_FILE:nurbs_printfunc>)
 

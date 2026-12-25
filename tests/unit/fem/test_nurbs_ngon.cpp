@@ -1628,6 +1628,91 @@ TEST_CASE("NGon tetrahedron convergence", "[NURBSNew][NGon]")
 namespace
 {
 
+// A pyramid over the unit square with apex (0.4, 0.45, 0.8); with @a which
+// = 1 a tetrahedron on its lateral face (1, 2, 4), with 2 a second pyramid
+// below the base (an octahedron, the bases glued).
+Mesh *PyramidMesh(int which, int q)
+{
+   nurbs::NGonMeshBuilder b(3);
+   b.SetDegree(q);
+   b.SetDefaultSpans(2);
+   const real_t X[4][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+   for (auto &x : X) { b.AddVertex(x[0], x[1], x[2]); }
+   b.AddVertex(0.4, 0.45, 0.8);
+   b.AddPyramid(Array<int>({0, 1, 2, 3, 4}));
+   if (which == 1)
+   {
+      b.AddVertex(1.5, 0.5, 0.6);
+      b.AddTet(Array<int>({1, 5, 2, 4}));
+   }
+   if (which == 2)
+   {
+      b.AddVertex(0.5, 0.6, -0.7);
+      b.AddPyramid(Array<int>({0, 3, 2, 1, 5}));
+   }
+   return b.Build();
+}
+
+} // namespace
+
+TEST_CASE("NGon pyramid", "[NURBSNew][NGon]")
+{
+   // a pyramid is two tets (split along the base diagonal), one user cell
+   // the volume of the tet (1,0,0), (1.5,0.5,0.6), (1,1,0), (0.4,0.45,0.8)
+   // is det[(0.5,0.5,0.6), (0,1,0), (-0.6,0.45,0.8)]/6 = 0.76/6
+   const real_t vol[3] = {0.8/3, 0.8/3 + 0.76/6, 1.5/3};
+   for (int which = 0; which < 3; which++)
+   {
+      CAPTURE(which);
+      std::unique_ptr<Mesh> m(PyramidMesh(which, 2));
+      const nurbs::NGonData &nd = *m->GetNURBSCore()->GetNGonData();
+      const int npyr = (which == 2) ? 2 : 1;
+      CHECK(nd.Cells().GetNE() == npyr + (which == 1));
+      CHECK(nd.NumNGons() == 2*npyr + (which == 1));
+      int nk = 0;
+      for (int i = 0; i < nd.NumNGons(); i++)
+      {
+         if (nd.NGon(i).kind == nurbs::NGonKind::Pyramid)
+         {
+            nk++;
+            CHECK(nd.NGon(i).geom == Geometry::PYRAMID);
+            CHECK(nd.Cells().GetElementGeometry(nd.NGon(i).element) ==
+                  Geometry::PYRAMID);
+            CHECK(nd.CellPatches(nd.NGon(i).element).Size() == 8);
+         }
+      }
+      CHECK(nk == 2*npyr);
+      CHECK(nd.NumComposite() == 0);
+      CHECK(Volume(*m) == MFEM_Approx(vol[which], 1e-11));
+      Check3D(*m, 2, 3);
+   }
+}
+
+TEST_CASE("NGon pyramid convergence", "[NURBSNew][NGon]")
+{
+   std::unique_ptr<Mesh> m(PyramidMesh(0, 2));
+   real_t rl2 = 0, rh1 = 0;
+   real_t l2o = 0, h1o = 0;
+   for (int l = 0; l <= 2; l++)
+   {
+      if (l) { m->UniformRefinement(); }
+      real_t l2, h1;
+      Solve(*m, 2, false, l2, h1);
+      if (l)
+      {
+         rl2 = std::log2(l2o/l2);
+         rh1 = std::log2(h1o/h1);
+      }
+      l2o = l2;
+      h1o = h1;
+   }
+   CHECK(rl2 > 3 - 0.3);
+   CHECK(rh1 > 2 - 0.2);
+}
+
+namespace
+{
+
 // Two triangles over the unit square, split along the diagonal (0, 1); the
 // halves put the cut of the diagonal at 2/3 from vertex 0 in the first and
 // at 1/3 in the second: a DG composite interface. With @a rev, the second
@@ -1962,9 +2047,10 @@ TEST_CASE("NGon parallel", "[NURBSNew][NGon][Parallel]")
 TEST_CASE("NGon parallel 3D and DG", "[NURBSNew][NGon][Parallel]")
 {
    // as "NGon parallel": extruded cells, corner polyhedra, DG composite
-   // interfaces and the DG mode (only meshes with at least np cells)
+   // interfaces, the DG mode, a pyramid (only meshes with at least np
+   // cells)
    const int np = Mpi::WorldSize();
-   for (int which = 0; which < 5; which++)
+   for (int which = 0; which < 6; which++)
    {
       CAPTURE(which, np);
       std::unique_ptr<Mesh> m;
@@ -1978,6 +2064,7 @@ TEST_CASE("NGon parallel 3D and DG", "[NURBSNew][NGon][Parallel]")
             m.reset(Mixed(2, 4));
             m->DetachNURBSInterfaces();
             break;
+         case 5: m.reset(PyramidMesh(1, 2)); break;
       }
       const int ncells = m->GetNURBSCore()->GetNGonData()->Cells().GetNE();
       if (np > ncells) { continue; }

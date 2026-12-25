@@ -12,6 +12,7 @@
 //    nurbs_ngon -m square2 -o 2 -r 2
 //    nurbs_ngon -m mixed -dg -o 2 -r 2
 //    nurbs_ngon -m tet -prob n -o 2 -r 1
+//    nurbs_ngon -m pyr -s 2 -prob n -o 2 -r 1
 //
 // Description: Builds a NURBS mesh with triangular or polygonal patches with
 //              the n-gon generator of the new NURBS core
@@ -33,7 +34,8 @@
 //              nurbs::ExtrudeNGonMesh); the exact solutions then also depend
 //              on z, and B has the factor z (1 - z). The meshes tet (a
 //              tetrahedron) and hpt (a hexahedron, a prism and a
-//              tetrahedron) are 3D cells of the generator (-prob n and l).
+//              tetrahedron) and pyr (a pyramid and a tetrahedron) are 3D
+//              cells of the generator (-prob n and l).
 //
 //              DG interfaces: the mesh square2 (two triangles whose cuts of
 //              the shared edge differ) has a DG composite interface; -dg is
@@ -350,7 +352,7 @@ static Mesh *MakeMesh(const string &name, int q, int spans, real_t cap,
       Line(1, 1, 0, 1);
       Line(0, 1, 0, 0);
    }
-   else if (name == "tet" || name == "hpt")
+   else if (name == "tet" || name == "hpt" || name == "pyr")
    {
       MFEM_VERIFY(!dirichlet, "the 3D cells support -prob n and -prob l");
       nurbs::NGonMeshBuilder b3(3);
@@ -364,6 +366,18 @@ static Mesh *MakeMesh(const string &name, int q, int spans, real_t cap,
          b3.AddVertex(0.3, 1.0, 0.0);
          b3.AddVertex(0.4, 0.3, 1.1);
          b3.AddTet(Array<int>({0, 1, 2, 3}));
+      }
+      else if (name == "pyr")
+      {
+         // a pyramid (two tets) and a tetrahedron on a lateral face
+         b3.AddVertex(0.0, 0.0, 0.0);
+         b3.AddVertex(1.0, 0.0, 0.0);
+         b3.AddVertex(1.0, 1.0, 0.0);
+         b3.AddVertex(0.0, 1.0, 0.0);
+         b3.AddVertex(0.4, 0.45, 0.8);
+         b3.AddVertex(1.5, 0.5, 0.6);
+         b3.AddPyramid(Array<int>({0, 1, 2, 3, 4}));
+         b3.AddTet(Array<int>({1, 5, 2, 4}));
       }
       else
       {
@@ -411,8 +425,8 @@ int main(int argc, char *argv[])
                   "Mesh: tri, mixed (triangle + 3 quads), pent, hex, hept, oct (regular "
                   "polygons), poly (hexagon + quad + triangle + pentagon), disc, disc5 (unit disc "
                   "as a triangle/pentagon with arcs), sector (quarter disc), square2 (two "
-                  "triangles, DG composite interface), tet, hpt (3D: tetrahedron; "
-                  "hexahedron + prism + tetrahedron).");
+                  "triangles, DG composite interface), tet, hpt, pyr (3D: tetrahedron; "
+                  "hexahedron + prism + tetrahedron; pyramid + tetrahedron).");
    args.AddOption(&order, "-o", "--order", "Order p of the space.");
    args.AddOption(&q, "-q", "--geometry-degree", "Degree of the geometry.");
    args.AddOption(&spans, "-s", "--spans", "Knot spans per edge.");
