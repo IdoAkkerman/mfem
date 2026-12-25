@@ -439,3 +439,49 @@ convergence table + ex1-type solve), registered in ctest and in the makefile
   volume, for prisms + hexahedra and pentagon/hexagon prisms + triangle
   prism + hexahedron, q = 2, 3; rates of a prism with 2 layers. The miniapp
   `nurbs_ngon -ez N` runs all 2D meshes extruded.
+
+### Milestones 5 and 6 (tetrahedra, simple polyhedra; serial)
+- NumPy first: `ngon/tet_study.py`, `ngon/TET_STUDY.md` (one tet: fit,
+  Jacobian, optimal L2 rates; the harmonic fit stays valid where the C0
+  trilinear split folds).
+- Generator `NGonMeshBuilder(3)` (`mesh/nurbs/ngon_builder3d.cpp`):
+  `AddHex`, `AddTet`, `AddPrism`, `AddPolyhedron(faces)`,
+  `SetBoundaryAttribute(face, attr)`, `SetEdgeSpans`. One construction for
+  tets and all simple polyhedra (`NGonKind::Corner`): one hex block per
+  corner; at corner v the three edges ordered right-handed (geometrically),
+  direction d along edge d carries the half of the face containing the two
+  other edges; one half per face; the halves solve n_vw = x_F(v) + x_F(w)
+  (least squares closest to equal halves, rounded, checked exactly; else a
+  clear error). Prisms use the extruded construction (2D triangle blocks x
+  height, `NGonKind::Extruded`), so a prism next to a hexahedron along its
+  height shares the height class.
+- Faces between cells: two n-gon cells are glued when the cut data agree
+  on every edge of the face (compared edge by edge in physical terms, so
+  rotations/reflections of the vertex lists do not matter); a hexahedron
+  next to a quadrilateral n-gon face (prism side: 2 pieces; polyhedron
+  quad face: 4 pieces) is a composite interface, conforming when the
+  hexahedron's edge knots are the concatenated halves (the hexahedron's
+  knot classes take the n-gon's requirement, as in 2D), else DG. A
+  non-matching triangular/polygonal face between n-gon cells is refused
+  (open question: overlay of two sub-quad decompositions); a non-matching
+  quadrilateral face between n-gon cells becomes a DG composite.
+- Expanded vertices: edge cuts and face centres are per (cell, edge/face),
+  merged across glued faces only, so cells that only share an edge do not
+  share sub-edges. Quadrilateral face centres are the bilinear point at the
+  cut positions (so the bilinear face map is in the smooth trace space).
+- Control points: per patch the trilinear map of its 8 corners at the
+  normalised Greville points; fixed: hexahedra, the edges and the
+  quadrilateral faces of the n-gon cells; then the polygonal faces
+  (harmonic in the smooth space, the sum of the 2D parametric energies of
+  the block faces), then the interiors (3D parametric energy, all faces
+  fixed). The fixed DOFs are checked to be reproduced (1e-10), and the
+  Jacobian to be positive.
+- 3D cells have straight edges and planar polygonal faces (no edge curves
+  in 3D).
+- Tested: single tet (q = 2, 3; equal halves: 151 smooth DOFs for p = 2 as
+  in tet_study.py; unequal halves (3, 2, 1, 2)), hex + prism + tet (tet
+  sharing the prism's top triangle, listed rotated), dodecahedron,
+  truncated tetrahedron, dodecahedron + pentagonal prism (corner polyhedron,
+  glued on a rotated pentagon) + hexahedron on a prism side (4-piece
+  conforming composite): P 1 = 1, P >= 0, R P = I, geometry in the spaces,
+  linear patch test, round trip, refinement keeps the volume; tet rates.
