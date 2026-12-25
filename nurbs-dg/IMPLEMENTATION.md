@@ -218,27 +218,76 @@ separate list next to the faces.
   `DGDirichletLFIntegrator` on the right-hand side, as ex14; usable for both
   modes. Boundary face transformations already work on the new core.
 
-## 5. Parallel (milestone 4)
+## 5. Parallel (milestone 4, as built)
 
 The new core keeps the patch topology, the breakpoints and the detached set
 global and replicated on every rank, so every rank can list every interface
-cell. Plan:
+cell (`nurbs::InterfaceCells` is built from the global core on every rank).
 
-- A cell is assembled by the rank that owns element 1.
-- If element 2 lies on another rank, the rank needs its geometry (control
-  points and weights) and the global true DOF numbers of its DOFs. Both are
-  obtained by one exchange of the needed entries, after which the cell is
-  assembled into the same off-diagonal block that MFEM uses for face
-  neighbours (`ParBilinearForm::ParallelAssemble`, columns past the local
-  size mapped to global true DOFs).
-- Interior faces inside patches split between ranks (boxes) are shared faces
-  in MFEM's sense; with a smooth space their DG terms vanish, so the parallel
-  example uses `AddInterfaceFaceIntegrator` only and needs no face-neighbour
-  data for them.
-- Acceptance: the same problem size and solution for np = 1, 2, 4, with an
-  interface on a rank boundary.
-
-The detailed choice is made at milestone 4 and recorded here.
+- **Local cells.** `Mesh::GetNumNURBSInterfaceFaces()` counts the cells with
+  both elements on this rank (all cells in serial).
+  `Mesh::GetNURBSInterfaceFaceTransformations(i)` maps their core elements to
+  local elements (`nurbs_el_g2l`, from `nurbs_el_map`). `BilinearForm::
+  Assemble` handles them as in serial.
+- **Shared cells** have their two elements on different ranks. Both ranks
+  compute the full cell matrix, and each adds only the rows of its own side
+  (plan: the rank of element 1 assembles the cell; changed because MFEM's
+  face-neighbour path also adds local rows only, and the off-rank rows would
+  need a second exchange).
+- **Exchange.** Every rank can compute the sorted list of elements in
+  cross-rank cells (`ParMesh::GetNURBSInterfaceCrossElements()`) and their
+  owners (`nurbs_elem_rank`), so it knows what every rank sends. One
+  `MPI_Allgatherv` per kind of data suffices; there are no point-to-point
+  messages:
+  - `ParMesh::ExchangeNURBSInterfaceData()` sends each element's attribute,
+    Cartesian control points and weights. A remote element is numbered
+    `GetNE() + k` (k = its index in `GetNURBSInterfaceRemoteElements()`),
+    and `GetSharedNURBSInterfaceFaceTransformations(i)` builds its
+    transformation from the received data with the FE of the global Nodes
+    space extension. Side 0 stays topology element 1 (Elem1), so the cell
+    and its normal are the same as in serial.
+  - `ParFiniteElementSpace::ExchangeNURBSInterfaceData()` sends each
+    element's global ldof numbers (`GetMyDofOffset() + vdof`). They are
+    merged into a sorted list of distinct columns
+    (`GetNURBSNbrGlobalDofMap()`), and the remote element vdofs are stored
+    as indices into it. The FE of a remote element is
+    `nurbs_sext->GetElement(global)`.
+  - The data volume is the interface elements of all ranks, not of the
+    neighbours only. This is fine for interface-sized data. A scalable
+    variant would use neighbour-only messages.
+- **Assembly.** `ParBilinearForm::Assemble`, when the form has interior or
+  interface face integrators and the mesh has detached faces:
+  - exchanges, if the data is not current (mesh and space sequence);
+  - allocates a dynamic local matrix of width `width (+ face-neighbour vsize)
+    + GetNURBSNbrVSize()`;
+  - after the serial loop, `AssembleSharedNURBSInterfaces` adds the local
+    side's rows, with the remote DOFs as columns past the local (and
+    face-neighbour) columns.
+  `ParallelAssemble` maps those columns to global ldofs and uses the
+  off-diagonal path whenever the form has NURBS interfaces. The choice
+  depends only on global data, so it is the same on all ranks (ranks without
+  shared cells must take the same path: a mismatch hung the collectives).
+  `keep_nbr_block` is refused.
+- **Interior face integrators in parallel.** MFEM's face-neighbour data
+  (`ExchangeFaceNbrData`) does not support the new core: a face-neighbour
+  element gets a bare NURBS FE. A face shared between ranks inside a patch,
+  or across a non-detached interface, therefore cannot be assembled.
+  `ParBilinearForm::Assemble` refuses interior face integrators on a
+  new-core space if the ParMesh has shared faces, and the message points to
+  `AddInterfaceFaceIntegrator`. With whole patches per rank and every
+  interface between ranks detached there are no shared faces, and
+  `AddInteriorFaceIntegrator` works.
+- **Gap.** `ParMesh::GlobalNURBSInterfaceGap()` covers local and shared
+  cells and reduces over the ranks.
+- **Acceptance (met).** `nurbs_dgp` gives identical tables (size, errors,
+  gap) for np = 1, 2, 4 and matches serial `nurbs_dg`. This holds with
+  METIS partitions (patches split into boxes), whole patches, empty ranks
+  (np 4 on two patches), nonmatching sides, mixed mode and 3D. The unit test
+  `NURBS DG parallel SIPG` compares x^T A x and b(x) for a fixed vector given
+  by the global DOF numbers (1e-11 relative, independent of the solver), the
+  true size, and the errors (1e-7) against the serial solve. It does so for
+  three partitionings (whole patches, round robin, METIS) on six cases, and
+passes for np = 1, 2, 3, 4.
 
 ## 6. Milestones and tests
 
@@ -273,3 +322,44 @@ targets.
 Regression before finishing: as nurbs-redesign (full serial and `[Parallel]`
 unit tests, the NURBS examples on the old path, `[NURBSNew]`, the new-core
 ex1/ex3/ex4/ex5 runs) plus `[NURBSDG]` and the miniapp runs.
+
+## 7. As built (milestones 1-4)
+
+DG coupling of patches is a **stopgap** for interfaces that cannot be matched.
+It is not the desired result: conforming coupling across such interfaces
+needs further research. The code comments, the miniapps and the report say
+so.
+
+- **M1** (0af29d301):
+  - `nurbs::EntityCopies` and the detached set in `nurbs::MeshExtension`.
+    Nothing detached gives exactly the old numbering, checked by
+    `[NURBSNew]`.
+  - `Mesh::DetachNURBSInterfaces` and `Mesh::InsertNURBSBreakpoints`.
+  - The face transformation of faces without a face element (the trace of
+    Elem1, exact).
+  - `nurbs::InterfaceCells` and `nurbs::TraceElement`.
+  - `BilinearForm::AddInterfaceFaceIntegrator`; interface cells in the
+    interior-face loop.
+  - The rational branch (`DGFaceShapes`) of `DGDiffusionIntegrator` and
+    `DGDirichletLFIntegrator`.
+  - `FiniteElementSpace::GetFaceElement` returns null for faces without a
+    boundary element on the new core (it used to abort).
+- **M2** (811e78b22): `Mesh::ElevateNURBSGeometry` (exact per-class degree
+  elevation of the geometry: the two sides can then differ in geometry
+  degree and weights) and `GeometryRespectingSpec` with per-class degrees.
+  The patch test is exact on polynomial geometry. On rational geometry it
+  holds only up to the quadrature error of the rational integrands.
+- **M3** (f2f7aff92): mixed mode is the same mechanism with some faces
+  detached. H(div)/H(curl) spaces, the SubMesh and the writer refuse
+  detached meshes.
+- **M4** (3206a0662): section 5. Also `Mesh::NURBSInterfaceGap` now covers
+  the local cells only (in parallel), and the ParMesh refinement resets the
+  cell list.
+- **Not done / limitations:**
+  - There is no space-level DG variant: the marking lives in the mesh.
+  - Detached meshes cannot be written to a file.
+  - The overlay assumes both sides parametrize the interface alike (checked
+    by the gap).
+  - The interior face integrators in parallel need whole patches (above).
+  - The parallel exchange is all-to-all.
+
