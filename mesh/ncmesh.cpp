@@ -127,6 +127,8 @@ void NCMesh::GeomInfo::InitGeom(Geometry::Type geom)
 NCMesh::NCMesh(const Mesh *mesh)
    : shadow(1024, 2048)
 {
+   MFEM_VERIFY(!mesh->HasPolytopes(), "NCMesh does not support meshes with "
+               "POLYGON or POLYHEDRON elements (topology only)");
    Dim = mesh->Dimension();
    spaceDim = mesh->SpaceDimension();
    MyRank = 0;

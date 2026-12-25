@@ -60,6 +60,11 @@ extern "C" {
 
 using namespace std;
 
+// Message for operations that meshes with POLYGON/POLYHEDRON elements do not
+// support (those elements are topology only).
+#define MFEM_POLYTOPE_MSG "not supported for meshes with POLYGON or " \
+   "POLYHEDRON elements (these elements support mesh topology only)"
+
 namespace mfem
 {
 
@@ -349,6 +354,11 @@ FiniteElement *Mesh::GetTransformationFEforElementType(Element::Type ElemType)
       case Element::HEXAHEDRON :     return &HexahedronFE;
       case Element::WEDGE :          return &WedgeFE;
       case Element::PYRAMID :        return &PyramidFE;
+      case Element::POLYGON :
+      case Element::POLYHEDRON :
+         MFEM_ABORT("POLYGON and POLYHEDRON elements are topology-only: they "
+                    "have no element transformation");
+         break;
       default:
          MFEM_ABORT("Unknown element type \"" << ElemType << "\"");
          break;
@@ -5131,6 +5141,8 @@ Element *Mesh::NewElement(int geom)
       case Geometry::CUBE:      return (new Hexahedron);
       case Geometry::PRISM:     return (new Wedge);
       case Geometry::PYRAMID:   return (new Pyramid);
+      case Geometry::POLYGON:   return (new Polygon);
+      case Geometry::POLYHEDRON: return (new Polyhedron);
       default:
          MFEM_ABORT("invalid Geometry::Type, geom = " << geom);
    }
@@ -5144,6 +5156,35 @@ Element *Mesh::ReadElementWithoutAttr(std::istream &input)
    Element *el;
 
    input >> geom;
+   if (geom == Geometry::POLYGON)
+   {
+      // <n> <v_0> ... <v_{n-1}>
+      input >> nv;
+      MFEM_VERIFY(input && nv >= 3, "invalid POLYGON element");
+      Array<int> pv(nv);
+      for (int i = 0; i < nv; i++) { input >> pv[i]; }
+      return new Polygon(pv);
+   }
+   if (geom == Geometry::POLYHEDRON)
+   {
+      // <nf> then, for each face, <n> <v_0> ... <v_{n-1}>
+      int nf;
+      input >> nf;
+      MFEM_VERIFY(input && nf >= 4, "invalid POLYHEDRON element");
+      Array<int> fsize(nf), fvert;
+      for (int f = 0; f < nf; f++)
+      {
+         input >> fsize[f];
+         MFEM_VERIFY(input && fsize[f] >= 3, "invalid POLYHEDRON face");
+         for (int i = 0; i < fsize[f]; i++)
+         {
+            int vi;
+            input >> vi;
+            fvert.Append(vi);
+         }
+      }
+      return new Polyhedron(fsize, fvert);
+   }
    el = NewElement(geom);
    MFEM_VERIFY(el, "Unsupported element type: " << geom);
    nv = el->GetNVertices();
@@ -5159,8 +5200,26 @@ Element *Mesh::ReadElementWithoutAttr(std::istream &input)
 void Mesh::PrintElementWithoutAttr(const Element *el, std::ostream &os)
 {
    os << el->GetGeometryType();
+   if (el->GetGeometryType() == Geometry::POLYHEDRON)
+   {
+      // <nf> then, for each face, <n> <v_0> ... <v_{n-1}>
+      const int nf = el->GetNFaces();
+      const int *v = el->GetVertices();
+      os << ' ' << nf;
+      for (int f = 0; f < nf; f++)
+      {
+         const int n = el->GetNFaceVertices(f);
+         const int *fv = el->GetFaceVertices(f);
+         os << "  " << n;
+         for (int j = 0; j < n; j++) { os << ' ' << v[fv[j]]; }
+      }
+      os << '\n';
+      return;
+   }
    const int nv = el->GetNVertices();
    const int *v = el->GetVertices();
+   // <n> <v_0> ... <v_{n-1}>
+   if (el->GetGeometryType() == Geometry::POLYGON) { os << ' ' << nv; }
    for (int j = 0; j < nv; j++)
    {
       os << ' ' << v[j];
@@ -5236,6 +5295,30 @@ void Mesh::SetMeshGen()
             meshgen |= 8;
             break;
 
+         case Element::POLYHEDRON:
+         {
+            mesh_geoms |= (1 << Geometry::POLYHEDRON);
+            const Element *el = GetElement(i);
+            for (int f = 0; f < el->GetNFaces(); f++)
+            {
+               const int n = el->GetNFaceVertices(f);
+               mesh_geoms |= (1 << ((n == 3) ? Geometry::TRIANGLE :
+                                    (n == 4) ? Geometry::SQUARE :
+                                    Geometry::POLYGON));
+            }
+            mesh_geoms |= (1 << Geometry::SEGMENT);
+            mesh_geoms |= (1 << Geometry::POINT);
+            meshgen |= 16;
+            break;
+         }
+
+         case Element::POLYGON:
+            mesh_geoms |= (1 << Geometry::POLYGON);
+            mesh_geoms |= (1 << Geometry::SEGMENT);
+            mesh_geoms |= (1 << Geometry::POINT);
+            meshgen |= 16;
+            break;
+
          default:
             MFEM_ABORT("invalid element type: " << type);
             break;
@@ -5266,6 +5349,7 @@ void Mesh::Loader(std::istream &input, int generate_edges,
    if (mesh_type == "MFEM mesh v1.0") { mfem_version = 10; } // serial
    else if (mesh_type == "MFEM mesh v1.2") { mfem_version = 12; } // parallel
    else if (mesh_type == "MFEM mesh v1.3") { mfem_version = 13; } // attr sets
+   else if (mesh_type == "MFEM mesh v1.4") { mfem_version = 14; } // polytopes
 
    // MFEM nonconforming mesh format
    // (NOTE: previous v1.1 is now under this branch for backward compatibility)
@@ -6352,6 +6436,8 @@ void Mesh::MakeHigherOrderSimplicial_(const Mesh &orig_mesh,
          case Geometry::Type::POINT :  // fall through
          case Geometry::Type::INVALID :
          case Geometry::Type::NUM_GEOMETRIES :
+         case Geometry::Type::POLYGON :
+         case Geometry::Type::POLYHEDRON :
             MFEM_ABORT("Internal Error!");
       }
    }
@@ -7358,6 +7444,7 @@ const FiniteElementSpace *Mesh::GetNodalFESpace() const
 void Mesh::SetCurvature(int order, bool discont, int space_dim, int ordering,
                         int pyr_type)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::SetCurvature: " MFEM_POLYTOPE_MSG);
    if (order <= 0)
    {
       delete Nodes;
@@ -7490,6 +7577,58 @@ int Mesh::GetNFbyType(FaceType type) const
 static const char *fixed_or_not[] = { "fixed", "NOT FIXED" };
 #endif
 
+real_t Mesh::PolygonSignedArea(int i) const
+{
+   MFEM_VERIFY(Nodes == NULL, "POLYGON elements do not support curved "
+               "meshes (Nodes)");
+   const Element *el = elements[i];
+   if (vertices.Size() == 0) { return 1.0; } // no coordinates: nothing to check
+   const int n = el->GetNVertices();
+   const int *v = el->GetVertices();
+   real_t a = 0.0;
+   for (int k = 0; k < n; k++)
+   {
+      const real_t *p = vertices[v[k]](), *q = vertices[v[(k+1) % n]]();
+      a += p[0]*q[1] - q[0]*p[1];
+   }
+   return 0.5*a;
+}
+
+real_t Mesh::PolyhedronSignedVolume(int i) const
+{
+   MFEM_VERIFY(Nodes == NULL, "POLYHEDRON elements do not support curved "
+               "meshes (Nodes)");
+   const Element *el = elements[i];
+   if (vertices.Size() == 0 || spaceDim != 3) { return 1.0; }
+   const int nv = el->GetNVertices();
+   const int *v = el->GetVertices();
+   real_t c[3] = {0.0, 0.0, 0.0};
+   for (int k = 0; k < nv; k++)
+   {
+      for (int d = 0; d < 3; d++) { c[d] += vertices[v[k]](d)/nv; }
+   }
+   // Divergence theorem with a fan triangulation of every face.
+   real_t vol = 0.0;
+   for (int f = 0; f < el->GetNFaces(); f++)
+   {
+      const int n = el->GetNFaceVertices(f);
+      const int *fv = el->GetFaceVertices(f);
+      real_t a[3], b[3], d[3];
+      for (int k = 1; k + 1 < n; k++)
+      {
+         for (int x = 0; x < 3; x++)
+         {
+            a[x] = vertices[v[fv[0]]](x) - c[x];
+            b[x] = vertices[v[fv[k]]](x) - c[x];
+            d[x] = vertices[v[fv[k+1]]](x) - c[x];
+         }
+         vol += a[0]*(b[1]*d[2] - b[2]*d[1]) - a[1]*(b[0]*d[2] - b[2]*d[0])
+                + a[2]*(b[0]*d[1] - b[1]*d[0]);
+      }
+   }
+   return vol/6.0;
+}
+
 int Mesh::CheckElementOrientation(bool fix_it)
 {
    int i, j, k, wo = 0, fo = 0;
@@ -7502,6 +7641,19 @@ int Mesh::CheckElementOrientation(bool fix_it)
       for (i = 0; i < NumOfElements; i++)
       {
          int *vi = elements[i]->GetVertices();
+         if (elements[i]->GetType() == Element::POLYGON)
+         {
+            if (PolygonSignedArea(i) < 0.0)
+            {
+               wo++;
+               if (fix_it)
+               {
+                  static_cast<Polygon*>(elements[i])->Reverse();
+                  fo++;
+               }
+            }
+            continue;
+         }
          if (Nodes == NULL)
          {
             for (j = 0; j < 3; j++)
@@ -7619,6 +7771,12 @@ int Mesh::CheckElementOrientation(bool fix_it)
                      // how?
                   }
                }
+               break;
+
+            case Element::POLYHEDRON:
+               // Checked, not fixed: fixing would need a new topology,
+               // which Finalize() rebuilds only for meshes with tets.
+               if (PolyhedronSignedVolume(i) < 0.0) { wo++; }
                break;
 
             default:
@@ -8000,6 +8158,12 @@ int Mesh::CheckBdrElementOrientation(bool fix_it)
                orientation = GetQuadOrientation(fv, bv);
                break;
             }
+            case Element::POLYGON:
+            {
+               orientation = Polygon::Orientation(boundary[i]->GetNVertices(),
+                                                  fv, bv);
+               break;
+            }
             default:
                MFEM_ABORT("Invalid 2D boundary element type \""
                           << bdr_type << "\"");
@@ -8033,6 +8197,21 @@ int Mesh::CheckBdrElementOrientation(bool fix_it)
                   int *be = bel_to_edge->GetRow(i);
                   mfem::Swap(be[0], be[1]);
                   mfem::Swap(be[2], be[3]);
+               }
+               break;
+            }
+            case Element::POLYGON:
+            {
+               static_cast<Polygon*>(boundary[i])->Reverse();
+               if (bel_to_edge)
+               {
+                  // new edge k is the old edge n-1-k
+                  int *be = bel_to_edge->GetRow(i);
+                  const int n = boundary[i]->GetNVertices();
+                  for (int k = 0, l = n-1; k < l; k++, l--)
+                  {
+                     mfem::Swap(be[k], be[l]);
+                  }
                }
                break;
             }
@@ -8528,6 +8707,9 @@ void Mesh::GetBdrElementFace(int i, int *f, int *o) const
       case Geometry::SEGMENT:  *o = (fv[0] == bv[0]) ? 0 : 1; break;
       case Geometry::TRIANGLE: *o = GetTriOrientation(fv, bv); break;
       case Geometry::SQUARE:   *o = GetQuadOrientation(fv, bv); break;
+      case Geometry::POLYGON:
+         *o = Polygon::Orientation(boundary[i]->GetNVertices(), fv, bv);
+         break;
       default: MFEM_ABORT("invalid geometry");
    }
 }
@@ -8548,6 +8730,9 @@ void Mesh::GetBdrElementAdjacentElement(int bdr_el, int &el, int &info) const
       case Geometry::SEGMENT:  ori = (fv[0] == bv[0]) ? 0 : 1; break;
       case Geometry::TRIANGLE: ori = GetTriOrientation(fv, bv); break;
       case Geometry::SQUARE:   ori = GetQuadOrientation(fv, bv); break;
+      case Geometry::POLYGON:
+         ori = Polygon::Orientation(boundary[bdr_el]->GetNVertices(), fv, bv);
+         break;
       default: MFEM_ABORT("boundary element type not implemented"); ori = 0;
    }
    el   = fi.Elem1No;
@@ -8571,6 +8756,9 @@ void Mesh::GetBdrElementAdjacentElement2(
       case Geometry::SEGMENT:  ori = (fv[0] == bv[0]) ? 0 : 1; break;
       case Geometry::TRIANGLE: ori = GetTriOrientation(bv, fv); break;
       case Geometry::SQUARE:   ori = GetQuadOrientation(bv, fv); break;
+      case Geometry::POLYGON:
+         ori = Polygon::Orientation(boundary[bdr_el]->GetNVertices(), bv, fv);
+         break;
       default: MFEM_ABORT("boundary element type not implemented"); ori = 0;
    }
    el   = fi.Elem1No;
@@ -8912,6 +9100,35 @@ void Mesh::AddQuadFaceElement(int lf, int gf, int el,
    }
 }
 
+void Mesh::AddPolygonFaceElement(int lf, int gf, int el, int nv,
+                                 const int *v)
+{
+   if (faces_info[gf].Elem1No < 0)  // this will be elem1
+   {
+      faces[gf] = new Polygon(nv, v);
+      faces_info[gf].Elem1No  = el;
+      faces_info[gf].Elem1Inf = 64 * lf; // face lf with orientation 0
+      faces_info[gf].Elem2No  = -1; // in case there's no other side
+      faces_info[gf].Elem2Inf = -1; // face is not shared
+   }
+   else  //  this will be elem2
+   {
+      MFEM_VERIFY(faces_info[gf].Elem2No < 0, "Invalid mesh topology.  "
+                  "Interior polygonal face found connecting elements "
+                  << faces_info[gf].Elem1No << ", " << faces_info[gf].Elem2No
+                  << " and " << el << ".");
+      MFEM_VERIFY(faces[gf]->GetGeometryType() == Geometry::POLYGON &&
+                  faces[gf]->GetNVertices() == nv, "Invalid mesh topology. "
+                  "Elements " << faces_info[gf].Elem1No << " and " << el
+                  << " have different faces with the same three smallest "
+                  "vertex numbers.");
+      const int oo = Polygon::Orientation(nv, faces[gf]->GetVertices(), v);
+      // As in AddQuadFaceElement(), even orientations are allowed here.
+      faces_info[gf].Elem2No  = el;
+      faces_info[gf].Elem2Inf = 64 * lf + oo;
+   }
+}
+
 void Mesh::GenerateFaces()
 {
    int nfaces = GetNumFaces();
@@ -9012,6 +9229,36 @@ void Mesh::GenerateFaces()
                }
                break;
             }
+            case Element::POLYHEDRON:
+            {
+               // Triangular and quadrilateral faces are stored as Triangle
+               // and Quadrilateral faces (with their usual orientations), so
+               // that they match the faces of tets, prisms and hexes.
+               const Element *el = elements[i];
+               Array<int> gv;
+               for (int j = 0; j < el->GetNFaces(); j++)
+               {
+                  const int n = el->GetNFaceVertices(j);
+                  const int *fv = el->GetFaceVertices(j);
+                  if (n == 3)
+                  {
+                     AddTriangleFaceElement(j, ef[j], i,
+                                            v[fv[0]], v[fv[1]], v[fv[2]]);
+                  }
+                  else if (n == 4)
+                  {
+                     AddQuadFaceElement(j, ef[j], i, v[fv[0]], v[fv[1]],
+                                        v[fv[2]], v[fv[3]]);
+                  }
+                  else
+                  {
+                     gv.SetSize(n);
+                     for (int k = 0; k < n; k++) { gv[k] = v[fv[k]]; }
+                     AddPolygonFaceElement(j, ef[j], i, n, gv);
+                  }
+               }
+               break;
+            }
             default:
                MFEM_ABORT("Unexpected type of Element.");
          }
@@ -9077,6 +9324,46 @@ void Mesh::GenerateNCFaceInfo()
    }
 }
 
+// Key of a face with @a n vertices @a v in an STable3D: its three smallest
+// vertex numbers (the same key as STable3D::Push4() uses for quads).
+static void PolygonFaceKey(int n, const int *v, int key[3])
+{
+   key[0] = key[1] = key[2] = std::numeric_limits<int>::max();
+   for (int k = 0; k < n; k++)
+   {
+      int a = v[k];
+      for (int j = 0; j < 3; j++)
+      {
+         if (a < key[j]) { mfem::Swap(a, key[j]); }
+      }
+   }
+}
+
+// Push the faces of the polyhedron @a el, with global vertices @a v, into
+// @a faces_tbl. If @a el_to_face is not NULL, add the faces to its row @a i.
+static void PushPolyhedronFaces(const Element *el, const int *v,
+                                STable3D &faces_tbl, Table *el_to_face, int i)
+{
+   Array<int> fv;
+   for (int j = 0; j < el->GetNFaces(); j++)
+   {
+      const int n = el->GetNFaceVertices(j);
+      const int *lv = el->GetFaceVertices(j);
+      fv.SetSize(n);
+      for (int k = 0; k < n; k++) { fv[k] = v[lv[k]]; }
+      int f;
+      if (n == 3) { f = faces_tbl.Push(fv[0], fv[1], fv[2]); }
+      else if (n == 4) { f = faces_tbl.Push4(fv[0], fv[1], fv[2], fv[3]); }
+      else
+      {
+         int key[3];
+         PolygonFaceKey(n, fv, key);
+         f = faces_tbl.Push(key[0], key[1], key[2]);
+      }
+      if (el_to_face) { el_to_face->Push(i, f); }
+   }
+}
+
 STable3D *Mesh::GetFacesTable()
 {
    STable3D *faces_tbl = new STable3D(NumOfVertices);
@@ -9133,6 +9420,9 @@ STable3D *Mesh::GetFacesTable()
             }
             break;
          }
+         case Element::POLYHEDRON:
+            PushPolyhedronFaces(elements[i], v, *faces_tbl, NULL, i);
+            break;
          default:
             MFEM_ABORT("Unexpected type of Element: " << GetElementType(i));
       }
@@ -9149,7 +9439,15 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
    {
       delete el_to_face;
    }
-   el_to_face = new Table(NumOfElements, 6);  // must be 6 for hexahedra
+   int max_faces = 6; // must be 6 for hexahedra
+   for (int i = 0; i < NumOfElements; i++)
+   {
+      if (elements[i]->GetType() == Element::POLYHEDRON)
+      {
+         max_faces = std::max(max_faces, elements[i]->GetNFaces());
+      }
+   }
+   el_to_face = new Table(NumOfElements, max_faces);
    faces_tbl = new STable3D(NumOfVertices);
    for (int i = 0; i < NumOfElements; i++)
    {
@@ -9210,6 +9508,9 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
             }
             break;
          }
+         case Element::POLYHEDRON:
+            PushPolyhedronFaces(elements[i], v, *faces_tbl, el_to_face, i);
+            break;
          default:
             MFEM_ABORT("Unexpected type of Element.");
       }
@@ -9231,6 +9532,18 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
          case Element::QUADRILATERAL:
          {
             be_to_face[i] = (*faces_tbl)(v[0], v[1], v[2], v[3]);
+            break;
+         }
+         case Element::POLYGON:
+         {
+            MFEM_VERIFY(v.Size() >= 5, "boundary element " << i << ": "
+                        "3D boundary faces with 3 or 4 vertices must be "
+                        "TRIANGLE or SQUARE elements, not POLYGON");
+            int key[3];
+            PolygonFaceKey(v.Size(), v, key);
+            be_to_face[i] = (*faces_tbl)(key[0], key[1], key[2]);
+            MFEM_VERIFY(be_to_face[i] >= 0, "polygonal boundary element " << i
+                        << " is not a face of the mesh");
             break;
          }
          default:
@@ -11839,6 +12152,7 @@ static Array<int>& AllElements(Array<int> &list, int nelem)
 
 void Mesh::UniformRefinement(int ref_algo)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::UniformRefinement: " MFEM_POLYTOPE_MSG);
    Array<int> list;
 
    if (IsNURBS())
@@ -11929,6 +12243,7 @@ void Mesh::NURBSCoarsening(int cf, real_t tol)
 void Mesh::GeneralRefinement(const Array<Refinement> &refinements,
                              int nonconforming, int nc_limit)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::GeneralRefinement: " MFEM_POLYTOPE_MSG);
    if (ncmesh)
    {
       nonconforming = 1;
@@ -11998,6 +12313,7 @@ void Mesh::EnsureNCMesh(bool simplices_nonconforming)
 {
    MFEM_VERIFY(!IsAnyNURBS(), "Cannot convert a NURBS mesh to an NC mesh. "
                "Please project the NURBS to Nodes first, with SetCurvature().");
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::EnsureNCMesh: " MFEM_POLYTOPE_MSG);
 
 #ifdef MFEM_USE_MPI
    MFEM_VERIFY(ncmesh != NULL || dynamic_cast<const ParMesh*>(this) == NULL,
@@ -12515,6 +12831,7 @@ const CoarseFineTransformations &Mesh::GetRefinementTransforms() const
 
 void Mesh::PrintXG(std::ostream &os) const
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintXG: " MFEM_POLYTOPE_MSG);
    MFEM_ASSERT(Dim==spaceDim, "2D Manifold meshes not supported");
    int i, j;
    Array<int> v;
@@ -12731,11 +13048,15 @@ void Mesh::Printer(std::ostream &os, std::string section_delimiter,
    // serial/parallel conforming mesh format
    const bool set_names = attribute_sets.SetsExist() ||
                           bdr_attribute_sets.SetsExist();
-   os << (!set_names && section_delimiter.empty()
+   // Meshes with POLYGON/POLYHEDRON elements are written in format v1.4,
+   // which older readers reject; all other meshes are written as before.
+   const bool polytopes = HasPolytopes();
+   os << (polytopes ? "MFEM mesh v1.4\n" :
+          !set_names && section_delimiter.empty()
           ? "MFEM mesh v1.0\n" :
           (!set_names ? "MFEM mesh v1.2\n" : "MFEM mesh v1.3\n"));
 
-   if (set_names && section_delimiter.empty())
+   if ((set_names || polytopes) && section_delimiter.empty())
    {
       section_delimiter = "mfem_mesh_end";
    }
@@ -12752,8 +13073,16 @@ void Mesh::Printer(std::ostream &os, std::string section_delimiter,
       "# TETRAHEDRON = 4\n"
       "# CUBE        = 5\n"
       "# PRISM       = 6\n"
-      "# PYRAMID     = 7\n"
-      "#\n";
+      "# PYRAMID     = 7\n";
+   if (polytopes)
+   {
+      os <<
+         "# POLYGON     = 16:  <attr> 16 <n> <v_0> ... <v_{n-1}>\n"
+         "# POLYHEDRON  = 17:  <attr> 17 <nf> followed by <n> <v_0> ... "
+         "<v_{n-1}>\n"
+         "#                    for each face, oriented outward\n";
+   }
+   os << "#\n";
 
    os << "\ndimension\n" << Dim;
 
@@ -12817,6 +13146,7 @@ void Mesh::PrintTopo(std::ostream &os, const Array<int> &e_to_k,
 
    int i;
    Array<int> vert;
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintTopo: " MFEM_POLYTOPE_MSG);
 
    os << "MFEM NURBS mesh v" << int(version / 10) << "." << version % 10 << "\n";
 
@@ -12930,6 +13260,7 @@ void Mesh::Print(adios2stream &os) const
 
 void Mesh::PrintVTK(std::ostream &os)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintVTK: " MFEM_POLYTOPE_MSG);
    os <<
       "# vtk DataFile Version 3.0\n"
       "Generated by MFEM\n"
@@ -13132,6 +13463,7 @@ void Mesh::PrintVTU(std::ostream &os, int ref, VTKFormat format,
                     bool high_order_output, int compression_level,
                     bool bdr_elements)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintVTU: " MFEM_POLYTOPE_MSG);
    RefinedGeometry *RefG;
    DenseMatrix pmat;
 
@@ -13339,6 +13671,7 @@ void Mesh::PrintVTU(std::ostream &os, int ref, VTKFormat format,
 
 void Mesh::PrintVTK(std::ostream &os, int ref, int field_data)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintVTK: " MFEM_POLYTOPE_MSG);
    int np, nc, size;
    RefinedGeometry *RefG;
    DenseMatrix pmat;
@@ -13484,6 +13817,7 @@ void Mesh::PrintVTK(std::ostream &os, int ref, int field_data)
 
 void Mesh::SaveVTKHDF(const std::string &fname, bool high_order)
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::SaveVTKHDF: " MFEM_POLYTOPE_MSG);
 #ifdef MFEM_USE_MPI
    if (ParMesh *pmesh = dynamic_cast<ParMesh*>(this))
    {
@@ -13580,6 +13914,7 @@ void Mesh::GetElementColoring(Array<int> &colors, int el0)
 void Mesh::PrintWithPartitioning(int *partitioning, std::ostream &os,
                                  int elem_attr) const
 {
+   MFEM_VERIFY(!HasPolytopes(), "Mesh::PrintWithPartitioning: " MFEM_POLYTOPE_MSG);
    if (Dim != 3 && Dim != 2) { return; }
 
    int i, j, k, l, nv, nbe, *v;
@@ -13700,6 +14035,8 @@ void Mesh::PrintElementsWithPartitioning(int *partitioning,
                                          std::ostream &os,
                                          int interior_faces)
 {
+   MFEM_VERIFY(!HasPolytopes(),
+               "Mesh::PrintElementsWithPartitioning: " MFEM_POLYTOPE_MSG);
    MFEM_ASSERT(Dim == spaceDim, "2D Manifolds not supported\n");
    if (Dim != 3 && Dim != 2) { return; }
 
@@ -15062,6 +15399,7 @@ MeshPartitioner::MeshPartitioner(Mesh &mesh_,
                                  int part_method)
    : mesh(mesh_)
 {
+   MFEM_VERIFY(!mesh_.HasPolytopes(), "MeshPartitioner: " MFEM_POLYTOPE_MSG);
    if (partitioning_)
    {
       partitioning.MakeRef(const_cast<int *>(partitioning_), mesh.GetNE(),

@@ -26,6 +26,8 @@ Element::Type Element::TypeFromGeometry(const Geometry::Type geom)
       case Geometry::CUBE: return Element::HEXAHEDRON;
       case Geometry::PRISM: return Element::WEDGE;
       case Geometry::PYRAMID: return Element::PYRAMID;
+      case Geometry::POLYGON: return Element::POLYGON;
+      case Geometry::POLYHEDRON: return Element::POLYHEDRON;
       default: MFEM_ABORT("Unknown geometry type.");
    }
 }

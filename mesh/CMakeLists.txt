@@ -43,6 +43,8 @@ set(SRCS
   vtk.cpp
   vtkhdf.cpp
   wedge.cpp
+  polygon.cpp
+  polyhedron.cpp
   submesh/submesh.cpp
   submesh/submesh_nurbs_core.cpp
   submesh/ncsubmesh.cpp
@@ -83,6 +85,8 @@ set(HDRS
   vtk.hpp
   vtkhdf.hpp
   wedge.hpp
+  polygon.hpp
+  polyhedron.hpp
   submesh/ncsubmesh.hpp
   submesh/submesh.hpp
   submesh/submesh_utils.hpp

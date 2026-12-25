@@ -39,7 +39,9 @@ public:
 
    /// Constants for the classes derived from Element.
    enum Type { POINT, SEGMENT, TRIANGLE, QUADRILATERAL,
-               TETRAHEDRON, HEXAHEDRON, WEDGE, PYRAMID
+               TETRAHEDRON, HEXAHEDRON, WEDGE, PYRAMID,
+               POLYGON, ///< topology only, see Geometry::POLYGON
+               POLYHEDRON ///< topology only, see Geometry::POLYHEDRON
              };
 
    /// Default element constructor.

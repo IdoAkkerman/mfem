@@ -40,10 +40,25 @@ public:
    {
       INVALID = -1,
       POINT = 0, SEGMENT, TRIANGLE, SQUARE, TETRAHEDRON, CUBE, PRISM, PYRAMID,
-      NUM_GEOMETRIES
+      NUM_GEOMETRIES,
+      /** @brief Topology-only geometries (polygon with n >= 3 vertices and
+          polyhedron given by its polygonal faces). They have no reference
+          element, quadrature or finite elements and lie outside the range
+          [0, NUM_GEOMETRIES), so no per-geometry table covers them. Only
+          Mesh topology (vertices, edges, faces, boundary, connectivity) and
+          the mesh file format "MFEM mesh v1.4" support them. The values are
+          fixed because they are written to mesh files. */
+      POLYGON = 16,
+      POLYHEDRON = 17
    };
 
    static const int NumGeom = NUM_GEOMETRIES;
+   static_assert(NUM_GEOMETRIES < POLYGON,
+                 "POLYGON/POLYHEDRON must lie outside [0, NUM_GEOMETRIES)");
+
+   /// True for the topology-only geometries POLYGON and POLYHEDRON.
+   static bool IsPolytope(int geom)
+   { return geom == POLYGON || geom == POLYHEDRON; }
    static const int MaxDim = 3;
    static const int NumBdrArray[NumGeom];
    static const char *Name[NumGeom];

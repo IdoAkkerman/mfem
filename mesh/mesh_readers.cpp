@@ -39,9 +39,24 @@ bool Mesh::remove_unused_vertices = true;
 
 void Mesh::ReadMFEMMesh(std::istream &input, int version, int &curved)
 {
-   // Read MFEM mesh v1.0, v1.2, or v1.3 format
-   MFEM_VERIFY(version == 10 || version == 12 || version == 13,
-               "unknown MFEM mesh version");
+   // Read MFEM mesh v1.0, v1.2, v1.3 or v1.4 format.
+   //
+   // Format v1.4 is v1.2 plus two topology-only element types and optional
+   // attribute sets:
+   // - POLYGON (geometry id 16), n >= 3 vertices in cyclic order:
+   //      <attr> 16 <n> <v_0> ... <v_{n-1}>
+   // - POLYHEDRON (geometry id 17), nf >= 4 faces, each a list of global
+   //   vertex numbers in cyclic order, oriented outward (right-hand rule):
+   //      <attr> 17 <nf>  <n_0> <face 0 vertices>  ...  <n_{nf-1}> <...>
+   //   The faces must form a closed, consistently oriented surface.
+   // - The sections "attribute_sets" (after "elements") and
+   //   "bdr_attribute_sets" (after "boundary") are optional, with the syntax
+   //   of v1.3. The file ends with "mfem_mesh_end", as in v1.2.
+   // Older readers reject the version line "MFEM mesh v1.4", so a file with
+   // polygons is never misread. Formats v1.0 - v1.3 must not contain the
+   // element ids 16 and 17.
+   MFEM_VERIFY(version == 10 || version == 12 || version == 13 ||
+               version == 14, "unknown MFEM mesh version");
 
    string ident;
 
@@ -61,6 +76,9 @@ void Mesh::ReadMFEMMesh(std::istream &input, int version, int &curved)
    for (int j = 0; j < NumOfElements; j++)
    {
       elements[j] = ReadElement(input);
+      MFEM_VERIFY(version >= 14 ||
+                  !Geometry::IsPolytope(elements[j]->GetGeometryType()),
+                  "POLYGON/POLYHEDRON elements require format MFEM mesh v1.4");
    }
 
    if (version == 13)
@@ -76,7 +94,16 @@ void Mesh::ReadMFEMMesh(std::istream &input, int version, int &curved)
    }
 
    skip_comment_lines(input, '#');
-   input >> ident; // 'boundary'
+   input >> ident; // 'boundary' (v1.4: or the optional 'attribute_sets')
+
+   if (version == 14 && ident == "attribute_sets")
+   {
+      attribute_sets.attr_sets.Load(input);
+      attribute_sets.attr_sets.SortAll();
+      attribute_sets.attr_sets.UniqueAll();
+      skip_comment_lines(input, '#');
+      input >> ident; // 'boundary'
+   }
 
    MFEM_VERIFY(ident == "boundary", "invalid mesh file");
    input >> NumOfBdrElements;
@@ -84,6 +111,12 @@ void Mesh::ReadMFEMMesh(std::istream &input, int version, int &curved)
    for (int j = 0; j < NumOfBdrElements; j++)
    {
       boundary[j] = ReadElement(input);
+      MFEM_VERIFY((version >= 14 ||
+                   boundary[j]->GetGeometryType() != Geometry::POLYGON) &&
+                  boundary[j]->GetGeometryType() != Geometry::POLYHEDRON,
+                  "invalid boundary element: POLYGON boundary elements "
+                  "require format MFEM mesh v1.4; POLYHEDRON boundary "
+                  "elements are not allowed");
    }
 
    if (version == 13)
@@ -99,7 +132,16 @@ void Mesh::ReadMFEMMesh(std::istream &input, int version, int &curved)
    }
 
    skip_comment_lines(input, '#');
-   input >> ident; // 'vertices'
+   input >> ident; // 'vertices' (v1.4: or the optional 'bdr_attribute_sets')
+
+   if (version == 14 && ident == "bdr_attribute_sets")
+   {
+      bdr_attribute_sets.attr_sets.Load(input);
+      bdr_attribute_sets.attr_sets.SortAll();
+      bdr_attribute_sets.attr_sets.UniqueAll();
+      skip_comment_lines(input, '#');
+      input >> ident; // 'vertices'
+   }
 
    MFEM_VERIFY(ident == "vertices", "invalid mesh file");
    input >> NumOfVertices;

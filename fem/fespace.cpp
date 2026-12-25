@@ -2623,6 +2623,9 @@ void FiniteElementSpace::Constructor(Mesh *mesh_, NURBSExtension *NURBSext_,
                                      const FiniteElementCollection *fec_,
                                      int vdim_, int ordering_)
 {
+   MFEM_VERIFY(mesh_ == NULL || !mesh_->HasPolytopes(), "FiniteElementSpace "
+               "does not support meshes with POLYGON or POLYHEDRON elements "
+               "(topology only)");
    mesh = mesh_;
    fec = fec_;
    vdim = vdim_;

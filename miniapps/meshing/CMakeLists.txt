@@ -96,6 +96,10 @@ add_mfem_miniapp(hpref
   MAIN hpref.cpp
   LIBRARIES mfem)
 
+add_mfem_miniapp(polytope-mesh
+  MAIN polytope-mesh.cpp
+  LIBRARIES mfem)
+
 # Add serial tests.
 if (MFEM_ENABLE_TESTING)
   set(SERIAL_TESTS
@@ -116,6 +120,8 @@ if (MFEM_ENABLE_TESTING)
   foreach(test ${SERIAL_TESTS})
     add_test(NAME ${test} COMMAND ${test} -no-vis)
   endforeach()
+  add_test(NAME polytope-mesh-3d COMMAND polytope-mesh -no-vis -d 3)
+  add_test(NAME polytope-mesh-2d COMMAND polytope-mesh -no-vis -d 2)
 endif()
 
 # Parallel apps.

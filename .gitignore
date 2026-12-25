@@ -275,6 +275,8 @@ miniapps/meshing/mesh-quality
 miniapps/meshing/hpref
 miniapps/meshing/phpref
 miniapps/meshing/pref321
+miniapps/meshing/polytope-mesh
+miniapps/meshing/polytope-mesh.mesh
 miniapps/meshing/mobius-strip.mesh
 miniapps/meshing/klein-bottle.mesh
 miniapps/meshing/toroid-*.mesh
