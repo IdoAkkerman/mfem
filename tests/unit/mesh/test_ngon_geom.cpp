@@ -238,6 +238,17 @@ static void CheckRoundTrip(Mesh &mesh)
    ss2.precision(16);
    m2.Print(ss2);
    REQUIRE(ss2.str() == text);
+
+   // reading with the default refine = 1 (marks tets and triangles, which
+   // reorders their vertices and rebuilds the topology) keeps the counts
+   std::istringstream is3(text);
+   Mesh m3(is3);
+   REQUIRE(m3.GetNV() == mesh.GetNV());
+   REQUIRE(m3.GetNE() == mesh.GetNE());
+   REQUIRE(m3.GetNBE() == mesh.GetNBE());
+   REQUIRE(m3.GetNEdges() == mesh.GetNEdges());
+   REQUIRE(m3.GetNumFaces() == mesh.GetNumFaces());
+   REQUIRE(m3.CheckElementOrientation(false) == 0);
 }
 
 } // namespace ngon_geom
