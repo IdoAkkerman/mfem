@@ -1074,3 +1074,92 @@ TEST_CASE("New core rational boundary integrators", "[NURBSNew]")
    CHECK((e*b) == MFEM_Approx(2*mom[0], 0.0, 1e-8)); // quadrature of rational terms
    CHECK((e*c) == MFEM_Approx(len, 0.0, 1e-8));
 }
+
+#ifdef MFEM_USE_MPI
+
+namespace
+{
+
+// The parallel version of Solve() (natural boundary conditions).
+void ParSolve(ParMesh &pmesh, int order, real_t &l2, real_t &h1,
+              HYPRE_BigInt &ntrue)
+{
+   std::unique_ptr<FiniteElementCollection> fec(
+      pmesh.NewNaturalFECollection(order));
+   ParFiniteElementSpace fes(&pmesh, fec.get());
+   ntrue = fes.GlobalTrueVSize();
+   FunctionCoefficient u(U), f(F);
+   VectorFunctionCoefficient g(2, GradU);
+   const int qo = 2*order + 6;
+   const IntegrationRule &ir = IntRules.Get(Geometry::SQUARE, qo);
+   const IntegrationRule &irb = IntRules.Get(Geometry::SEGMENT, qo);
+   ParLinearForm b(&fes);
+   b.AddDomainIntegrator(new DomainLFIntegrator(f, &ir));
+   auto *bn = new BoundaryNormalLFIntegrator(g);
+   bn->SetIntRule(&irb);
+   b.AddBoundaryIntegrator(bn);
+   b.Assemble();
+   ParBilinearForm a(&fes);
+   a.AddDomainIntegrator(new DiffusionIntegrator(&ir));
+   a.AddDomainIntegrator(new MassIntegrator(&ir));
+   a.Assemble();
+   ParGridFunction x(&fes);
+   x = 0.0;
+   Array<int> ess;
+   OperatorPtr A;
+   Vector B, X;
+   a.FormLinearSystem(ess, x, b, A, X, B);
+   HypreBoomerAMG amg(*A.As<HypreParMatrix>());
+   amg.SetPrintLevel(0);
+   CGSolver cg(MPI_COMM_WORLD);
+   cg.SetOperator(*A);
+   cg.SetPreconditioner(amg);
+   cg.SetRelTol(1e-14);
+   cg.SetAbsTol(0.0);
+   cg.SetMaxIter(5000);
+   cg.SetPrintLevel(0);
+   cg.Mult(B, X);
+   REQUIRE(cg.GetConverged());
+   a.RecoverFEMSolution(X, b, x);
+   const IntegrationRule *irs[Geometry::NumGeom];
+   for (int i = 0; i < Geometry::NumGeom; i++) { irs[i] = nullptr; }
+   irs[Geometry::SQUARE] = &ir;
+   l2 = x.ComputeL2Error(u, irs);
+   h1 = x.ComputeGradError(&g, irs);
+}
+
+} // namespace
+
+TEST_CASE("NGon parallel", "[NURBSNew][NGon][Parallel]")
+{
+   // the same space and solution as in serial, for every number of ranks
+   // (np <= 4: the meshes have 4 cells; an n-gon cell is never split)
+   const int np = Mpi::WorldSize();
+   if (np > 4) { return; }
+   for (int k = 0; k < 2; k++)
+   {
+      for (int pref = 0; pref <= 1; pref++)
+      {
+         const int p = 2 + k;
+         CAPTURE(k, pref, np);
+         std::unique_ptr<Mesh> m(k == 0 ? Mixed(2, 4) : Poly(2, 4));
+         Mesh s(*m);
+         for (int l = 0; l < pref; l++) { s.UniformRefinement(); }
+         real_t l2s, h1s;
+         Solve(s, p, false, l2s, h1s);
+         std::unique_ptr<FiniteElementCollection> fec(s.NewNaturalFECollection(p));
+         FiniteElementSpace sfes(&s, fec.get());
+         // the default partitioning keeps every n-gon cell on one rank
+         ParMesh pmesh(MPI_COMM_WORLD, *m);
+         for (int l = 0; l < pref; l++) { pmesh.UniformRefinement(); }
+         real_t l2, h1;
+         HYPRE_BigInt nt;
+         ParSolve(pmesh, p, l2, h1, nt);
+         CHECK(nt == sfes.GetTrueVSize());
+         CHECK(std::abs(l2 - l2s) < 1e-9*l2s);
+         CHECK(std::abs(h1 - h1s) < 1e-9*h1s);
+      }
+   }
+}
+
+#endif // MFEM_USE_MPI
