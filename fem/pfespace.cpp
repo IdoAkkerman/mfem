@@ -220,7 +220,9 @@ void ParFiniteElementSpace::Construct()
    {
       ConstructTrueNURBSCoreDofs();
       GenerateGlobalOffsets();
-      if (nurbs_sext->GetMeshExtension().GetNGonData())
+      const nurbs::NGonData *ngon =
+         nurbs_sext->GetMeshExtension().GetNGonData();
+      if (ngon && ngon->NeedsSmoothSpace())
       {
          BuildTrueNURBSNGonDofs();
       }

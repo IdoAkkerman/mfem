@@ -171,6 +171,16 @@ public:
    /** @brief True if some composite interface is DG coupled (in H1 a
        stopgap: not the desired result, needs further research). */
    bool HasDGComposite() const;
+   /** @brief True if the spaces need the smooth prolongation P: there are
+       n-gon cells (their cuts) or conforming composite interfaces. False in
+       the DG mode (MakeDG()). */
+   bool NeedsSmoothSpace() const;
+   /** @brief The DG mode (Mesh::DetachNURBSInterfaces() on an n-gon mesh):
+       forget the n-gon cells (their blocks become independent patches, the
+       cuts are detached faces of the mesh extension) and couple every
+       composite interface by DG. The user topology and the cell patches are
+       kept. */
+   void MakeDG();
    /** @brief The one-line note listing the interfaces that fall back to DG
        (empty if none). */
    std::string DGFallbackNote() const;

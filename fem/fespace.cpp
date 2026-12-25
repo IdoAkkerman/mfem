@@ -2854,7 +2854,8 @@ void FiniteElementSpace::UpdateNURBSCore()
 #endif
    // A serial space on the local part of a ParMesh (e.g. the weights of the
    // geometry) has no global smooth DOFs: it stays the local C0 space.
-   if (serial_space && nurbs_sext->GetMeshExtension().GetNGonData() &&
+   const nurbs::NGonData *ngon = nurbs_sext->GetMeshExtension().GetNGonData();
+   if (serial_space && ngon && ngon->NeedsSmoothSpace() &&
        nurbs_ldof_gdof.Size() == 0)
    {
       nurbs::SmoothProlongation sp(*nurbs_sext, mesh->GetNURBSGeometrySpec());

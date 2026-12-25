@@ -539,6 +539,38 @@ void Mesh::DetachNURBSInterfaces(const Array<int> &faces)
    det.Append(faces);
    det.Sort();
    det.Unique();
+
+   // N-gon meshes (ngon/IMPLEMENTATION.md): detaching every interior face is
+   // the DG mode (the n-gon cells are forgotten, all composite interfaces
+   // become DG). Otherwise only faces between ordinary patches can be
+   // detached; the n-gon cells and their cuts stay.
+   std::unique_ptr<nurbs::NGonData> ngon;
+   if (const nurbs::NGonData *ng = old.GetNGonData())
+   {
+      ngon.reset(new nurbs::NGonData(*ng));
+      const Mesh &topo = old.Topology();
+      int ninterior = 0;
+      for (int f = 0; f < topo.GetNumFaces(); f++)
+      {
+         int e1, e2;
+         topo.GetFaceElements(f, &e1, &e2);
+         if (e2 >= 0) { ninterior++; }
+      }
+      if (det.Size() == ninterior) { ngon->MakeDG(); }
+      else
+      {
+         for (int f : det)
+         {
+            int e1, e2;
+            topo.GetFaceElements(f, &e1, &e2);
+            MFEM_VERIFY(ng->PatchNGon(e1) < 0 && ng->PatchNGon(e2) < 0,
+                        "DetachNURBSInterfaces: face " << f << " belongs to "
+                        "an n-gon cell; on a mesh with n-gon cells detach "
+                        "either faces between ordinary patches only or all "
+                        "faces (the DG mode)");
+         }
+      }
+   }
    auto *mext = new nurbs::MeshExtension(old.Topology(), &det);
 
    // Every new class lies in one old class: breakpoints and the geometry's
@@ -579,6 +611,7 @@ void Mesh::DetachNURBSInterfaces(const Array<int> &faces)
       }
    }
    mext->Finalize();
+   mext->SetNGonData(ngon.release());
    ReplaceNURBSCoreKeepGeometry(mext, geom);
 }
 
@@ -731,7 +764,7 @@ void Mesh::GetNURBSCoreTraceTransformation(IsoparametricTransformation &T,
 
 const nurbs::InterfaceCells *Mesh::GetNURBSInterfaceCells() const
 {
-   if (!nurbs_core || !nurbs_core->HasDetachedFaces()) { return nullptr; }
+   if (!nurbs_core || !nurbs_core->HasDGInterfaces()) { return nullptr; }
    if (!nurbs_icells)
    {
       nurbs_icells = new nurbs::InterfaceCells(*nurbs_core);

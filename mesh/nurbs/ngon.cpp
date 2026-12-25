@@ -473,6 +473,23 @@ bool NGonData::HasDGComposite() const
    return false;
 }
 
+bool NGonData::NeedsSmoothSpace() const
+{
+   if (!ngons.empty()) { return true; }
+   for (const CompositeInterface &c : composite)
+   {
+      if (c.conforming) { return true; }
+   }
+   return false;
+}
+
+void NGonData::MakeDG()
+{
+   ngons.clear();
+   for (CompositeInterface &c : composite) { c.conforming = false; }
+   patch_ngon = -1;
+}
+
 std::string NGonData::DGFallbackNote() const
 {
    std::ostringstream os;

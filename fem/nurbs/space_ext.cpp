@@ -52,7 +52,10 @@ SpaceExtension::SpaceExtension(const MeshExtension &mext_,
       BuildBdrElementTables();
       return;
    }
-   MFEM_VERIFY(!mext.GetNGonData(), "SpaceExtension: H(curl), H(div) and L2 "
+   // n-gon meshes: H1, and L2 in the DG mode (no smooth space)
+   MFEM_VERIFY(!mext.GetNGonData() || (type == SpaceType::L2 &&
+                                       !mext.GetNGonData()->NeedsSmoothSpace()),
+               "SpaceExtension: H(curl), H(div) and L2 "
                "de Rham spaces on a mesh with n-gon NURBS cells are not "
                "supported (out of scope: H1 only; for L2 use the DG mode, "
                "Mesh::DetachNURBSInterfaces)");

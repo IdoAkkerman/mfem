@@ -37,7 +37,8 @@ namespace nurbs
     transformation built from side 0 points out of side 0. */
 struct InterfaceCell
 {
-   int face = -1;     ///< detached topology face
+   int face = -1;     ///< detached topology face, or -1
+   int composite = -1; ///< DG composite interface (n-gon meshes), or -1
    int elem[2];       ///< mesh element on side 0 and side 1
    real_t loc[2][12]; ///< corners: dim x corners, column-major, per side
 };
@@ -54,7 +55,18 @@ struct InterfaceCell
     This assumes that the two sides parametrize the interface in the same way
     up to orientation and normalization, as when both come from one geometry
     by refinement or degree elevation. The geometric gap is checked by
-    Mesh::NURBSInterfaceGap(). */
+    Mesh::NURBSInterfaceGap().
+
+    The DG composite interfaces of an n-gon mesh (nurbs::NGonData,
+    ngon/IMPLEMENTATION.md) follow the detached faces: for every pair of
+    pieces of the two sides that overlap in the interface frame, the
+    breakpoints of both pieces, mapped affinely to the frame, are merged on
+    the overlap. Side 0 of these cells is side 0 of the composite interface;
+    the corner order is chosen so that the normal points out of side 0.
+
+    @warning In an H1 space, the DG coupling of a composite interface is a
+    stopgap: it is not the desired result and needs further research
+    (conforming coupling without propagation). */
 class InterfaceCells
 {
 public:
@@ -74,8 +86,19 @@ public:
    int NumFaces() const { return faces.Size(); }
    int Face(int k) const { return faces[k]; }
    int FaceOffset(int k) const { return offsets[k]; }
+   /// The cells of the DG composite interfaces are cells
+   /// CompositeOffset() ... Size() - 1.
+   int CompositeOffset() const { return offsets[faces.Size()]; }
 
 private:
+   /// The cells of the overlap [flo, fhi] of two sides given by their
+   /// frames (FaceFrame or PieceFrame, interface.cpp); @a flip reverses the
+   /// corner order.
+   template <typename Frame>
+   void AddCells(const MeshExtension &mext, const int patch[2],
+                 const Frame fr[2], const real_t flo[2], const real_t fhi[2],
+                 bool flip, int f, int composite);
+
    int dim;
    Geometry::Type fgeom;
    int ncorners;
